@@ -11,6 +11,34 @@ versions **independently** of the backend (which the GUI updates from the
 [GlobalProtect-openconnect-dw](https://github.com/techneut92/GlobalProtect-openconnect-dw)
 fork).
 
+## [Unreleased]
+
+### Added
+- **One parser for sign-in data.** The `gp-sso` crate holds the contract
+  between GP Client and its sign-in helper and the parsers for the sign-in
+  callback, the sign-in page and its response headers, so the sign-in window
+  and the browser sign-in accept exactly the same data. Beyond what 1.6.1
+  read, it accepts the CAS callback form, plain or URL-encoded, base64
+  callbacks in the URL-safe alphabet or without padding, a `/` after the
+  callback scheme, and completion found in the page or in its response
+  headers. The CAS form is read as a web form, so a `+` in it is a space; the
+  1.6.1 query form is read as before, with raw values and the last pair of a
+  key winning. A `saml-auth-status` other than 1 is reported as a rejected
+  sign-in instead of being ignored. A callback over 1 MiB, a username or
+  cookie over 8 KiB, a CAS token over 64 KiB, and a value with a control
+  character are refused; the error names the part and, for a size, its
+  length. Parsed values are never shown in errors or debug output, only their
+  lengths.
+
+### Changed
+- **The repository is now a Cargo workspace for GP Client 2.0.** The app, its
+  core library, the sign-in helper, the sign-in contract crate shared by both,
+  and a mock backend service for tests each get their own crate under
+  `crates/`. The 1.6.1 sources stay in `src-tauri/` and `ui/`, outside the
+  workspace, until 2.0 replaces them. A lint workflow checks formatting,
+  clippy, `cargo deny` and the dependency rules of the new stack, and
+  `scripts/cargo-serial` runs one cargo build at a time on a workstation.
+
 ## [1.6.1] - 2026-10-01
 
 ### Fixed

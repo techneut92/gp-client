@@ -1,0 +1,38 @@
+[package]
+name = "gp-client-core"
+description = "UI-independent core of GP Client: config, vault, identities, backend client and session."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+gp-protocol.workspace = true
+gp-sso.workspace = true
+zbus.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+keyring.workspace = true
+argon2.workspace = true
+chacha20poly1305.workspace = true
+zeroize.workspace = true
+semver.workspace = true
+ron.workspace = true
+libc.workspace = true
+uuid.workspace = true
+directories.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
