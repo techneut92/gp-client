@@ -1,0 +1,25 @@
+[package]
+name = "gp-mock-service"
+description = "Scripted gpservice on the session bus for GP Client tests."
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+gp-protocol.workspace = true
+gp-sso.workspace = true
+zbus.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,45 @@
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+all-features = true
+
+[advisories]
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "GPL-3.0-or-later",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+  { crate = "gpui", reason = "GPUI comes from gpui-pre through gpui-kit; a second GPUI cannot share one app" },
+  { crate = "gpui-component", reason = "path D: widgets are built on gpui-base" },
+  { crate = "gpui-pre", deny-multiple-versions = true },
+  { crate = "gpui-base", deny-multiple-versions = true },
+  { crate = "gpui-kit", deny-multiple-versions = true },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# gp-protocol by git rev until 1.7.0 is on crates.io; X1 removes it.
+allow-git = ["https://github.com/techneut92/gp-protocol"]
