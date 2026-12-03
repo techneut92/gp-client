@@ -9,26 +9,36 @@ authors.workspace = true
 repository.workspace = true
 
 [features]
-capture = ["gpui-pre/test-support", "gpui-pre-platform/test-support", "dep:image"]
+capture = ["gpui-pre/test-support", "gpui-pre-platform/test-support"]
 soak = []
 
 [dependencies]
 gp-client-core.workspace = true
+gp-sso.workspace = true
 gpui-kit.workspace = true
 gpui-pre.workspace = true
 gpui-pre-platform.workspace = true
-image = { workspace = true, optional = true }
+image.workspace = true
 ksni.workspace = true
 ashpd.workspace = true
 sys-locale.workspace = true
 x11rb.workspace = true
 raw-window-handle.workspace = true
 png.workspace = true
+tokio.workspace = true
 futures.workspace = true
 zeroize.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[build-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
