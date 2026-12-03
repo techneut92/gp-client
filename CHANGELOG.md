@@ -58,6 +58,32 @@ fork).
   test that started it, and a GUI that leaves the bus while its sign-in
   request waits for a delayed answer is still reported as a lost controller.
   The scenario format is described in its README.
+- **App shell of GP Client 2.0.** The new app opens its three windows at the
+  1.6.1 sizes, colours, gradients, shadows and motion, and bundles Adwaita Sans
+  and Adwaita Mono, so text looks the same on every desktop, Frisian letters
+  included. Closing the main window keeps GP Client in the tray while the tray
+  runs and quits otherwise. Showing a window that is minimized or behind
+  another one opens it in front, also on COSMIC; on X11 it comes forward where
+  it was left, also past KDE Plasma's focus-stealing prevention. Starting GP
+  Client again, or clicking the tray twice, while its window is still
+  appearing no longer opens the window a second time. On X11 every window
+  keeps its fixed size, as in 1.6.1, so it cannot be maximized and tiling
+  window managers float it, and the main window is a dialog; window managers
+  such as i3 and Openbox add no title bar or border of their own, and task
+  lists and window switchers show the GP Client icon. Hovered support buttons
+  brighten as in 1.6.1. A language change re-renders the open windows in
+  place, so nothing typed or selected is lost. A window that is opened again
+  keeps what was typed, selected or scrolled, including the chosen
+  certificate, gateway, gateway username and system type; typed codes, PINs
+  and pasted sign-in links are wiped once their prompt or screen is done. When
+  a gateway refuses the password, the sign-in is asked again with the username
+  that was typed, and only the password is wiped. A
+  sign-in prompt or a failed connect opens the main window when it is closed.
+  Started hidden without a tray, GP Client opens its window after a few
+  seconds instead of staying invisible. Opening another identity while the
+  editor has unsaved changes warns first; opening it again within 5 seconds
+  discards them. As in 1.6.1, only http and https links open in the browser;
+  a link of any other kind is ignored.
 - **Sign-in window of GP Client 2.0.** The `gp-client-sso` helper shows the
   identity provider's page in a process of its own: it reads one request,
   answers with one result and ends at once when GP Client closes its input or
@@ -126,6 +152,16 @@ fork).
   `globalprotectcallback:` URLs.
 - **The import from gpgui stays.** The screen that imports identities and
   settings from the predecessor app is kept; its expired removal note is gone.
+- **The 2.0 message catalogs live in `i18n/`** and are compiled into the app;
+  `i18n/project.inlang` points inlang's editors at them.
+  The build fails when a language lacks a key or a placeholder of another, a
+  text has an unbalanced brace, or a catalog is not sorted by key or repeats
+  one, and warns about texts still in English or
+  far longer than the English. It also fails when no code calls a key that
+  `i18n/pending-keys.txt` does not list, or when code calls a key it lists,
+  so every unused text is named. Texts new in 2.0 are English in Dutch and
+  Frisian until they are translated, and texts of removed 1.6.1 screens are
+  gone.
 
 ### Fixed
 - **A damaged `config.json` no longer resets every setting.** GP Client runs
