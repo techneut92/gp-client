@@ -1,0 +1,2 @@
+// Every launch signs in as alice.
+[{"sleepMs":100},{"result":{"result":"success","data":{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"},"origins":["https://idp.example.com"]}}]

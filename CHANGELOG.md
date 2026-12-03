@@ -38,6 +38,26 @@ fork).
   rules for tiling desktops.
 - **COSMIC float rule.** On COSMIC, GP Client adds a tiling exception for its
   window, so it opens floating at its fixed size.
+- **Mock backend for tests and development.** The `gp-mock-service` crate
+  serves both backend interfaces, protocol 5 as the 1.6.x backend does and
+  protocol 6, on a session bus from scenario files, decodes every request with
+  the real protocol types and records every call and signal. A scenario whose
+  data the protocol types would silently drop does not load, nor one with a
+  request pattern that could never match or an override of a variable it does
+  not declare, and a timestamp the backend sends again keeps one value for the
+  whole run. It ships a scenario for each sign-in, gateway, cancel, session
+  and compatibility case of the 2.0 test plan, including a cancel while a
+  saved sign-in is in use and a fresh SAML request for every helper relaunch,
+  and `gp-fake-sso`, a scripted stand-in for the sign-in helper. Tests can stop
+  one mock and start the next on the same bus at once; a mock never takes the
+  bus name from another owner, and the service exits when it loses the bus,
+  also when a restart cannot claim the name again. A reader that stops
+  reading its records no longer stalls the service, the gateway that never
+  answers is a local address, so its timeout does not depend on the network,
+  a scripted helper that ignores the end of its input still ends with the
+  test that started it, and a GUI that leaves the bus while its sign-in
+  request waits for a delayed answer is still reported as a lost controller.
+  The scenario format is described in its README.
 
 ### Changed
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its

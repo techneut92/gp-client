@@ -1,0 +1,10 @@
+// Scenario 11: a cancel while ConnectAuth is in flight waits for the reply,
+// then sends Disconnect.
+{"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com"}}}}
+{"reply":{"ok":{"kind":"prompt","prompt":{"kind":"password","usernameLabel":"Username","passwordLabel":"Password"}}}}
+{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"}}}}
+{"reply":{"ok":1},"afterMs":1000}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"prelogin"}}}
+{"expect":"GPService2.Disconnect"}
+{"emit":{"attempt":1,"state":{"kind":"disconnecting","cancelling":true}}}
+{"emit":{"attempt":1,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}

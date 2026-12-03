@@ -1,0 +1,3 @@
+// Scenario 20: a backend newer than the GUI.
+// The GUI must refuse it before any scripted call.
+{"property":"ProtocolRange","value":[7,7]}

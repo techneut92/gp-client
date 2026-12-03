@@ -1,0 +1,57 @@
+// Scenario 10: remember sign-in. Issued and taken, reused, reused through another gateway,
+// then rejected and replaced by one interactive sign-in. Helper: gp-fake-sso with sso/success.jsonl.
+{"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com"}}}}
+{"reply":{"ok":{"kind":"prompt","prompt":{"kind":"saml","samlRequest":"https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL","samlMethod":"REDIRECT","supportsBrowser":true}}}}
+{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"saml","username":"alice","preloginCookie":"cookie-ABCDEF"},"rememberSignIn":true}}}
+{"reply":{"ok":1}}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"prelogin"}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"portalConfig"}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"gatewayLogin","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"gateways":[{"name":"EU-West","address":"gw1.example.com"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[],"signIn":"issued"}}},"afterMs":50}
+{"expect":"GPService2.TakeIssuedSignIn","args":{"attempt":1}}
+{"reply":{"ok":{"server":"vpn.example.com","username":"alice","hostId":"host-id-0001","lastGateway":{"name":"EU-West","address":"gw1.example.com"},"userAuthCookie":"cookie-ABCDEF","prelogonUserAuthCookie":"cookie-PRELOGON"}}}
+{"expect":"GPService2.Disconnect"}
+{"emit":{"attempt":1,"state":{"kind":"disconnecting","cancelling":false}}}
+{"emit":{"attempt":1,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}
+// Reused: no probe, no helper.
+{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"savedSignIn","signIn":{"username":"alice","hostId":"host-id-0001","lastGateway":{"name":"EU-West","address":"gw1.example.com"}}}}}}
+{"reply":{"ok":2}}
+{"emit":{"attempt":2,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"savedSignIn"}},"afterMs":50}
+{"emit":{"attempt":2,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"gatewayLogin","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
+{"emit":{"attempt":2,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
+{"emit":{"attempt":2,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"gateways":[{"name":"EU-West","address":"gw1.example.com"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[],"signIn":"saved"}}},"afterMs":50}
+{"expect":"GPService2.Disconnect"}
+{"emit":{"attempt":2,"state":{"kind":"disconnecting","cancelling":false}}}
+{"emit":{"attempt":2,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}
+// The last gateway is unreachable: portal discovery with the cookie connects through US-East, and core
+// rewrites last_gateway.
+{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"savedSignIn","signIn":{"lastGateway":{"name":"EU-West","address":"gw1.example.com"}}}}}}
+{"reply":{"ok":3}}
+{"emit":{"attempt":3,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"savedSignIn","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
+{"emit":{"attempt":3,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"portalConfig"}},"afterMs":50}
+{"emit":{"attempt":3,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"gatewayLogin","gateway":{"name":"US-East","address":"gw2.example.com"}}},"afterMs":50}
+{"emit":{"attempt":3,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"US-East","address":"gw2.example.com"}}},"afterMs":50}
+{"emit":{"attempt":3,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"US-East","address":"gw2.example.com"},"gateways":[{"name":"EU-West","address":"gw1.example.com"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[{"gateway":{"name":"EU-West","address":"gw1.example.com"},"reason":"unreachable"}],"signIn":"saved"}}},"afterMs":50}
+{"expect":"GPService2.Disconnect"}
+{"emit":{"attempt":3,"state":{"kind":"disconnecting","cancelling":false}}}
+{"emit":{"attempt":3,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}
+// The rewritten saved sign-in is refused: core forgets it and signs in interactively, once.
+{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"savedSignIn","signIn":{"lastGateway":{"name":"US-East","address":"gw2.example.com"}}}}}}
+{"reply":{"ok":4}}
+{"emit":{"attempt":4,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"savedSignIn","gateway":{"name":"US-East","address":"gw2.example.com"}}},"afterMs":50}
+{"emit":{"attempt":4,"state":{"kind":"disconnected","reason":{"kind":"failed","failure":{"kind":{"code":"savedSignInRejected"},"detail":"gateway login refused the saved cookie","server":"gw2.example.com"}}}},"afterMs":50}
+{"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com"}}}}
+{"reply":{"ok":{"kind":"prompt","prompt":{"kind":"saml","samlRequest":"https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL-2","samlMethod":"REDIRECT","supportsBrowser":true}}}}
+{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"saml","username":"alice","preloginCookie":"cookie-ABCDEF"},"rememberSignIn":true}}}
+{"reply":{"ok":5}}
+{"emit":{"attempt":5,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"prelogin"}},"afterMs":50}
+{"emit":{"attempt":5,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"portalConfig"}},"afterMs":50}
+{"emit":{"attempt":5,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"gatewayLogin","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
+{"emit":{"attempt":5,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
+{"emit":{"attempt":5,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"gateways":[{"name":"EU-West","address":"gw1.example.com"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[],"signIn":"issued"}}},"afterMs":50}
+{"expect":"GPService2.TakeIssuedSignIn","args":{"attempt":5}}
+{"reply":{"ok":{"server":"vpn.example.com","username":"alice","hostId":"host-id-0001","lastGateway":{"name":"EU-West","address":"gw1.example.com"},"userAuthCookie":"cookie-ABCDEF","prelogonUserAuthCookie":"cookie-PRELOGON"}}}
+{"expect":"GPService2.Disconnect"}
+{"emit":{"attempt":5,"state":{"kind":"disconnecting","cancelling":false}}}
+{"emit":{"attempt":5,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}
