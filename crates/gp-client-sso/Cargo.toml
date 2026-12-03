@@ -16,5 +16,15 @@ webkit6.workspace = true
 serde_json.workspace = true
 libc.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+tokio-rustls.workspace = true
+rcgen.workspace = true
+x11rb = { workspace = true, features = ["xtest"] }
+
 [lints]
 workspace = true
