@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, oneshot};
 
+use crate::handle::CoreHandle;
 use crate::runtime::{Bus, CoreState};
 use crate::session::snapshot::{AppSnapshot, CoreEvent};
 use host::Host;
@@ -350,10 +351,10 @@ pub(crate) enum SystemCommand {
   },
 }
 
-/// The system task; runs for the life of the process.
-pub(crate) async fn handle(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<SystemCommand>) {
+/// The system task; runs for the life of the process. `router` takes its commands to the other tasks.
+pub(crate) async fn handle(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<SystemCommand>, router: CoreHandle) {
   let lookup = release_lookup(core.options.bus);
-  run(core, commands, Arc::new(host::RealHost::here()), lookup).await;
+  run(core, commands, router, Arc::new(host::RealHost::here()), lookup).await;
 }
 
 /// Where the system task looks releases up: the app on the system bus asks GitHub. Only tests start a
@@ -370,6 +371,8 @@ fn release_lookup(bus: Bus) -> Lookup {
 
 struct System {
   core: Arc<CoreState>,
+  /// The re-check after an install goes to the session actor through the router.
+  router: CoreHandle,
   host: Arc<dyn Host>,
   updates: Updates,
   /// One backend install or self-update at a time.
@@ -381,11 +384,13 @@ struct System {
 async fn run(
   core: Arc<CoreState>,
   mut commands: mpsc::UnboundedReceiver<SystemCommand>,
+  router: CoreHandle,
   host: Arc<dyn Host>,
   lookup: Lookup,
 ) {
   let system = Arc::new(System {
     core,
+    router,
     host,
     updates: Updates::new(lookup),
     busy: tokio::sync::Mutex::new(()),
@@ -458,7 +463,9 @@ impl System {
   }
 
   /// Names the last backend release a lookup found. Without one it asks once more, since the install
-  /// needs the network anyway, and only then falls back to [`FIRST_BACKEND`].
+  /// needs the network anyway, and only then falls back to [`FIRST_BACKEND`]. An install that put the
+  /// backend in place reads the gate again before it answers: `gpservice --stop-idle` starts no new
+  /// owner, so nothing else would (3.1, 6.5).
   async fn install_backend(&self, kind: InstallKind) -> InstallOutcome {
     let _one = self.busy.lock().await;
     let known = self.core.app.borrow().updates.backend_known.is_some();
@@ -479,6 +486,7 @@ impl System {
       InstallOutcome::Installed { .. } | InstallOutcome::RestartPending
     ) {
       self.core.app.send_modify(|s| record_install(s, &version));
+      let _ = self.router.check_backend().await;
     }
     outcome
   }
@@ -638,9 +646,9 @@ mod tests {
   use super::script::{PROLOGUE, SHELL};
   use super::updates::stub::{self, Reply};
   use super::*;
-  use crate::handle::CoreHandle;
   use crate::keyring::PinStore;
   use crate::runtime::{self, Bus, CoreOptions, Env};
+  use crate::session::SessionCommand;
 
   const PKEXEC: &str = "/usr/bin/pkexec";
 
@@ -801,7 +809,23 @@ mod tests {
     /// Where a test writes what the session actor would.
     state: Arc<CoreState>,
     host: Arc<FakeHost>,
+    /// The re-checks the session actor was asked for.
+    checks: Arc<AtomicU16>,
     _root: tempfile::TempDir,
+  }
+
+  /// The session actor's part here: answers a re-check with the gate in the snapshot and counts it.
+  async fn session(
+    state: Arc<CoreState>,
+    mut commands: mpsc::UnboundedReceiver<SessionCommand>,
+    checks: Arc<AtomicU16>,
+  ) {
+    while let Some(command) = commands.recv().await {
+      if let SessionCommand::CheckBackend { reply } = command {
+        checks.fetch_add(1, AtomicOrdering::SeqCst);
+        let _ = reply.send(state.app.borrow().system.gate.unwrap_or(BackendGate::Missing));
+      }
+    }
   }
 
   /// A core as tests start it (design 1.6), with its files under `root`; the helper prints versions.
@@ -837,13 +861,21 @@ mod tests {
     tokio::spawn(run(
       Arc::clone(&started.state),
       started.system,
+      started.handle.clone(),
       Arc::clone(&host) as Arc<dyn Host>,
       lookup,
+    ));
+    let checks = Arc::new(AtomicU16::new(0));
+    tokio::spawn(session(
+      Arc::clone(&started.state),
+      started.session,
+      Arc::clone(&checks),
     ));
     Running {
       core: started.handle,
       state: started.state,
       host,
+      checks,
       _root: root,
     }
   }
@@ -970,7 +1002,11 @@ mod tests {
     let root = tempfile::tempdir().unwrap();
     let started = build(root.path());
     assert_eq!(started.state.options.bus, Bus::Session);
-    tokio::spawn(handle(Arc::clone(&started.state), started.system));
+    tokio::spawn(handle(
+      Arc::clone(&started.state),
+      started.system,
+      started.handle.clone(),
+    ));
     let core = &started.handle;
     let unreachable = Some(Err(UpdateCheckError::Unreachable));
     let snapshot = settle(core, |s| s.updates.app.is_some() && !s.updates.checking).await;
@@ -1352,6 +1388,39 @@ mod tests {
     let snapshot = core.app().borrow().clone();
     assert_eq!(snapshot.updates.backend_installed.as_deref(), Some("1.7.2"));
     assert_eq!(snapshot.backend_update(), None);
+  }
+
+  /// The gate is read again once an install put the backend in place, before the install answers.
+  #[tokio::test]
+  async fn an_install_that_put_the_backend_in_place_reads_the_gate_again() {
+    let server = stub::serve(|_| Reply::Json(404, "{}".into())).await;
+    let host = fedora("/usr/bin/gp-client");
+    host.answer(
+      &[PKEXEC],
+      Answer::exit(126, "Error executing command as another user: Not authorized"),
+    );
+    let running = start(host, server.url(), Duration::from_secs(10));
+    let core = &running.core;
+    let checks = || running.checks.load(AtomicOrdering::SeqCst);
+    assert_eq!(
+      core.install_backend(InstallKind::Dnf).await.unwrap(),
+      InstallOutcome::Cancelled
+    );
+    assert_eq!(checks(), 0);
+    running.host.answer(&[PKEXEC], Answer::ok(""));
+    assert_eq!(
+      core.install_backend(InstallKind::Dnf).await.unwrap(),
+      InstallOutcome::Installed { reboot: false }
+    );
+    assert_eq!(checks(), 1);
+    running
+      .host
+      .answer(&[PKEXEC], Answer::exit(3, "gpservice: a tunnel is up"));
+    assert_eq!(
+      core.install_backend(InstallKind::Dnf).await.unwrap(),
+      InstallOutcome::RestartPending
+    );
+    assert_eq!(checks(), 2);
   }
 
   #[tokio::test]

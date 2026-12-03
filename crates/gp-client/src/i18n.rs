@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use gp_client_core::ImportError;
 use gp_client_core::config::{ConfigError, LocaleChoice};
-use gp_client_core::protocol::{CertificateReason, FailureKind, FileField, RejectedField};
+use gp_client_core::notify::Text;
+use gp_client_core::protocol::{CertificateReason, DisconnectReason, FailureKind, FileField, RejectedField};
+use gp_client_core::session::Notice;
 use gp_client_core::session::snapshot::{ConnSnapshot, Phase, Step};
 use gp_client_core::system::{InstallKind, InstallOutcome, SelfUpdateOutcome, StepAction, UpdateCheckError};
 use gp_client_core::vault::VaultError;
@@ -155,13 +157,6 @@ pub(crate) fn language_options() -> Vec<LanguageOption> {
 }
 
 /// "11h 59m", "4m 12s", "12s": 1.6.1's duration format, the same in every language.
-#[cfg_attr(
-  not(test),
-  expect(
-    dead_code,
-    reason = "the session row (A2) and, after the C2 merge, the expiry notice call it"
-  )
-)]
 pub(crate) fn duration(secs: u64) -> String {
   let (h, m, s) = (secs / 3600, secs % 3600 / 60, secs % 60);
   if h > 0 {
@@ -268,6 +263,66 @@ pub(crate) fn dropped_sub(retries: u32, failure_kind: Option<&FailureKind>) -> O
     Some(main_sub_dropped(retries).into())
   } else {
     failure_kind.map(failure)
+  }
+}
+
+/// The desktop notification of a notice (1.14). `now` is in Unix seconds, for the time the expiry
+/// warning gives.
+pub(crate) fn notice(notice: &Notice, now: u64) -> Text {
+  let text = |summary: &str, body: String| Text {
+    summary: summary.to_owned(),
+    body,
+    extend: None,
+  };
+  match notice {
+    Notice::Connected { portal } => text(notify_connected_title(), notify_connected_body(portal)),
+    Notice::Ended(reason) => {
+      let (summary, body) = ended(reason);
+      text(summary, body)
+    }
+    Notice::SessionExpiring {
+      expires_at,
+      message,
+      can_extend,
+    } => {
+      let body = match message.trim() {
+        "" => notify_session_expiring_body(duration(expires_at.saturating_sub(now))),
+        message => message.to_owned(),
+      };
+      Text {
+        extend: can_extend.then(|| main_extend_session().to_owned()),
+        ..text(notify_session_expiring_title(), body)
+      }
+    }
+    Notice::SessionExtended => text(main_session_extended(), String::new()),
+    Notice::SessionExtendFailed(f) => text(main_session_extend_failed(), failure(&f.kind).to_string()),
+    Notice::DisconnectFailed(f) => text(notify_error_title(), failure(&f.kind).to_string()),
+    Notice::BrowserSignInUnsupported => text(app_name(), sso_browser_unsupported().to_owned()),
+    Notice::UpdateAvailable { version } => text(notify_update_title(), notify_update_body(version)),
+  }
+}
+
+/// The summary and body of an ended attempt; core never sends `User` or `Idle` (D10).
+fn ended(reason: &DisconnectReason) -> (&'static str, String) {
+  let disconnected = notify_disconnected_title();
+  match reason {
+    DisconnectReason::Failed { failure: f } => (notify_error_title(), failure(&f.kind).to_string()),
+    DisconnectReason::Dropped { retries, .. } if *retries > 0 => (disconnected, notify_dropped().to_owned()),
+    DisconnectReason::Dropped { failure: Some(f), .. } => (disconnected, failure(&f.kind).to_string()),
+    DisconnectReason::SessionEnded { message } => {
+      let ended = main_sub_session_ended();
+      let body = match message.as_deref().map(str::trim) {
+        None | Some("") => ended.to_owned(),
+        Some(message) => format!("{ended}\n{message}"),
+      };
+      (disconnected, body)
+    }
+    DisconnectReason::SmartCardRemoved => (disconnected, notify_card_removed().to_owned()),
+    DisconnectReason::ExternalRequest => (disconnected, notify_disconnected_external().to_owned()),
+    DisconnectReason::Dropped { failure: None, .. }
+    | DisconnectReason::ControllerLost
+    | DisconnectReason::User
+    | DisconnectReason::Idle => (disconnected, notify_disconnected_body().to_owned()),
   }
 }
 
@@ -418,7 +473,7 @@ pub(crate) fn install_note(kind: InstallKind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-  use gp_client_core::protocol::{DisconnectReason, Failure};
+  use gp_client_core::protocol::Failure;
 
   use super::*;
 
@@ -589,6 +644,147 @@ mod tests {
       );
       assert_eq!(install_step(StepAction::RestartService), "Restart the VPN service");
       assert_eq!(install_note(InstallKind::Apk), install_note_default());
+    });
+  }
+
+  fn failed(kind: FailureKind) -> Failure {
+    Failure {
+      kind,
+      detail: String::new(),
+      server: None,
+    }
+  }
+
+  /// One of each variant, and each row of the 1.14 table.
+  fn all_notices() -> Vec<Notice> {
+    let expiring = |message: &str, can_extend| Notice::SessionExpiring {
+      expires_at: 1_300,
+      message: message.into(),
+      can_extend,
+    };
+    vec![
+      Notice::Connected {
+        portal: "vpn.example.com".into(),
+      },
+      Notice::Ended(DisconnectReason::Failed {
+        failure: failed(FailureKind::Network),
+      }),
+      Notice::Ended(DisconnectReason::Dropped {
+        retries: 3,
+        failure: Some(failed(FailureKind::Network)),
+      }),
+      Notice::Ended(DisconnectReason::Dropped {
+        retries: 0,
+        failure: Some(failed(FailureKind::BackendStopped)),
+      }),
+      Notice::Ended(DisconnectReason::Dropped {
+        retries: 0,
+        failure: None,
+      }),
+      Notice::Ended(DisconnectReason::SessionEnded {
+        message: Some("Logged out by the administrator".into()),
+      }),
+      Notice::Ended(DisconnectReason::SessionEnded { message: None }),
+      Notice::Ended(DisconnectReason::SmartCardRemoved),
+      Notice::Ended(DisconnectReason::ExternalRequest),
+      Notice::Ended(DisconnectReason::ControllerLost),
+      expiring("", true),
+      expiring("Save your work", false),
+      Notice::SessionExtended,
+      Notice::SessionExtendFailed(failed(FailureKind::GatewayRejected)),
+      Notice::DisconnectFailed(failed(FailureKind::NotAuthorized)),
+      Notice::BrowserSignInUnsupported,
+      Notice::UpdateAvailable {
+        version: "2.1.0".into(),
+      },
+    ]
+  }
+
+  /// The table gives the extension result a summary only.
+  #[test]
+  fn every_notice_has_its_text_in_every_locale() {
+    let variant = |notice: &Notice| match notice {
+      Notice::Connected { .. } => 0,
+      Notice::Ended(_) => 1,
+      Notice::SessionExpiring { .. } => 2,
+      Notice::SessionExtended => 3,
+      Notice::SessionExtendFailed(_) => 4,
+      Notice::DisconnectFailed(_) => 5,
+      Notice::BrowserSignInUnsupported => 6,
+      Notice::UpdateAvailable { .. } => 7,
+    };
+    let covered: std::collections::BTreeSet<_> = all_notices().iter().map(variant).collect();
+    assert_eq!(covered.len(), 8);
+    for locale in Locale::ALL {
+      with_locale(locale, || {
+        for n in all_notices() {
+          let text = notice(&n, 1_000);
+          assert!(!text.summary.is_empty(), "{locale:?} {n:?}");
+          assert!(
+            !text.body.is_empty() || n == Notice::SessionExtended,
+            "{locale:?} {n:?}"
+          );
+        }
+      });
+    }
+  }
+
+  #[test]
+  fn notices_follow_the_1_14_table() {
+    with_locale(Locale::En, || {
+      let texts: Vec<(String, String, Option<String>)> = all_notices()
+        .iter()
+        .map(|n| notice(n, 1_000))
+        .map(|t| (t.summary, t.body, t.extend))
+        .collect();
+      let text = |summary: &str, body: &str| (summary.to_owned(), body.to_owned(), None);
+      assert_eq!(
+        texts,
+        [
+          text("GP Client connected", "Connected to vpn.example.com"),
+          text("GP Client error", "Could not reach the server"),
+          text(
+            "GP Client disconnected",
+            "The connection was lost and could not be restored"
+          ),
+          text("GP Client disconnected", "The VPN service stopped"),
+          text("GP Client disconnected", "The VPN connection has ended"),
+          text(
+            "GP Client disconnected",
+            "The gateway ended the session. Connect again to sign in.\nLogged out by the administrator"
+          ),
+          text(
+            "GP Client disconnected",
+            "The gateway ended the session. Connect again to sign in."
+          ),
+          text(
+            "GP Client disconnected",
+            "Smart card not found. The VPN session ended. Re-insert your card and reconnect."
+          ),
+          text("GP Client disconnected", "Another program disconnected the VPN"),
+          text("GP Client disconnected", "The VPN connection has ended"),
+          (
+            "Session ending soon".into(),
+            "Your VPN session ends in 5m 0s".into(),
+            Some("Extend session".into())
+          ),
+          text("Session ending soon", "Save your work"),
+          text("Session extended", ""),
+          text(
+            "The session could not be extended",
+            "The gateway did not accept the sign-in"
+          ),
+          text("GP Client error", "Not allowed to manage the VPN"),
+          text(
+            "GP Client",
+            "This portal does not allow browser sign-in. Using the built-in window."
+          ),
+          text(
+            "GP Client update available",
+            "Version 2.1.0 is available. Open Settings > About to update."
+          ),
+        ]
+      );
     });
   }
 

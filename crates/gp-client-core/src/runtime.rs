@@ -54,7 +54,7 @@ impl Core {
     let runtime = runtime()?;
     let started = build(options, Env::here()?, runtime.handle());
     runtime.spawn(session::handle(Arc::clone(&started.state), started.session));
-    runtime.spawn(system::handle(started.state, started.system));
+    runtime.spawn(system::handle(started.state, started.system, started.handle.clone()));
     Ok(started.handle)
   }
 }

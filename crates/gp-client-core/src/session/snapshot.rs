@@ -22,6 +22,9 @@ pub struct ConnSnapshot {
   pub step: Option<Step>,
   pub challenge: Option<Challenge>,
   pub connected: Option<Arc<protocol::ConnectedInfo>>,
+  /// The tunnel counters while the details are open and the tunnel is connected (`set_details_open`),
+  /// sampled every 2 s; `None` otherwise.
+  pub statistics: Option<protocol::TunnelStatistics>,
   /// How the last attempt ended; cleared by the next connect.
   pub ended: Option<DisconnectReason>,
 }
