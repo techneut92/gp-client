@@ -58,6 +58,57 @@ fork).
   test that started it, and a GUI that leaves the bus while its sign-in
   request waits for a delayed answer is still reported as a lost controller.
   The scenario format is described in its README.
+- **Sign-in window of GP Client 2.0.** The `gp-client-sso` helper shows the
+  identity provider's page in a process of its own: it reads one request,
+  answers with one result and ends at once when GP Client closes its input or
+  quits. A sign-in that completes by itself, through the callback, the
+  response headers or the page, never shows a window; a page that waits for
+  the user appears one second after it settles, and after 10 seconds at the
+  latest; one that asks for a password or shows a dialog appears at once. Once
+  shown, it comes to the front again only when the sign-in needs a decision.
+  Sign-in data in the page counts when the response headers announce a sign-in
+  without usable data. A rejected sign-in, a page that cannot be loaded and a
+  certificate problem are shown in a status row above the page with Cancel,
+  and Try again where it helps; an expired, not yet valid, untrusted or
+  mismatched certificate is named as such. A temporarily unavailable or
+  unreachable page is tried once more with a fresh request before the window
+  shows it; a first page that is slow to answer is waited for. The second try
+  shows the failure when its first page has not answered within 30 seconds,
+  also for a sign-in that starts with a posted form, and that page then stops
+  loading, so a late answer cannot change the page or the address behind the
+  failure. A page that asks for a password has answered, so that limit never
+  ends a sign-in while its password prompt is open, and Try again after a
+  failed secure connection on the second try gets the same 30 seconds instead
+  of loading without end. Try again after a rejected sign-in reports the sites
+  of that sign-in, so GP Client can start it over; after a page that could not
+  be loaded it reports none, as the identity provider rejected nothing. While
+  the status row blocks the page, the page can no longer open another page or
+  ask for a password or a client certificate. A sign-in that ignores
+  certificate errors keeps no cookies, cache or other website data, so nothing
+  it loaded can reach a later sign-in that checks certificates; it signs in
+  afresh each time, and forgetting a sign-in still clears what earlier
+  sign-ins kept. A certificate signed by a CA in the listed CA files is accepted after one
+  check; the sign-in request is then loaded again, so a form the identity
+  provider posts is posted again instead of being lost. Pop-ups open in the
+  same window, and a form posted to a new window is posted there with its
+  fields. Okta FastPass links open Okta Verify, links to other apps such as
+  `mailto:` and `tel:` do nothing instead of ending the sign-in, a page that
+  asks for a client certificate ends the sign-in with that reason, and
+  downloads, full screen and permission requests are refused. The address bar
+  shows the server apart from the path, so a long path never hides the end of
+  the server name, and it names the page shown, never one still loading, so a
+  link that opens a new window cannot put another server's name over the
+  current page; while a certificate problem or a failed load blocks the page,
+  it names the server that failed. Pages always run in WebKit's sandbox and
+  without a remote inspector, also when
+  `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS`,
+  `WEBKIT_INSPECTOR_SERVER` or `WEBKIT_INSPECTOR_HTTP_SERVER` is set. Cookies
+  that outlast the browser session stay in the cookie file 1.6.1 used, so an
+  identity provider session kept in one signs in silently after the upgrade,
+  and the folder that holds them, the one 1.6.1 left included, is made private
+  to the user on every start. Forgetting a sign-in removes the website data of
+  its own sites only, and a sign-in that passes through very many sites still
+  ends with its result. `--version` prints the GTK and WebKitGTK versions.
 
 ### Changed
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its
