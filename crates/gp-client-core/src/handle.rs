@@ -11,7 +11,7 @@ use crate::pkcs11::{self, CertInfo};
 use crate::protocol::Failure;
 use crate::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent};
 use crate::session::{ChallengeAnswer, ProbeForm, ProbeOutcome, SessionCommand};
-use crate::system::{InstallKind, InstallOutcome, RestartKind, SelfUpdateOutcome, SystemCommand};
+use crate::system::{BackendGate, InstallKind, InstallOutcome, RestartKind, SelfUpdateOutcome, SystemCommand};
 use crate::vault::VaultError;
 
 pub(crate) enum Command {
@@ -226,6 +226,12 @@ impl CoreHandle {
     self.ask(|reply| Command::Session(SessionCommand::VpncScripts { reply }))
   }
 
+  /// Re-check on the gate screens: reads the backend gate again, which may start the service, and
+  /// answers it; `app().system.gate` follows.
+  pub fn check_backend(&self) -> oneshot::Receiver<BackendGate> {
+    self.ask(|reply| Command::Session(SessionCommand::CheckBackend { reply }))
+  }
+
   pub fn save_settings(&self, form: SettingsForm) -> oneshot::Receiver<Result<(), ConfigError>> {
     self.store(|reply| StoreCommand::SaveSettings { form, reply })
   }
@@ -321,6 +327,7 @@ mod tests {
         SessionCommand::SetDetailsOpen(_) => "set_details_open",
         SessionCommand::Probe { .. } => "probe",
         SessionCommand::VpncScripts { .. } => "vpnc_scripts",
+        SessionCommand::CheckBackend { .. } => "check_backend",
         SessionCommand::Callback { .. } => "callback",
         SessionCommand::Quit { .. } => "quit",
       },
@@ -374,6 +381,7 @@ mod tests {
       ),
       ("scan_certs", Box::new(|c| drop(c.scan_certs("/m.so")))),
       ("vpnc_scripts", Box::new(|c| drop(c.vpnc_scripts()))),
+      ("check_backend", Box::new(|c| drop(c.check_backend()))),
       (
         "save_settings",
         Box::new(move |c| drop(c.save_settings(settings.clone()))),

@@ -84,7 +84,6 @@ main_details_transport_tls
 main_details_tunnel
 main_disconnect
 main_expires
-main_extend_session
 main_forgot_pin
 main_gateway
 main_gateway_direct
@@ -111,8 +110,6 @@ main_reset_body
 main_reset_confirm
 main_reset_title
 main_session_expires
-main_session_extend_failed
-main_session_extended
 main_session_extending
 main_settings_title
 main_setup_confirm_label
@@ -131,7 +128,6 @@ main_sub_connected
 main_sub_establishing
 main_sub_not_encrypted
 main_sub_reconnecting_attempt
-main_sub_session_ended
 main_system_type
 main_system_type_hint
 main_term_label
@@ -239,18 +235,6 @@ migrate_importing
 migrate_remove
 migrate_sub
 migrate_title
-notify_card_removed
-notify_connected_body
-notify_connected_title
-notify_disconnected_body
-notify_disconnected_external
-notify_disconnected_title
-notify_dropped
-notify_error_title
-notify_session_expiring_body
-notify_session_expiring_title
-notify_update_body
-notify_update_title
 pin_card_generic
 pin_card_named
 pin_card_token
@@ -378,7 +362,6 @@ settings_updating
 settings_updating_secs
 sso_browser_paste_invalid
 sso_browser_paste_label
-sso_browser_unsupported
 sso_browser_waiting
 sso_gateway_sub
 sso_gateway_title

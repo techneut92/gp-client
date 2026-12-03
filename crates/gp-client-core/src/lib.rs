@@ -2,14 +2,17 @@
 
 pub mod config;
 pub mod identity;
+pub mod notify;
 pub mod paths;
 pub mod ping;
 pub mod session;
 pub mod single_instance;
+pub mod sso;
 pub mod system;
 pub mod vault;
 
 mod autostart;
+mod backend;
 mod handle;
 mod import;
 mod keyring;

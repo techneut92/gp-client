@@ -1,13 +1,14 @@
 //! The one store (design 1.5): the core's snapshots and events bridged into a GPUI entity, the UI
 //! state that outlives window re-creation, and the reveal and extension-result edges derived from
-//! snapshots, each computed once. Desktop notifications are core's (1.14).
+//! snapshots, each computed once. Core's notices go to the desktop through one [`Notifier`] (1.14).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gp_client_core::CoreHandle;
 use gp_client_core::identity::Identity;
+use gp_client_core::notify::Notifier;
 use gp_client_core::protocol::{DisconnectReason, Extension};
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, CoreEvent, Phase};
 use gp_client_core::system::{BackendGate, InstallKind};
@@ -299,6 +300,8 @@ pub(crate) struct Store {
   edges: Edges,
   ticker: Option<Task<()>>,
   extension_timer: Option<Task<()>>,
+  /// `None` in the headless tests, which show nothing on the desktop.
+  notifier: Option<Notifier>,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -320,11 +323,13 @@ pub(crate) fn core(cx: &App) -> CoreHandle {
   cx.global::<CoreGlobal>().0.clone()
 }
 
-/// Creates the store from the core's current snapshots and bridges the core's receivers into it.
+/// Creates the store from the core's current snapshots, bridges the core's receivers into it and
+/// starts the one notifier.
 pub(crate) fn init(core: CoreHandle, cx: &mut App) -> Entity<Store> {
   let (conn, app, events) = (core.conn(), core.app(), core.events());
+  let notifier = Notifier::start(&core);
   cx.set_global(CoreGlobal(core));
-  start(conn, app, events, cx)
+  start(conn, app, events, Some(notifier), cx)
 }
 
 /// The store over three receivers, with one bridge task each.
@@ -332,6 +337,7 @@ pub(crate) fn start(
   mut conn_rx: watch::Receiver<ConnSnapshot>,
   mut app_rx: watch::Receiver<AppSnapshot>,
   mut events: broadcast::Receiver<CoreEvent>,
+  notifier: Option<Notifier>,
   cx: &mut App,
 ) -> Entity<Store> {
   let conn = conn_rx.borrow_and_update().clone();
@@ -344,6 +350,7 @@ pub(crate) fn start(
     edges: Edges::default(),
     ticker: None,
     extension_timer: None,
+    notifier,
   });
   cx.set_global(StoreGlobal(store.clone()));
   store.update(cx, |store, cx| {
@@ -449,12 +456,20 @@ impl Store {
 
   fn on_event(&mut self, event: CoreEvent, cx: &mut Context<Self>) {
     match event {
-      // Core sends each desktop notice once per backend owner and attempt (1.14); the store adds none.
-      CoreEvent::Notify(notice) => match notice {},
+      // Core sends each notice once per backend owner and attempt (1.14); the store adds none.
+      CoreEvent::Notify(notice) => {
+        if let Some(notifier) = &self.notifier {
+          notifier.show(&notice, i18n::notice(&notice, unix_now()));
+        }
+      }
       CoreEvent::OpenUrl(url) => platform::open_url(&url, cx),
       CoreEvent::CallbackRejected => cx.emit(StoreEvent::CallbackRejected),
     }
   }
+}
+
+fn unix_now() -> u64 {
+  SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// A store over test channels, as `app::run` sets it up, for the headless tests.
@@ -500,7 +515,7 @@ pub(crate) mod headless {
     let store = cx.update(|cx| {
       gpui_kit::init(cx);
       windows::init(cx);
-      let store = super::start(conn_rx, app_rx, events_rx, cx);
+      let store = super::start(conn_rx, app_rx, events_rx, None, cx);
       cx.subscribe(&store, move |_, event, _| record.borrow_mut().push(event.clone()))
         .detach();
       store

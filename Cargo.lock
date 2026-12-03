@@ -2681,6 +2681,7 @@ dependencies = [
  "chacha20poly1305",
  "directories",
  "futures",
+ "gp-mock-service",
  "gp-protocol",
  "gp-sso",
  "keyring",

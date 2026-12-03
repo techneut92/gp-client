@@ -147,13 +147,74 @@ fork).
   from 1.7.0 on, also when newer releases of another major or release
   candidates came out after it. A release counts once its packages and
   `SHA256SUMS` are uploaded, so an update is never offered before its
-  download exists.
+  download exists. After an install that put the backend in place, GP Client
+  checks the backend again on its own.
 - **Copy diagnostics.** A plain-text report for support: the GP Client
   version and how it is installed, the OS, the desktop session, the backend
   version, protocol and compatibility, the connection state, the code and
   server of the last failure, the sign-in graphics mode and the WebKitGTK and
   GTK versions. It never holds identity names, usernames, portal paths,
   passwords, cookies, PINs, sign-in data, tunnel addresses or logs.
+- **Connection session of GP Client 2.0.** `gp-client-core` now runs the whole
+  connection: it checks that the backend speaks protocol 6 before anything
+  else and says whether the backend is missing, too old or too new; it asks
+  for the smart-card PIN, reads certificate files, checks the portal, signs in
+  through the sign-in window or the browser and follows the backend through
+  MFA, gateway choice, a gateway's own sign-in, reconnects and the session
+  timer. A cancel stops whatever runs at that moment, also the sign-in window
+  and a request already on its way to the backend, and ends quietly. The
+  gateway list shows each gateway's response time as it arrives, "Always use
+  this gateway" is remembered, a remembered sign-in that connects through
+  another gateway remembers that gateway, and one the gateway refuses is
+  forgotten and replaced by a single new sign-in. A sign-in window that crashes
+  on the graphics driver is restarted once with safer graphics, which are then
+  kept. Browser sign-in serves the sign-in page from a private local address
+  that answers one request, which also makes POST-binding portals work in the
+  browser. The session reports connects, ends, the session-expiry warning and
+  extension results once per connection, and shows them as desktop
+  notifications with the app's icon and an Extend button. One D-Bus connection
+  serves the whole session, and no password, PIN, cookie, MFA code or SAML
+  request reaches a log, a state broadcast, the debug output or the app's own
+  output. The backend check runs again when a backend appears, without
+  starting one, on Connect, and on Re-check, which after installing or updating
+  the backend leaves the "Backend missing" and "Backend update required"
+  screens without a restart of the app; a backend that leaves or crashes is
+  never started again because it left. The backend's version and protocol
+  range and the sign-in window's last exit code are part of the app state for
+  the diagnostics and the backend update check, and the tunnel statistics are
+  part of the connection state.
+  A slow system authentication dialog is waited for however long it stays
+  open. A cancel given while a request to the backend fails still ends the
+  connection quietly as cancelled, a cancel while a certificate file hangs
+  ends at once, and Detect gives up on such a file after 10 seconds. A
+  connection another program starts right after a failed one shows neither
+  the identity nor the failure of the one before. A disconnect the backend
+  refuses leaves the connection as it was, says so and can be tried again. The session-expiry warning keeps
+  time across suspend, and quitting waits at most 3 seconds, also while a
+  request to the backend still waits for its answer and while the system bus
+  does not answer yet. A connection another
+  program started is shown but never answered, extended, announced or stopped
+  on quit; only Disconnect stops it. A backend that stops during a connection
+  ends it as stopped, and GP Client does not start it again on its own. State
+  messages from anyone but the backend are ignored, and only the system bus
+  itself can report that the backend left or changed. Forget sign-in now also
+  holds when the sign-in window crashes, a sign-in result counts while a
+  process the window left behind still runs, and a step that fails after a
+  cancel ends quietly. A connection another program starts while GP Client
+  prepares its own is shown once that one ends, also when the backend refuses
+  it as busy, and the state the backend reports when it appears is not undone
+  by older messages. Losing the connection to the system bus ends the
+  connection as stopped instead of showing it as connected. The tunnel
+  statistics skip the reads they missed instead of catching up in a burst. A
+  sign-in issued while the identity's sign-in method or certificate was
+  changed is not remembered, and requests that carry secrets leave fewer
+  copies of them in memory. A cancel given while GP Client reads what a
+  gateway's own sign-in asks for sends no saved password and opens no sign-in
+  window. A new sign-in window waits until the one before it has closed, so two
+  never share the sign-in data. Messages the sign-in window writes in another
+  encoding than UTF-8 no longer stop GP Client from reading the ones after
+  them, so a graphics crash is still recognised. A state the backend reports
+  just before an older answer to a state request is no longer lost.
 
 ### Changed
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its
