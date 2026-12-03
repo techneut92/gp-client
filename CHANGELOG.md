@@ -29,6 +29,15 @@ fork).
   character are refused; the error names the part and, for a size, its
   length. Parsed values are never shown in errors or debug output, only their
   lengths.
+- **Core of GP Client 2.0.** The `gp-client-core` crate reads and writes the
+  1.6.1 `config.json`, the identity vault and the remembered unlock PIN as they
+  are, so an upgrade keeps every identity and setting and a downgrade to 1.6.1
+  reads what 2.0 wrote. Settings 1.6.1 does not know are written only when set
+  and are ignored by 1.6.1. It also holds the app state the windows and the
+  tray show, the single-instance guard, the autostart entry and the float
+  rules for tiling desktops.
+- **COSMIC float rule.** On COSMIC, GP Client adds a tiling exception for its
+  window, so it opens floating at its fixed size.
 
 ### Changed
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its
@@ -38,6 +47,74 @@ fork).
   workspace, until 2.0 replaces them. A lint workflow checks formatting,
   clippy, `cargo deny` and the dependency rules of the new stack, and
   `scripts/cargo-serial` runs one cargo build at a time on a workstation.
+- **Single instance.** A second start still hands its window request or
+  browser sign-in callback to the running GP Client, and 1.6.1 starts still
+  work. The running app now answers whether it accepted the message; a browser
+  sign-in callback counts as accepted only when a sign-in waits for it and can
+  read it. The app reads at most 1 MiB within 5 seconds and accepts only
+  `globalprotectcallback:` URLs.
+- **The import from gpgui stays.** The screen that imports identities and
+  settings from the predecessor app is kept; its expired removal note is gone.
+
+### Fixed
+- **A damaged `config.json` no longer resets every setting.** GP Client runs
+  on the defaults and leaves the file alone until a setting is changed; that
+  save keeps the old file as `config.json.invalid`, also when it belongs to
+  another user, and a failed save leaves the old file in place. The identity
+  picked in the main window still changes meanwhile and is saved with that
+  first setting. A damaged file no longer makes a later unlock
+  overwrite the connection settings of every identity with defaults, as it
+  did in 1.6.1.
+- **A vault that opens but cannot be read is no longer shown as empty.** 1.6.1
+  showed no identities and its next save erased them all; now the vault is
+  reported unreadable, never written, and only a reset removes it.
+- **The Pop Shell float rule matches the window.** The `gp-client` entry, which
+  never matched, is replaced by one for `io.github.techneut92.GPClient`.
+- **Float rules are written only for a tiling desktop in use.** The 1.6.1
+  Flatpak created a Pop Shell config file on every desktop, because its file
+  access creates the folder. GP Client now adds the Pop Shell rule only to a
+  config file Pop Shell made itself, and the COSMIC rule only in a COSMIC
+  session. A rule file that is a symlink, as dotfiles managers make, gets the
+  rule at its target and stays a link.
+- **The autostart entry shows the app icon.** It now names
+  `io.github.techneut92.GPClient` instead of `gp-client`. An entry that is a
+  symlink, as dotfiles managers make, is updated at its target and stays a
+  link, as in 1.6.1, also when the target file is missing. A settings save
+  changes the entry only when Run at startup or Start minimized changed.
+- **A leftover temporary file can no longer widen file permissions.** The
+  vault and config are written through a newly created private temporary
+  file every time.
+- **Checking for a system keyring no longer opens it.** 1.6.1 read the stored
+  unlock PIN to see whether a keyring was there, which could ask to unlock a
+  locked keyring. GP Client now only asks the session bus whether a Secret
+  Service runs, and asks again after a vault reset.
+
+### Security
+- **A second start talks only to a GP Client of the same user.** Before it
+  hands over a window request or a browser sign-in callback, a second start
+  checks that the running instance belongs to the same user. When another
+  user holds the name, or its holder takes no connection within 5 seconds, a
+  plain start opens on its own instead of exiting or waiting forever. A start
+  that carries a browser sign-in callback never opens the app: when no GP
+  Client of the same user takes the callback, also when none runs, it exits,
+  so the callback never stays in the command line of a running app.
+- **Saving the vault no longer leaves copies of saved passwords in freed
+  memory.** The identities are encoded into one buffer of the exact size,
+  which is wiped after the save, and the key derivation from the master PIN
+  wipes its intermediate values, from which the vault key could be computed.
+  Unlocking still leaves such a copy of a saved secret that contains a quote,
+  a backslash or a control character, as 1.6.1 did: the JSON decoder
+  unescapes it in a buffer it does not wipe.
+- **The remembered unlock PIN is removed whenever Remember unlock is off.**
+  Every settings save with it off removes the PIN again, so a removal that
+  failed on a locked keyring is retried. A new vault stores the PIN only when
+  Remember unlock is on and saved, and otherwise removes a PIN left by an
+  older vault. While `config.json` is damaged the PIN stays, because its
+  setting is unknown; the first change of any setting, the language included,
+  writes a new file, and when that file has Remember unlock off the PIN is
+  removed too.
+- **The log never shows vault content.** A vault that opens but cannot be
+  read is logged with the kind and position of the error only.
 
 ## [1.6.1] - 2026-10-01
 

@@ -1,0 +1,408 @@
+//! The UI's only way into core (design 1.6). Every action is one [`Command`] on one channel; queries
+//! answer on a `oneshot`. State comes back only through the snapshots.
+
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use zeroize::Zeroizing;
+
+use crate::config::{ConfigError, LocaleChoice, SettingsForm};
+use crate::identity::Identity;
+use crate::import::ImportError;
+use crate::pkcs11::{self, CertInfo};
+use crate::protocol::Failure;
+use crate::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent};
+use crate::session::{ChallengeAnswer, ProbeForm, ProbeOutcome, SessionCommand};
+use crate::system::{InstallKind, InstallOutcome, RestartKind, SelfUpdateOutcome, SystemCommand};
+use crate::vault::VaultError;
+
+pub(crate) enum Command {
+  Store(StoreCommand),
+  Session(SessionCommand),
+  System(SystemCommand),
+}
+
+type Reply<T> = oneshot::Sender<T>;
+
+pub(crate) enum StoreCommand {
+  CreateVault {
+    pin: Zeroizing<String>,
+    remember: bool,
+    reply: Reply<Result<(), VaultError>>,
+  },
+  Unlock {
+    pin: Zeroizing<String>,
+    reply: Reply<Result<(), VaultError>>,
+  },
+  ResetVault {
+    reply: Reply<Result<(), VaultError>>,
+  },
+  Identity {
+    name: String,
+    reply: Reply<Result<Identity, VaultError>>,
+  },
+  SaveIdentity {
+    previous_name: Option<String>,
+    identity: Box<Identity>,
+    reply: Reply<Result<(), VaultError>>,
+  },
+  DeleteIdentity {
+    name: String,
+    reply: Reply<Result<(), VaultError>>,
+  },
+  ForgetSignIn {
+    name: String,
+    reply: Reply<Result<(), VaultError>>,
+  },
+  Select {
+    name: String,
+  },
+  ScanCerts {
+    module: String,
+    reply: Reply<Vec<CertInfo>>,
+  },
+  SaveSettings {
+    form: SettingsForm,
+    reply: Reply<Result<(), ConfigError>>,
+  },
+  SetLocale(LocaleChoice),
+  SetTrayOnline(bool),
+  ImportGpgui {
+    reply: Reply<Result<usize, ImportError>>,
+  },
+  RemovePredecessor {
+    reply: Reply<Result<(), ImportError>>,
+  },
+}
+
+#[derive(Clone)]
+pub struct CoreHandle {
+  commands: mpsc::UnboundedSender<Command>,
+  conn: watch::Receiver<ConnSnapshot>,
+  app: watch::Receiver<AppSnapshot>,
+  events: broadcast::Sender<CoreEvent>,
+  runtime: tokio::runtime::Handle,
+}
+
+impl CoreHandle {
+  pub(crate) fn new(
+    commands: mpsc::UnboundedSender<Command>,
+    conn: watch::Receiver<ConnSnapshot>,
+    app: watch::Receiver<AppSnapshot>,
+    events: broadcast::Sender<CoreEvent>,
+    runtime: tokio::runtime::Handle,
+  ) -> Self {
+    Self {
+      commands,
+      conn,
+      app,
+      events,
+      runtime,
+    }
+  }
+
+  pub(crate) fn runtime(&self) -> &tokio::runtime::Handle {
+    &self.runtime
+  }
+
+  fn send(&self, command: Command) {
+    if self.commands.send(command).is_err() {
+      tracing::error!("core is gone; command dropped");
+    }
+  }
+
+  fn ask<T>(&self, command: impl FnOnce(Reply<T>) -> Command) -> oneshot::Receiver<T> {
+    let (reply, answer) = oneshot::channel();
+    self.send(command(reply));
+    answer
+  }
+
+  fn store<T>(&self, command: impl FnOnce(Reply<T>) -> StoreCommand) -> oneshot::Receiver<T> {
+    self.ask(|reply| Command::Store(command(reply)))
+  }
+
+  fn session(&self, command: SessionCommand) {
+    self.send(Command::Session(command));
+  }
+
+  fn system(&self, command: SystemCommand) {
+    self.send(Command::System(command));
+  }
+
+  pub fn conn(&self) -> watch::Receiver<ConnSnapshot> {
+    self.conn.clone()
+  }
+
+  pub fn app(&self) -> watch::Receiver<AppSnapshot> {
+    self.app.clone()
+  }
+
+  pub fn events(&self) -> broadcast::Receiver<CoreEvent> {
+    self.events.subscribe()
+  }
+
+  pub fn create_vault(&self, pin: Zeroizing<String>, remember: bool) -> oneshot::Receiver<Result<(), VaultError>> {
+    self.store(|reply| StoreCommand::CreateVault { pin, remember, reply })
+  }
+
+  pub fn unlock(&self, pin: Zeroizing<String>) -> oneshot::Receiver<Result<(), VaultError>> {
+    self.store(|reply| StoreCommand::Unlock { pin, reply })
+  }
+
+  pub fn reset_vault(&self) -> oneshot::Receiver<Result<(), VaultError>> {
+    self.store(|reply| StoreCommand::ResetVault { reply })
+  }
+
+  /// The full identity, secrets included: for the editor only.
+  pub fn identity(&self, name: &str) -> oneshot::Receiver<Result<Identity, VaultError>> {
+    let name = name.to_owned();
+    self.store(|reply| StoreCommand::Identity { name, reply })
+  }
+
+  /// Adds an identity, or replaces `previous_name` (a rename included) in one write.
+  pub fn save_identity(
+    &self,
+    previous_name: Option<String>,
+    identity: Identity,
+  ) -> oneshot::Receiver<Result<(), VaultError>> {
+    let identity = Box::new(identity);
+    self.store(|reply| StoreCommand::SaveIdentity {
+      previous_name,
+      identity,
+      reply,
+    })
+  }
+
+  pub fn delete_identity(&self, name: &str) -> oneshot::Receiver<Result<(), VaultError>> {
+    let name = name.to_owned();
+    self.store(|reply| StoreCommand::DeleteIdentity { name, reply })
+  }
+
+  pub fn forget_sign_in(&self, name: &str) -> oneshot::Receiver<Result<(), VaultError>> {
+    let name = name.to_owned();
+    self.store(|reply| StoreCommand::ForgetSignIn { name, reply })
+  }
+
+  pub fn select(&self, name: &str) {
+    self.send(Command::Store(StoreCommand::Select { name: name.to_owned() }));
+  }
+
+  pub fn connect(&self, name: &str) {
+    self.session(SessionCommand::Connect { name: name.to_owned() });
+  }
+
+  /// Always accepted; cancels everything in flight.
+  pub fn disconnect(&self) {
+    self.session(SessionCommand::Disconnect);
+  }
+
+  pub fn answer(&self, answer: ChallengeAnswer) {
+    self.session(SessionCommand::Answer(answer));
+  }
+
+  pub fn extend_session(&self) {
+    self.session(SessionCommand::ExtendSession);
+  }
+
+  /// Starts or stops the statistics polling of the details panel.
+  pub fn set_details_open(&self, open: bool) {
+    self.session(SessionCommand::SetDetailsOpen(open));
+  }
+
+  pub fn probe(&self, form: ProbeForm) -> oneshot::Receiver<ProbeOutcome> {
+    let form = Box::new(form);
+    self.ask(|reply| Command::Session(SessionCommand::Probe { form, reply }))
+  }
+
+  /// The local PKCS#11 modules that exist: a few `stat` calls, answered directly.
+  pub fn pkcs11_modules(&self) -> Vec<String> {
+    pkcs11::available_modules()
+  }
+
+  pub fn scan_certs(&self, module: &str) -> oneshot::Receiver<Vec<CertInfo>> {
+    let module = module.to_owned();
+    self.store(|reply| StoreCommand::ScanCerts { module, reply })
+  }
+
+  pub fn vpnc_scripts(&self) -> oneshot::Receiver<Result<Vec<String>, Failure>> {
+    self.ask(|reply| Command::Session(SessionCommand::VpncScripts { reply }))
+  }
+
+  pub fn save_settings(&self, form: SettingsForm) -> oneshot::Receiver<Result<(), ConfigError>> {
+    self.store(|reply| StoreCommand::SaveSettings { form, reply })
+  }
+
+  pub fn set_locale(&self, choice: LocaleChoice) {
+    self.send(Command::Store(StoreCommand::SetLocale(choice)));
+  }
+
+  /// The tray's watcher came or went; decides whether closing the main window hides or quits.
+  pub fn set_tray_online(&self, online: bool) {
+    self.send(Command::Store(StoreCommand::SetTrayOnline(online)));
+  }
+
+  pub fn check_updates(&self, force: bool) {
+    self.system(SystemCommand::CheckUpdates { force });
+  }
+
+  pub fn install_backend(&self, kind: InstallKind) -> oneshot::Receiver<InstallOutcome> {
+    self.ask(|reply| Command::System(SystemCommand::InstallBackend { kind, reply }))
+  }
+
+  pub fn update_app(&self) -> oneshot::Receiver<SelfUpdateOutcome> {
+    self.ask(|reply| Command::System(SystemCommand::UpdateApp { reply }))
+  }
+
+  pub fn restart(&self, what: RestartKind) {
+    self.system(SystemCommand::Restart(what));
+  }
+
+  pub fn diagnostics(&self) -> oneshot::Receiver<String> {
+    self.ask(|reply| Command::System(SystemCommand::Diagnostics { reply }))
+  }
+
+  /// Imports the gpgui data, then removes the predecessor; answers how many files were imported.
+  pub fn import_gpgui(&self) -> oneshot::Receiver<Result<usize, ImportError>> {
+    self.store(|reply| StoreCommand::ImportGpgui { reply })
+  }
+
+  /// "Start fresh": removes the predecessor without importing.
+  pub fn remove_predecessor(&self) -> oneshot::Receiver<Result<(), ImportError>> {
+    self.store(|reply| StoreCommand::RemovePredecessor { reply })
+  }
+
+  /// Disconnects first, 3 s at most.
+  pub fn quit(&self) -> oneshot::Receiver<()> {
+    self.ask(|reply| Command::Session(SessionCommand::Quit { reply }))
+  }
+
+  /// A `globalprotectcallback:` URL forwarded by another instance; answers whether a waiting sign-in
+  /// took it, which is the sender's reply (2.8).
+  pub(crate) fn callback(&self, url: String) -> oneshot::Receiver<bool> {
+    self.ask(|reply| Command::Session(SessionCommand::Callback { url, reply }))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn handle() -> (CoreHandle, mpsc::UnboundedReceiver<Command>, tokio::runtime::Runtime) {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let (commands, rx) = mpsc::unbounded_channel();
+    let (_, conn) = watch::channel(ConnSnapshot::default());
+    let (_, app) = watch::channel(AppSnapshot::default());
+    let (events, _) = broadcast::channel(4);
+    let handle = CoreHandle::new(commands, conn, app, events, runtime.handle().clone());
+    (handle, rx, runtime)
+  }
+
+  fn label(command: &Command) -> &'static str {
+    match command {
+      Command::Store(c) => match c {
+        StoreCommand::CreateVault { .. } => "create_vault",
+        StoreCommand::Unlock { .. } => "unlock",
+        StoreCommand::ResetVault { .. } => "reset_vault",
+        StoreCommand::Identity { .. } => "identity",
+        StoreCommand::SaveIdentity { .. } => "save_identity",
+        StoreCommand::DeleteIdentity { .. } => "delete_identity",
+        StoreCommand::ForgetSignIn { .. } => "forget_sign_in",
+        StoreCommand::Select { .. } => "select",
+        StoreCommand::ScanCerts { .. } => "scan_certs",
+        StoreCommand::SaveSettings { .. } => "save_settings",
+        StoreCommand::SetLocale(_) => "set_locale",
+        StoreCommand::SetTrayOnline(_) => "set_tray_online",
+        StoreCommand::ImportGpgui { .. } => "import_gpgui",
+        StoreCommand::RemovePredecessor { .. } => "remove_predecessor",
+      },
+      Command::Session(c) => match c {
+        SessionCommand::Connect { .. } => "connect",
+        SessionCommand::Disconnect => "disconnect",
+        SessionCommand::Answer(_) => "answer",
+        SessionCommand::ExtendSession => "extend_session",
+        SessionCommand::SetDetailsOpen(_) => "set_details_open",
+        SessionCommand::Probe { .. } => "probe",
+        SessionCommand::VpncScripts { .. } => "vpnc_scripts",
+        SessionCommand::Callback { .. } => "callback",
+        SessionCommand::Quit { .. } => "quit",
+      },
+      Command::System(c) => match c {
+        SystemCommand::CheckUpdates { .. } => "check_updates",
+        SystemCommand::InstallBackend { .. } => "install_backend",
+        SystemCommand::UpdateApp { .. } => "update_app",
+        SystemCommand::Restart(_) => "restart",
+        SystemCommand::Diagnostics { .. } => "diagnostics",
+      },
+    }
+  }
+
+  #[test]
+  fn every_action_sends_exactly_one_command_of_its_own() {
+    let (core, mut rx, _runtime) = handle();
+    let settings = SettingsForm {
+      tray_icon: crate::config::TrayIcon::Ring,
+      run_at_startup: false,
+      start_minimized: false,
+      remember_unlock: false,
+    };
+    type Call = Box<dyn Fn(&CoreHandle)>;
+    let calls: Vec<(&str, Call)> = vec![
+      (
+        "create_vault",
+        Box::new(|c| drop(c.create_vault(Zeroizing::new("0000".into()), true))),
+      ),
+      ("unlock", Box::new(|c| drop(c.unlock(Zeroizing::new("0000".into()))))),
+      ("reset_vault", Box::new(|c| drop(c.reset_vault()))),
+      ("identity", Box::new(|c| drop(c.identity("a")))),
+      (
+        "save_identity",
+        Box::new(|c| drop(c.save_identity(None, Identity::default()))),
+      ),
+      ("delete_identity", Box::new(|c| drop(c.delete_identity("a")))),
+      ("forget_sign_in", Box::new(|c| drop(c.forget_sign_in("a")))),
+      ("select", Box::new(|c| c.select("a"))),
+      ("connect", Box::new(|c| c.connect("a"))),
+      ("disconnect", Box::new(CoreHandle::disconnect)),
+      ("answer", Box::new(|c| c.answer(ChallengeAnswer::Cancel))),
+      ("extend_session", Box::new(CoreHandle::extend_session)),
+      ("set_details_open", Box::new(|c| c.set_details_open(true))),
+      (
+        "probe",
+        Box::new(|c| {
+          drop(c.probe(ProbeForm {
+            draft: Identity::default(),
+          }))
+        }),
+      ),
+      ("scan_certs", Box::new(|c| drop(c.scan_certs("/m.so")))),
+      ("vpnc_scripts", Box::new(|c| drop(c.vpnc_scripts()))),
+      (
+        "save_settings",
+        Box::new(move |c| drop(c.save_settings(settings.clone()))),
+      ),
+      ("set_locale", Box::new(|c| c.set_locale(LocaleChoice::System))),
+      ("set_tray_online", Box::new(|c| c.set_tray_online(true))),
+      ("check_updates", Box::new(|c| c.check_updates(true))),
+      (
+        "install_backend",
+        Box::new(|c| drop(c.install_backend(InstallKind::Dnf))),
+      ),
+      ("update_app", Box::new(|c| drop(c.update_app()))),
+      ("restart", Box::new(|c| c.restart(RestartKind::App))),
+      ("diagnostics", Box::new(|c| drop(c.diagnostics()))),
+      ("import_gpgui", Box::new(|c| drop(c.import_gpgui()))),
+      ("remove_predecessor", Box::new(|c| drop(c.remove_predecessor()))),
+      ("quit", Box::new(|c| drop(c.quit()))),
+      (
+        "callback",
+        Box::new(|c| drop(c.callback("globalprotectcallback:x".into()))),
+      ),
+    ];
+    for (name, call) in &calls {
+      call(&core);
+      let command = rx.try_recv().unwrap_or_else(|_| panic!("{name} sent nothing"));
+      assert_eq!(label(&command), *name);
+      assert!(rx.try_recv().is_err(), "{name} sent more than one command");
+    }
+    assert!(core.pkcs11_modules().iter().all(|m| std::path::Path::new(m).exists()));
+    assert!(rx.try_recv().is_err());
+  }
+}
