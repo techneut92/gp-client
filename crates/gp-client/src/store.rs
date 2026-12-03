@@ -925,6 +925,7 @@ mod tests {
   mod headless {
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use gp_client_core::system::Release;
     use gpui_kit::TestAppContext;
 
     use super::*;
@@ -972,7 +973,10 @@ mod tests {
     #[gpui_kit::test]
     fn the_store_adds_no_notice_of_its_own_and_passes_core_events_on(cx: &mut TestAppContext) {
       let mut app = english();
-      app.updates.app_latest = Some("99.0.0".into());
+      app.updates.app = Some(Ok(Release {
+        version: "99.0.0".into(),
+        url: "https://github.com/techneut92/gp-client/releases/tag/v99.0.0".into(),
+      }));
       let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("after 1970")

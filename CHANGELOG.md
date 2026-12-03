@@ -135,6 +135,25 @@ fork).
   to the user on every start. Forgetting a sign-in removes the website data of
   its own sites only, and a sign-in that passes through very many sites still
   ends with its result. `--version` prints the GTK and WebKitGTK versions.
+- **Backend install and updates in GP Client 2.0.** The backend screen lists
+  the install steps for rpm-ostree, dnf, apt, pacman, zypper and apk systems,
+  and its install button runs the same commands for the chosen system through
+  pkexec. The last step restarts the VPN service, so a 1.6.x process that is
+  still running after an upgrade makes way for the installed backend; when it
+  still holds a connection, the install reports that a restart is pending
+  instead of success. Update checks for GP Client and the backend run in the
+  background and are reused for 15 minutes; a failed check is reported as a
+  failure, never as up to date. The backend offered is the newest 1.x release
+  from 1.7.0 on, also when newer releases of another major or release
+  candidates came out after it. A release counts once its packages and
+  `SHA256SUMS` are uploaded, so an update is never offered before its
+  download exists.
+- **Copy diagnostics.** A plain-text report for support: the GP Client
+  version and how it is installed, the OS, the desktop session, the backend
+  version, protocol and compatibility, the connection state, the code and
+  server of the last failure, the sign-in graphics mode and the WebKitGTK and
+  GTK versions. It never holds identity names, usernames, portal paths,
+  passwords, cookies, PINs, sign-in data, tunnel addresses or logs.
 
 ### Changed
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its
@@ -195,6 +214,72 @@ fork).
   unlock PIN to see whether a keyring was there, which could ask to unlock a
   locked keyring. GP Client now only asks the session bus whether a Secret
   Service runs, and asks again after a vault reset.
+- **The app starts as fast without a network.** Nothing on the way to the
+  first screen waits for the update check, which gives up after 5 seconds
+  without a connection and 10 seconds in all; until it answers, the install
+  steps name backend 1.7.0.
+- **A backend update is offered only when it is newer than the running
+  service.** 1.6.1 also offered one whenever it could not read the installed
+  version, which reinstalled an up-to-date backend; GP Client 2.0 does that
+  only for a 1.6.x service, which reports no version. A backend that GP
+  Client has just installed is not offered again while the old service still
+  runs.
+- **The backend install waits for a busy package manager.** apt-get and
+  zypper wait up to two minutes for a lock that another program holds, such
+  as automatic updates after login, instead of failing at once; the manual
+  steps use the same commands.
+- **A failed update check no longer makes the install name an older
+  backend.** 1.6.1 then installed 1.4.0. GP Client keeps the release an
+  earlier check found, asks once more when the install starts without one,
+  and only then names 1.7.0. When a newer backend is already installed, the
+  install keeps it and only restarts the VPN service, so apt no longer
+  refuses the install and pacman and apk no longer downgrade the backend.
+- **Updating a layered backend on an image-based system takes one step.**
+  The new package replaces the old layer in one rpm-ostree transaction, so a
+  failed update leaves the old backend in place; 1.6.1 removed it first and
+  could leave the next boot without one. The manual steps use the same
+  command, which 1.6.1's steps lacked while an older backend was layered.
+- **The install button works on openSUSE.** zypper now takes the unsigned
+  release RPM, whose download is checked against `SHA256SUMS`, instead of
+  aborting without a prompt, and a repository it could not refresh no longer
+  turns a finished install into a failure.
+- **The backend install brings curl where it is missing,** as on a stock
+  Alpine or a minimal Debian system, in the install button and the manual
+  steps alike, and so does the command to update the Flatpak bundle by hand.
+  The Flatpak self-update, which cannot install it, says that curl is missing
+  instead of failing with a shell error.
+- **The backend install downloads through the proxy the app uses.** pkexec
+  dropped the proxy, so behind a mandatory proxy the update check worked and
+  the download failed. The Flatpak self-update passes it to the host as well.
+- **A stalled download fails instead of hanging.** The install and the
+  self-update give up on a server that does not connect within 10 seconds or
+  sends less than 1 KiB/s for 30 seconds.
+- **The Flatpak self-update installs the bundle for this machine's
+  architecture into the installation the app runs from,** the user or the
+  system one, instead of adding a user install beside a system one. Only an
+  install from the GitHub bundle updates itself: a Flathub install, or one
+  whose origin cannot be read, never does, and GP Client points to
+  `flatpak update` or the software center instead. Flathub is recognized by
+  the `flathub` remote the app came from, also when that remote points at a
+  mirror, and by Flathub's address under another name, so an install from
+  Flathub's website that kept no `flathub` remote never gets the bundle
+  beside it either. A restart after the update starts the same installation.
+  The command to update by hand downloads the same release as the update
+  button, not the one GitHub marks as latest. The origin is read again right
+  before each update, so an app that was reinstalled from Flathub while it
+  ran no longer puts the bundle back.
+- **"Update GP Client" no longer shows a package manager command that finds
+  nothing.** Only COPR carries GP Client, so dnf and rpm-ostree show their
+  upgrade command only when the package manager says GP Client came from a
+  repository. A package installed from a release asset, the rpm included, is
+  updated from the release page instead, as on apt, pacman, zypper and apk
+  systems; on an image-based system `rpm-ostree upgrade` updated the system
+  and left GP Client as it was.
+- **The system type is detected the same way in the Flatpak and natively.**
+  Both now read the host's os-release, so an Ubuntu host with dnf installed
+  is no longer taken for a dnf system inside the Flatpak.
+- **A release candidate counts as older than its release** when versions are
+  compared for updates.
 
 ### Security
 - **A second start talks only to a GP Client of the same user.** Before it
@@ -222,6 +307,28 @@ fork).
   removed too.
 - **The log never shows vault content.** A vault that opens but cannot be
   read is logged with the kind and position of the error only.
+- **Downloads are checked before they are installed.** The backend install
+  and the Flatpak self-update download the release's `SHA256SUMS` and stop
+  before installing anything when the package is not listed there or does
+  not match. Both download over HTTPS only, also when a server redirects, and
+  no other user can change the downloaded file between the check and the
+  install. The download reads no curlrc, so an `insecure` line in the user's
+  own can no longer turn off the certificate check, the one proof that the
+  package and `SHA256SUMS` come from GitHub. The update check follows no
+  redirect to plain HTTP either.
+- **The backend install starts pkexec and its shell by their paths,** so a
+  program named `pkexec` or `sh` earlier on the user's `PATH` can no longer
+  run as root or show its own password dialog. The password dialog's details
+  show the install commands, while proxy credentials reach the shell on its
+  input and never show in the process list.
+- **The backend install on Alpine accepts no unsigned repository index.** apk
+  turns its signature checks off for everything in the transaction that
+  installs the unsigned release package. In 1.6.1 a stale repository index
+  refreshed during that install was therefore taken unsigned too, so a
+  hostile mirror or anyone on the network path could add a dependency that
+  ran as root. The package's dependencies now go in first with the checks
+  on, and the package itself installs with the network off, in the install
+  button and the manual steps alike.
 
 ## [1.6.1] - 2026-10-01
 
