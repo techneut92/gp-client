@@ -1,0 +1,694 @@
+//! A saved identity as the vault stores it (design 6.3), and what the UI reads from it.
+//!
+//! Every 1.6.1 field keeps its name and JSON type; fields added in 2.0 default and are skipped while
+//! default; unknown fields are carried in `rest`, so 1.6.1 and later 2.x versions read what 2.0 writes.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::pkcs11;
+use crate::protocol::{self, ClientOs, ClientProfile, IpPreference, Secret, TunnelOptions};
+use crate::session::snapshot::{IdentitySummary, SmartCardRef};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Identity {
+  pub name: String,
+  pub portal: String,
+  /// -1 auto-detect, 0 smart card, 1 certificate file, 2 SAML, 3 username and password; see [`AuthMethod`].
+  pub auth_method: i32,
+  pub as_gateway: bool,
+  pub module_path: String,
+  pub username: String,
+  pub password: Secret,
+  pub pin: Secret,
+  pub cert_id: String,
+  pub cert_manufacturer: String,
+  pub ask_cert: bool,
+  pub ask_pin: bool,
+  pub cert_file: String,
+  pub key_file: String,
+  pub key_password: Secret,
+  pub dns_domains: Vec<String>,
+  /// `"webview"` or `"browser"`.
+  pub auth_view: String,
+  pub os: String,
+  pub os_version: String,
+  pub user_agent: String,
+  pub client_version: String,
+  pub mtu: u32,
+  pub reconnect_timeout: u32,
+  pub force_dpd: u32,
+  pub vpnc_script: String,
+  pub local_hostname: String,
+  pub disable_ipv6: bool,
+  pub no_dtls: bool,
+  pub no_xmlpost: bool,
+  pub ignore_tls_errors: bool,
+
+  #[serde(skip_serializing_if = "is_false")]
+  pub hip: bool,
+  #[serde(skip_serializing_if = "is_false")]
+  pub auto_extend_session: bool,
+  /// `"ask"`, `"auto"` or `"fixed"`; see [`Identity::gateway_mode`].
+  #[serde(skip_serializing_if = "is_default_gateway_mode")]
+  pub gateway_mode: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub gateway_fixed: Option<StoredGateway>,
+  /// `"auto"`, `"ipv4"` or `"ipv6"`; see [`Identity::gateway_ip`].
+  #[serde(skip_serializing_if = "is_default_gateway_ip")]
+  pub gateway_ip: String,
+  #[serde(skip_serializing_if = "is_false")]
+  pub remember_sign_in: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub saved_sign_in: Option<StoredSignIn>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub last_cert: Option<LastCert>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub sso_origins: Vec<String>,
+  #[serde(skip_serializing_if = "is_false")]
+  pub sso_forget_pending: bool,
+
+  #[serde(flatten)]
+  pub rest: Unknown,
+}
+
+/// Fields of a later version, written back unchanged. `Debug` shows only their names: one of them
+/// could be a secret.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Unknown(pub Map<String, Value>);
+
+impl std::fmt::Debug for Unknown {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_list().entries(self.0.keys()).finish()
+  }
+}
+
+impl std::ops::Deref for Unknown {
+  type Target = Map<String, Value>;
+
+  fn deref(&self) -> &Self::Target {
+    &self.0
+  }
+}
+
+impl std::ops::DerefMut for Unknown {
+  fn deref_mut(&mut self) -> &mut Self::Target {
+    &mut self.0
+  }
+}
+
+const GATEWAY_MODE_ASK: &str = "ask";
+const GATEWAY_IP_AUTO: &str = "auto";
+pub const AUTH_VIEW_BROWSER: &str = "browser";
+pub const MAX_SSO_ORIGINS: usize = 32;
+
+impl Default for Identity {
+  fn default() -> Self {
+    Self {
+      name: String::new(),
+      portal: String::new(),
+      auth_method: 0,
+      as_gateway: false,
+      module_path: String::new(),
+      username: String::new(),
+      password: Secret::default(),
+      pin: Secret::default(),
+      cert_id: String::new(),
+      cert_manufacturer: String::new(),
+      ask_cert: false,
+      ask_pin: false,
+      cert_file: String::new(),
+      key_file: String::new(),
+      key_password: Secret::default(),
+      dns_domains: Vec::new(),
+      auth_view: String::new(),
+      os: String::new(),
+      os_version: String::new(),
+      user_agent: String::new(),
+      client_version: String::new(),
+      mtu: 0,
+      reconnect_timeout: 0,
+      force_dpd: 0,
+      vpnc_script: String::new(),
+      local_hostname: String::new(),
+      disable_ipv6: false,
+      no_dtls: false,
+      no_xmlpost: false,
+      ignore_tls_errors: false,
+      hip: false,
+      auto_extend_session: false,
+      gateway_mode: GATEWAY_MODE_ASK.to_owned(),
+      gateway_fixed: None,
+      gateway_ip: GATEWAY_IP_AUTO.to_owned(),
+      remember_sign_in: false,
+      saved_sign_in: None,
+      last_cert: None,
+      sso_origins: Vec::new(),
+      sso_forget_pending: false,
+      rest: Unknown::default(),
+    }
+  }
+}
+
+fn is_false(value: &bool) -> bool {
+  !*value
+}
+
+fn is_default_gateway_mode(value: &str) -> bool {
+  value == GATEWAY_MODE_ASK
+}
+
+fn is_default_gateway_ip(value: &str) -> bool {
+  value == GATEWAY_IP_AUTO
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredGateway {
+  pub name: String,
+  pub address: String,
+}
+
+impl From<protocol::Gateway> for StoredGateway {
+  fn from(g: protocol::Gateway) -> Self {
+    Self {
+      name: g.name,
+      address: g.address,
+    }
+  }
+}
+
+impl From<StoredGateway> for protocol::Gateway {
+  fn from(g: StoredGateway) -> Self {
+    Self {
+      name: g.name,
+      address: g.address,
+    }
+  }
+}
+
+/// The portal cookies of a remembered sign-in (design 3.3, 6.3 rule 7).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredSignIn {
+  pub server: String,
+  pub username: String,
+  pub host_id: String,
+  pub last_gateway: StoredGateway,
+  pub user_auth_cookie: Secret,
+  pub prelogon_user_auth_cookie: Option<Secret>,
+  /// Unix seconds.
+  pub saved_at: u64,
+}
+
+impl StoredSignIn {
+  pub fn from_wire(sign_in: protocol::SavedSignIn, saved_at: u64) -> Self {
+    Self {
+      server: sign_in.server,
+      username: sign_in.username,
+      host_id: sign_in.host_id,
+      last_gateway: sign_in.last_gateway.into(),
+      user_auth_cookie: sign_in.user_auth_cookie,
+      prelogon_user_auth_cookie: sign_in.prelogon_user_auth_cookie,
+      saved_at,
+    }
+  }
+
+  pub fn to_wire(&self) -> protocol::SavedSignIn {
+    protocol::SavedSignIn {
+      server: self.server.clone(),
+      username: self.username.clone(),
+      host_id: self.host_id.clone(),
+      last_gateway: self.last_gateway.clone().into(),
+      user_auth_cookie: self.user_auth_cookie.clone(),
+      prelogon_user_auth_cookie: self.prelogon_user_auth_cookie.clone(),
+    }
+  }
+}
+
+/// The certificate picked at the last PIN prompt of an `ask_cert` identity (G5).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LastCert {
+  pub id: String,
+  pub manufacturer: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AuthMethod {
+  Auto,
+  SmartCard,
+  CertFile,
+  Saml,
+  Password,
+}
+
+impl AuthMethod {
+  /// The stored integer; anything 1.6.1 never wrote reads as auto-detect.
+  pub fn from_code(code: i32) -> Self {
+    match code {
+      0 => Self::SmartCard,
+      1 => Self::CertFile,
+      2 => Self::Saml,
+      3 => Self::Password,
+      _ => Self::Auto,
+    }
+  }
+
+  pub fn code(self) -> i32 {
+    match self {
+      Self::Auto => -1,
+      Self::SmartCard => 0,
+      Self::CertFile => 1,
+      Self::Saml => 2,
+      Self::Password => 3,
+    }
+  }
+}
+
+/// The stored gateway mode; an unknown value from a later version reads as `Ask`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GatewayModeSetting {
+  Ask,
+  Auto,
+  Fixed,
+}
+
+impl GatewayModeSetting {
+  pub fn as_str(self) -> &'static str {
+    match self {
+      Self::Ask => GATEWAY_MODE_ASK,
+      Self::Auto => "auto",
+      Self::Fixed => "fixed",
+    }
+  }
+}
+
+/// The editor's numeric fields and their accepted values (G10). 0 always means "default".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NumericField {
+  Mtu,
+  ReconnectTimeout,
+  ForceDpd,
+}
+
+impl NumericField {
+  pub const ALL: [Self; 3] = [Self::Mtu, Self::ReconnectTimeout, Self::ForceDpd];
+
+  /// The accepted range; the MTU also accepts 0.
+  pub fn range(self) -> (u32, u32) {
+    match self {
+      Self::Mtu => (576, 9000),
+      Self::ReconnectTimeout => (0, 86_400),
+      Self::ForceDpd => (0, 3600),
+    }
+  }
+
+  pub fn accepts(self, value: u32) -> bool {
+    let (min, max) = self.range();
+    value == 0 || (min..=max).contains(&value)
+  }
+
+  pub fn value(self, identity: &Identity) -> u32 {
+    match self {
+      Self::Mtu => identity.mtu,
+      Self::ReconnectTimeout => identity.reconnect_timeout,
+      Self::ForceDpd => identity.force_dpd,
+    }
+  }
+}
+
+impl Identity {
+  pub fn auth_method(&self) -> AuthMethod {
+    AuthMethod::from_code(self.auth_method)
+  }
+
+  pub fn set_auth_method(&mut self, method: AuthMethod) {
+    self.auth_method = method.code();
+  }
+
+  pub fn gateway_mode(&self) -> GatewayModeSetting {
+    match self.gateway_mode.as_str() {
+      "auto" => GatewayModeSetting::Auto,
+      "fixed" if self.gateway_fixed.is_some() => GatewayModeSetting::Fixed,
+      _ => GatewayModeSetting::Ask,
+    }
+  }
+
+  pub fn set_gateway_mode(&mut self, mode: GatewayModeSetting) {
+    self.gateway_mode = mode.as_str().to_owned();
+  }
+
+  pub fn gateway_ip(&self) -> IpPreference {
+    match self.gateway_ip.as_str() {
+      "ipv4" => IpPreference::Ipv4,
+      "ipv6" => IpPreference::Ipv6,
+      _ => IpPreference::Auto,
+    }
+  }
+
+  pub fn set_gateway_ip(&mut self, preference: IpPreference) {
+    self.gateway_ip = match preference {
+      IpPreference::Auto => GATEWAY_IP_AUTO,
+      IpPreference::Ipv4 => "ipv4",
+      IpPreference::Ipv6 => "ipv6",
+    }
+    .to_owned();
+  }
+
+  pub fn browser_sign_in(&self) -> bool {
+    self.auth_view == AUTH_VIEW_BROWSER
+  }
+
+  /// The stored smart-card certificate as a PKCS#11 URI without PIN or module.
+  pub fn cert_uri(&self) -> Option<String> {
+    (!self.cert_id.is_empty()).then(|| pkcs11::cert_uri(&self.cert_manufacturer, &self.cert_id))
+  }
+
+  /// The numeric fields whose stored value is outside its range (G10); they are still sent unchanged.
+  pub fn numeric_errors(&self) -> Vec<NumericField> {
+    NumericField::ALL
+      .into_iter()
+      .filter(|field| !field.accepts(field.value(self)))
+      .collect()
+  }
+
+  pub fn summary(&self, allowed_vpnc_scripts: Option<&[String]>) -> IdentitySummary {
+    let method = self.auth_method();
+    IdentitySummary {
+      name: self.name.clone(),
+      portal: self.portal.clone(),
+      auth_method: method,
+      as_gateway: self.as_gateway,
+      username: self.username.clone(),
+      cert_file_name: (!self.cert_file.is_empty()).then(|| {
+        std::path::Path::new(&self.cert_file)
+          .file_name()
+          .map_or_else(|| self.cert_file.clone(), |n| n.to_string_lossy().into_owned())
+      }),
+      smart_card: (method == AuthMethod::SmartCard && !self.cert_id.is_empty()).then(|| SmartCardRef {
+        module_path: self.module_path.clone(),
+        cert_id: self.cert_id.clone(),
+        cert_manufacturer: self.cert_manufacturer.clone(),
+      }),
+      vpnc_script_rejected: allowed_vpnc_scripts
+        .is_some_and(|allowed| !self.vpnc_script.is_empty() && !allowed.contains(&self.vpnc_script)),
+    }
+  }
+
+  /// The tunnel options as stored; out-of-range numbers are sent unchanged (G10).
+  pub fn tunnel_options(&self) -> TunnelOptions {
+    TunnelOptions {
+      mtu: self.mtu,
+      reconnect_timeout_secs: self.reconnect_timeout,
+      force_dpd_secs: self.force_dpd,
+      disable_ipv6: self.disable_ipv6,
+      no_dtls: self.no_dtls,
+      no_xmlpost: self.no_xmlpost,
+      local_hostname: non_empty(&self.local_hostname),
+      vpnc_script: non_empty(&self.vpnc_script),
+      dns_domains: self.dns_domains.clone(),
+      hip: self.hip,
+      gateway_ip: self.gateway_ip(),
+      auto_extend_session: self.auto_extend_session,
+    }
+  }
+
+  /// The reported client; an empty User-Agent means the default (M14).
+  pub fn client_profile(&self) -> ClientProfile {
+    ClientProfile {
+      os: match self.os.as_str() {
+        "Windows" => ClientOs::Windows,
+        "Mac" => ClientOs::Mac,
+        _ => ClientOs::Linux,
+      },
+      os_version: non_empty(&self.os_version),
+      user_agent: non_empty(&self.user_agent),
+      client_version: non_empty(&self.client_version),
+    }
+  }
+
+  pub fn gateway_mode_wire(&self) -> protocol::GatewayMode {
+    match (self.gateway_mode(), &self.gateway_fixed) {
+      (GatewayModeSetting::Auto, _) => protocol::GatewayMode::Auto,
+      (GatewayModeSetting::Fixed, Some(gateway)) => protocol::GatewayMode::Fixed {
+        address: gateway.address.clone(),
+      },
+      _ => protocol::GatewayMode::Ask,
+    }
+  }
+
+  /// Adds the origins of a successful sign-in, keeping the newest [`MAX_SSO_ORIGINS`].
+  pub fn record_sso_origins(&mut self, origins: &[String]) {
+    for origin in origins {
+      self.sso_origins.retain(|o| o != origin);
+      self.sso_origins.push(origin.clone());
+    }
+    let excess = self.sso_origins.len().saturating_sub(MAX_SSO_ORIGINS);
+    self.sso_origins.drain(..excess);
+  }
+
+  /// Prepares an edited identity for storing over `stored`: the fields core writes come from the
+  /// stored copy, and the remembered sign-in and the fixed gateway go when what they belong to changed.
+  /// A new identity starts without any of them.
+  pub(crate) fn reconcile(&mut self, stored: Option<&Identity>) {
+    let old = stored.cloned().unwrap_or_default();
+    self.saved_sign_in = old.saved_sign_in;
+    self.last_cert = old.last_cert;
+    self.sso_origins = old.sso_origins;
+    self.sso_forget_pending = old.sso_forget_pending;
+    self.gateway_fixed = old.gateway_fixed;
+    self.rest = old.rest;
+    let sign_in_target_changed = self.portal != old.portal
+      || self.username != old.username
+      || self.auth_method != old.auth_method
+      || self.cert_id != old.cert_id
+      || self.cert_manufacturer != old.cert_manufacturer
+      || self.cert_file != old.cert_file
+      || self.key_file != old.key_file;
+    if sign_in_target_changed {
+      self.saved_sign_in = None;
+    }
+    if self.portal != old.portal {
+      self.gateway_fixed = None;
+    }
+    if !self.remember_sign_in {
+      self.saved_sign_in = None;
+    }
+    if self.gateway_mode == GatewayModeSetting::Fixed.as_str() && self.gateway_fixed.is_none() {
+      self.set_gateway_mode(GatewayModeSetting::Ask);
+    }
+  }
+}
+
+fn non_empty(value: &str) -> Option<String> {
+  let trimmed = value.trim();
+  (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn sample() -> Identity {
+    Identity {
+      name: "Work".into(),
+      portal: "vpn.example.com".into(),
+      auth_method: 3,
+      username: "alice".into(),
+      password: Secret::new("hunter2-pw"),
+      pin: Secret::new("S3cr3t-PIN-4711"),
+      key_password: Secret::new("hunter2-pw"),
+      ..Identity::default()
+    }
+  }
+
+  #[test]
+  fn a_1_6_1_identity_decodes_with_2_0_defaults_and_writes_no_2_0_field() {
+    let json = r#"{"name":"Work","portal":"vpn.example.com","auth_method":2,"as_gateway":false,"module_path":"",
+      "username":"","password":"","pin":"","cert_id":"","cert_manufacturer":"","ask_cert":false,"ask_pin":false,
+      "cert_file":"","key_file":"","key_password":"","dns_domains":[],"auth_view":"webview","os":"Windows",
+      "os_version":"","user_agent":"PAN GlobalProtect","client_version":"","mtu":0,"reconnect_timeout":30,
+      "force_dpd":0,"vpnc_script":"","local_hostname":"","disable_ipv6":false,"no_dtls":false,"no_xmlpost":false,
+      "ignore_tls_errors":false}"#;
+    let identity: Identity = serde_json::from_str(json).unwrap();
+    assert_eq!(identity.gateway_mode, "ask");
+    assert_eq!(identity.gateway_ip, "auto");
+    assert!(identity.rest.is_empty());
+    let original: Value = serde_json::from_str(json).unwrap();
+    assert_eq!(serde_json::to_value(&identity).unwrap(), original);
+  }
+
+  #[test]
+  fn unknown_fields_and_unknown_mode_values_survive_a_save() {
+    let json = r#"{"name":"Work","gateway_mode":"roundRobin","gateway_ip":"ipv9","future":{"a":[1,2]}}"#;
+    let identity: Identity = serde_json::from_str(json).unwrap();
+    assert_eq!(identity.gateway_mode(), GatewayModeSetting::Ask);
+    assert_eq!(identity.gateway_ip(), IpPreference::Auto);
+    let written = serde_json::to_value(&identity).unwrap();
+    assert_eq!(written["gateway_mode"], "roundRobin");
+    assert_eq!(written["gateway_ip"], "ipv9");
+    assert_eq!(written["future"], serde_json::json!({"a": [1, 2]}));
+  }
+
+  #[test]
+  fn debug_never_prints_a_secret() {
+    let mut identity = sample();
+    identity
+      .rest
+      .insert("later_secret".into(), Value::String("S3cr3t-PIN-4711".into()));
+    identity.saved_sign_in = Some(StoredSignIn {
+      user_auth_cookie: Secret::new("cookie-ABCDEF"),
+      ..StoredSignIn::default()
+    });
+    let debug = format!("{identity:?}");
+    for canary in ["S3cr3t-PIN-4711", "hunter2-pw", "cookie-ABCDEF"] {
+      assert!(!debug.contains(canary), "{canary} in {debug}");
+    }
+  }
+
+  #[test]
+  fn numeric_ranges_at_their_edges() {
+    let cases = [
+      (NumericField::Mtu, 0, true),
+      (NumericField::Mtu, 575, false),
+      (NumericField::Mtu, 576, true),
+      (NumericField::Mtu, 9000, true),
+      (NumericField::Mtu, 9001, false),
+      (NumericField::ReconnectTimeout, 0, true),
+      (NumericField::ReconnectTimeout, 86_400, true),
+      (NumericField::ReconnectTimeout, 86_401, false),
+      (NumericField::ForceDpd, 0, true),
+      (NumericField::ForceDpd, 3600, true),
+      (NumericField::ForceDpd, 3601, false),
+    ];
+    for (field, value, ok) in cases {
+      assert_eq!(field.accepts(value), ok, "{field:?} {value}");
+    }
+  }
+
+  #[test]
+  fn out_of_range_values_are_flagged_and_still_reach_the_tunnel_options() {
+    let identity = Identity {
+      mtu: 9216,
+      reconnect_timeout: 100_000,
+      force_dpd: 7200,
+      ..sample()
+    };
+    assert_eq!(identity.numeric_errors(), NumericField::ALL);
+    let tunnel = identity.tunnel_options();
+    assert_eq!(
+      (tunnel.mtu, tunnel.reconnect_timeout_secs, tunnel.force_dpd_secs),
+      (9216, 100_000, 7200)
+    );
+  }
+
+  #[test]
+  fn empty_text_fields_mean_default_on_the_wire() {
+    let identity = Identity {
+      os: "Windows".into(),
+      user_agent: "  ".into(),
+      ..sample()
+    };
+    let profile = identity.client_profile();
+    assert_eq!(profile.os, ClientOs::Windows);
+    assert_eq!(profile.user_agent, None);
+    assert_eq!(identity.tunnel_options().vpnc_script, None);
+  }
+
+  #[test]
+  fn summary_reads_chips_and_the_script_flag() {
+    let identity = Identity {
+      auth_method: 0,
+      cert_id: "03".into(),
+      cert_manufacturer: "piv_II".into(),
+      module_path: "/usr/lib64/opensc-pkcs11.so".into(),
+      cert_file: "/home/u/certs/me.pem".into(),
+      vpnc_script: "/opt/evil.sh".into(),
+      ..sample()
+    };
+    let summary = identity.summary(Some(&["/etc/vpnc/vpnc-script".to_owned()]));
+    assert_eq!(summary.auth_method, AuthMethod::SmartCard);
+    assert_eq!(summary.cert_file_name.as_deref(), Some("me.pem"));
+    assert_eq!(summary.smart_card.unwrap().cert_id, "03");
+    assert!(summary.vpnc_script_rejected);
+    assert!(!identity.summary(None).vpnc_script_rejected);
+  }
+
+  #[test]
+  fn reconcile_keeps_core_fields_and_drops_what_no_longer_matches() {
+    let stored = Identity {
+      remember_sign_in: true,
+      saved_sign_in: Some(StoredSignIn {
+        server: "vpn.example.com".into(),
+        ..StoredSignIn::default()
+      }),
+      gateway_mode: "fixed".into(),
+      gateway_fixed: Some(StoredGateway {
+        name: "EU".into(),
+        address: "gw1.example.com".into(),
+      }),
+      sso_origins: vec!["https://idp.example.com".into()],
+      last_cert: Some(LastCert {
+        id: "03".into(),
+        manufacturer: "piv_II".into(),
+      }),
+      ..sample()
+    };
+
+    let mut stale_copy = Identity {
+      saved_sign_in: None,
+      sso_origins: Vec::new(),
+      mtu: 1300,
+      ..stored.clone()
+    };
+    stale_copy.reconcile(Some(&stored));
+    assert_eq!(stale_copy.saved_sign_in, stored.saved_sign_in);
+    assert_eq!(stale_copy.sso_origins, stored.sso_origins);
+    assert_eq!(stale_copy.mtu, 1300);
+
+    let mut new_portal = Identity {
+      portal: "other.example.com".into(),
+      ..stored.clone()
+    };
+    new_portal.reconcile(Some(&stored));
+    assert_eq!(new_portal.saved_sign_in, None);
+    assert_eq!(new_portal.gateway_fixed, None);
+    assert_eq!(new_portal.gateway_mode(), GatewayModeSetting::Ask);
+    assert_eq!(new_portal.last_cert, stored.last_cert);
+
+    let mut switched_off = Identity {
+      remember_sign_in: false,
+      ..stored.clone()
+    };
+    switched_off.reconcile(Some(&stored));
+    assert_eq!(switched_off.saved_sign_in, None);
+    assert_eq!(switched_off.gateway_fixed, stored.gateway_fixed);
+
+    let mut copy = stored.clone();
+    copy.name = "Copy".into();
+    copy.reconcile(None);
+    assert!(copy.saved_sign_in.is_none() && copy.gateway_fixed.is_none() && copy.last_cert.is_none());
+    assert!(copy.sso_origins.is_empty());
+    assert_eq!(copy.gateway_mode(), GatewayModeSetting::Ask);
+  }
+
+  #[test]
+  fn sso_origins_are_a_capped_union() {
+    let mut identity = sample();
+    let first: Vec<String> = (0..30).map(|i| format!("https://idp{i}.example.com")).collect();
+    identity.record_sso_origins(&first);
+    identity.record_sso_origins(&[
+      "https://idp0.example.com".into(),
+      "https://new1".into(),
+      "https://new2".into(),
+    ]);
+    identity.record_sso_origins(&["https://new3".into()]);
+    assert_eq!(identity.sso_origins.len(), MAX_SSO_ORIGINS);
+    assert!(identity.sso_origins.contains(&"https://idp0.example.com".to_owned()));
+    assert_eq!(identity.sso_origins.last().unwrap(), "https://new3");
+    assert!(!identity.sso_origins.contains(&"https://idp1.example.com".to_owned()));
+  }
+}
