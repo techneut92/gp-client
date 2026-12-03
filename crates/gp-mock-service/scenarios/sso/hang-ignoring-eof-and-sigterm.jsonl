@@ -1,0 +1,2 @@
+// A helper that ignores stdin EOF and SIGTERM: only the process-group SIGKILL ends it.
+[{"ignore":"eof"},{"ignore":"sigterm"},{"stderr":"gp-fake-sso: ignoring EOF and SIGTERM"},{"hang":true}]

@@ -1,0 +1,3 @@
+// Scenario 20: a backend that speaks protocol 5 only, but serves GPService2.
+// The GUI must refuse it before any scripted call.
+{"property":"ProtocolRange","value":[5,5]}

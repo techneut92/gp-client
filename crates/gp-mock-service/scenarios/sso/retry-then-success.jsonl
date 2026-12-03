@@ -1,0 +1,3 @@
+// Launch 1 asks for a fresh SAML request; launch 2 and later sign in.
+[{"sleepMs":100},{"result":{"result":"retry","reason":"temporarilyUnavailable","origins":["https://idp.example.com"]}}]
+[{"sleepMs":100},{"result":{"result":"success","data":{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"},"origins":["https://idp.example.com"]}}]

@@ -1,0 +1,12 @@
+// Scenario 11: cancel while the GUI prepares; no cancel reaches the backend.
+// 1. Cancel during a slow Probe (the reply comes after the cancel and is dropped).
+// 2. Cancel in the sign-in helper, launched with the SAML request of the second Probe, not the
+//    dropped one: gp-fake-sso with sso/wait-for-eof.jsonl sees stdin EOF.
+// 3. Cancel in the browser flow: the loopback server stops.
+// A cancel at the PIN prompt happens before any call.
+{"expect":"GPService2.Probe"}
+{"reply":{"ok":{"kind":"prompt","prompt":{"kind":"saml","samlRequest":"https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL","samlMethod":"REDIRECT","supportsBrowser":true}}},"afterMs":3000}
+{"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com","sso":"embedded"}}}}
+{"reply":{"ok":{"kind":"prompt","prompt":{"kind":"saml","samlRequest":"https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL-2","samlMethod":"REDIRECT","supportsBrowser":true}}}}
+{"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com","sso":"external"}}}}
+{"reply":{"ok":{"kind":"prompt","prompt":{"kind":"saml","samlRequest":"<html><body><form method=\"post\" action=\"https://idp.example.com/sso\"><input type=\"hidden\" name=\"SAMLRequest\" value=\"saml-request-SENTINEL\"></form></body></html>","samlMethod":"POST","supportsBrowser":true}}}}
