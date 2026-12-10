@@ -1,14 +1,13 @@
 # The widget gallery: every control of the widgets module in its states, on the window background.
-# Window "gallery" opens `widgets::gallery::Gallery::open(cx, page)` at `widgets::gallery::SIZE`
-# (1760x1240) and writes target/capture/widgets/<name>.png. A new 2.0 surface: no 1.6.1 reference;
-# the first capture of each case is reviewed by the owner and committed as
-# tests/golden/v2/widgets/<name>.png.
+# Window "gallery" opens `widgets::gallery::Gallery` at `widgets::gallery::SIZE` (1760x1240) and
+# writes target/capture/widgets/<name>.png. A new 2.0 surface: no 1.6.1 reference, so each case is
+# pending_review until the owner has reviewed its capture, committed it as
+# tests/golden/v2/widgets/<name>.png and removed the flag.
 #
 # `page` names a `widgets::gallery::GalleryPage` (`GalleryPage::from_name`): rest, select, identity,
-# certificate, flipped, context-menu or focus. The capture runner maps it at the integration step;
-# until then its case format (deny_unknown_fields) does not know the field. A page is staged after
-# the gallery's first frame (a menu opened, a right click on the portal field, or Tab from the first
-# dropdown to the second), so the runner draws again before the capture, as its phase step does.
+# certificate, flipped, context-menu or focus. A page is staged after the gallery's first frame at
+# scale 1 (a menu opened, a right click on the portal field, or Tab from the first dropdown to the
+# second), and the runner draws again before the capture, as its phase step does.
 #
 # The gallery reads no store snapshot and draws literal sample text, so conn, app, ui and locale
 # keep their defaults. Its looping animations (pulse dot, busy dots, spinner) run on the simulated
@@ -20,39 +19,46 @@ name = "gallery"
 window = "gallery"
 page = "rest"
 phase_ms = 1000
+pending_review = true
 
 [[case]]
 name = "gallery-select"
 window = "gallery"
 page = "select"
 phase_ms = 1000
+pending_review = true
 
 [[case]]
 name = "gallery-identity"
 window = "gallery"
 page = "identity"
 phase_ms = 1000
+pending_review = true
 
 [[case]]
 name = "gallery-certificate"
 window = "gallery"
 page = "certificate"
 phase_ms = 1000
+pending_review = true
 
 [[case]]
 name = "gallery-flipped"
 window = "gallery"
 page = "flipped"
 phase_ms = 1000
+pending_review = true
 
 [[case]]
 name = "gallery-context-menu"
 window = "gallery"
 page = "context-menu"
 phase_ms = 1000
+pending_review = true
 
 [[case]]
 name = "gallery-focus"
 window = "gallery"
 page = "focus"
 phase_ms = 1000
+pending_review = true

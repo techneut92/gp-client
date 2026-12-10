@@ -9,7 +9,8 @@
 //! ```toml
 //! [[case]]
 //! name = "idle"               # unique per window: target/capture/<window>/<name>.png
-//! window = "main"             # main (460x822), editor (600x640) or settings (560x620)
+//! window = "main"             # main (460x822), editor (600x640), settings (560x620) or gallery
+//! page = "rest"               # gallery only: a `widgets::gallery::GalleryPage` by name; default "rest"
 //! conn = "idle"               # a ConnSnapshot of `fixtures::conn`; default "idle"
 //! app = "unlocked"            # an AppSnapshot of `fixtures::app`; default "unlocked"
 //! ui = "default"              # a UiState of `fixtures::ui`; default "default"
@@ -37,7 +38,9 @@
 //! ```
 //!
 //! Rectangles are logical pixels from the window's top left. A fixture that does not exist yet is added
-//! to the `fixtures` module below, next to the others.
+//! to the `fixtures` module below, next to the others. The gallery window is the widget gallery at
+//! `widgets::gallery::SIZE`, written to `target/capture/widgets/<name>.png`. It reads no store: `conn`,
+//! `app` and `ui` do not apply to it, `locale` does.
 
 #![allow(
   dead_code,
@@ -55,8 +58,12 @@ mod platform;
 mod store;
 #[path = "../theme/mod.rs"]
 mod theme;
+#[path = "../tray.rs"]
+mod tray;
 #[path = "../views/mod.rs"]
 mod views;
+#[path = "../widgets/mod.rs"]
+mod widgets;
 #[path = "../windows.rs"]
 mod windows;
 
@@ -70,12 +77,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui_kit::{
-  AnyWindowHandle, AppContext as _, HeadlessAppContext, PlatformHeadlessRenderer, PlatformTextSystem, Render,
-  Styled as _, size,
+  AnyWindowHandle, AppContext as _, HeadlessAppContext, Pixels, PlatformHeadlessRenderer, PlatformTextSystem, Render,
+  Size, Styled as _, px, size,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 
+use crate::widgets::gallery::{self, Gallery, GalleryPage};
 use crate::windows::Surface;
 
 const LOCALE: &str = "en";
@@ -88,14 +96,23 @@ enum Window {
   Main,
   Editor,
   Settings,
+  Gallery,
 }
 
 impl Window {
-  fn surface(self) -> Surface {
+  fn surface(self) -> Option<Surface> {
     match self {
-      Window::Main => Surface::Main,
-      Window::Editor => Surface::Editor,
-      Window::Settings => Surface::Settings,
+      Window::Main => Some(Surface::Main),
+      Window::Editor => Some(Surface::Editor),
+      Window::Settings => Some(Surface::Settings),
+      Window::Gallery => None,
+    }
+  }
+
+  fn size(self) -> Size<Pixels> {
+    match self.surface() {
+      Some(surface) => surface.size(),
+      None => size(px(gallery::SIZE.width), px(gallery::SIZE.height)),
     }
   }
 
@@ -104,6 +121,7 @@ impl Window {
       Window::Main => "main",
       Window::Editor => "editor",
       Window::Settings => "settings",
+      Window::Gallery => "widgets",
     }
   }
 }
@@ -166,6 +184,8 @@ struct Case {
   ui: String,
   #[serde(default = "default_locale")]
   locale: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  page: Option<String>,
   #[serde(default)]
   phase_ms: u64,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -193,6 +213,15 @@ struct Loaded {
   case: Case,
 }
 
+impl Case {
+  fn page(&self) -> Result<GalleryPage> {
+    match &self.page {
+      None => Ok(GalleryPage::Rest),
+      Some(name) => GalleryPage::from_name(name).with_context(|| format!("{}: no gallery page {name:?}", self.name)),
+    }
+  }
+}
+
 fn check(case: &Case) -> Result<()> {
   ensure!(!case.name.is_empty(), "a case has no name");
   ensure!(
@@ -214,6 +243,12 @@ fn check(case: &Case) -> Result<()> {
     "{}: a case with a 1.6.1 reference is never pending review",
     case.name
   );
+  ensure!(
+    case.page.is_none() || case.window == Window::Gallery,
+    "{}: only a gallery case names a page",
+    case.name
+  );
+  case.page()?;
   if let Some(t) = &case.thresholds {
     ensure!(
       !t.reason.trim().is_empty(),
@@ -811,12 +846,15 @@ fn unix_now() -> u64 {
 
 /// Sets up the app as `app::run` does, with the case's snapshots in the store and no core, and opens
 /// the case's window at scale 1.
-fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWindowHandle, Feeds)> {
+fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWindowHandle, Option<Feeds>)> {
+  cx.update(app::init);
+  let Some(surface) = case.window.surface() else {
+    return open_gallery(cx, case, locale).map(|window| (window, None));
+  };
   let conn = fixtures::conn(&case.conn, unix_now())?;
   let mut app = fixtures::app(&case.app)?;
   app.config.locale = Some(locale.to_owned());
   let ui = fixtures::ui(&case.ui)?;
-  cx.update(app::init);
   let (conn_tx, conn_rx) = watch::channel(conn);
   let (app_tx, app_rx) = watch::channel(app);
   let (events_tx, events_rx) = broadcast::channel(16);
@@ -825,13 +863,43 @@ fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWi
     store.ui = ui;
     cx.notify();
   });
-  cx.update(|cx| windows::show(case.window.surface(), cx));
+  cx.update(|cx| windows::show(surface, cx));
   let window = cx
     .update(|cx| cx.windows())
     .into_iter()
     .next()
     .context("the window did not open")?;
   cx.simulate_window_scale_factor_change(window, 1.0);
+  settle(cx, case, window)?;
+  Ok((
+    window,
+    Some(Feeds {
+      _conn: conn_tx,
+      _app: app_tx,
+      _events: events_tx,
+    }),
+  ))
+}
+
+/// Opens the widget gallery at rest, then stages the case's page on a fresh gallery at scale 1, so a
+/// menu the page opens is placed on the frame the capture draws. The fresh gallery gets the `Root`
+/// that `gpui_kit::open_window` puts around every view, which also moves the focus on Tab.
+fn open_gallery(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<AnyWindowHandle> {
+  let page = case.page()?;
+  i18n::apply(Some(locale));
+  let (window, _) = cx.update(|cx| Gallery::open(cx, GalleryPage::Rest))?;
+  cx.simulate_window_scale_factor_change(window, 1.0);
+  cx.run_until_parked();
+  cx.update_window(window, |_, window, cx| {
+    let gallery = cx.new(|cx| Gallery::new(page, window, cx));
+    window.replace_root(cx, |window, cx| gpui_kit::base::Root::new(gallery, window, cx));
+  })?;
+  settle(cx, case, window)?;
+  Ok(window)
+}
+
+/// Runs the case's phase and draws the window once more for the capture.
+fn settle(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> Result<()> {
   cx.run_until_parked();
   if case.phase_ms > 0 {
     cx.advance_clock(Duration::from_millis(case.phase_ms));
@@ -839,14 +907,7 @@ fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWi
   }
   cx.update_window(window, |_, window, _| window.refresh())?;
   cx.run_until_parked();
-  Ok((
-    window,
-    Feeds {
-      _conn: conn_tx,
-      _app: app_tx,
-      _events: events_tx,
-    },
-  ))
+  Ok(())
 }
 
 fn renderer() -> Result<Option<Box<dyn PlatformHeadlessRenderer>>> {
@@ -861,7 +922,7 @@ fn capture(text: &Arc<dyn PlatformTextSystem>, case: &Case, png: &Path) -> Resul
   let mut cx = HeadlessAppContext::with_platform(text.clone(), Arc::new(app::Assets), renderer);
   let (window, _feeds) = open(&mut cx, case, &case.locale)?;
   let image = cx.capture_screenshot(window)?;
-  let want = case.window.surface().size();
+  let want = case.window.size();
   let want = (f32::from(want.width) as u32, f32::from(want.height) as u32);
   ensure!(
     image.dimensions() == want,
@@ -902,7 +963,7 @@ fn probe(text: &Arc<dyn PlatformTextSystem>, case: &Case, locale: &str) -> Resul
   let mut feeds = None;
   let clips = probe_with(text, locale, |cx| {
     let (window, kept) = open(cx, case, locale)?;
-    feeds = Some(kept);
+    feeds = kept;
     Ok(window)
   })?;
   drop(feeds);
