@@ -8,7 +8,7 @@ use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyBinding, ParentElement, RenderOnce,
-  SharedString, Styled, Window, div, px,
+  SharedString, Styled, Window, div, px, relative,
 };
 
 use super::icons::{self, Art, Icon};
@@ -152,8 +152,10 @@ impl RenderOnce for Rail {
           let on_select = self.on_select.clone();
           let value = tab.value.clone();
           let selector = format!("rail-{}", tab.value);
+          let badge_selector = format!("{selector}-badge");
           let badge = tab.badge.then(|| {
             div()
+              .debug_selector(move || badge_selector)
               .absolute()
               .right(px(10.))
               .size(px(14.))
@@ -173,6 +175,7 @@ impl RenderOnce for Rail {
             .py(px(9.))
             .rounded(px(10.))
             .text_size(px(13.))
+            .line_height(relative(LINE_HEIGHT_CONTROL))
             .font_weight(if active { W600 } else { W500 })
             .text_color(color)
             .cursor_pointer()

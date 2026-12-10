@@ -9,8 +9,8 @@ authors.workspace = true
 repository.workspace = true
 
 [features]
-# CoreHandle::unserved, for the tests of the crates above core.
-test-support = []
+# CoreHandle::unserved and system::test_support, for the tests of the crates above core.
+test-support = ["dep:tempfile"]
 
 [dependencies]
 gp-protocol.workspace = true
@@ -34,6 +34,7 @@ serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 gp-mock-service = { path = "../gp-mock-service" }

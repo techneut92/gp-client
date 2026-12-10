@@ -360,7 +360,6 @@ pub(crate) fn vault_error(error: &VaultError) -> &'static str {
   }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "settings (A4) calls it"))]
 pub(crate) fn config_error(error: &ConfigError) -> &'static str {
   match error {
     ConfigError::Write { .. } => settings_err_save(),
@@ -376,7 +375,6 @@ pub(crate) fn import_error(error: &ImportError) -> &'static str {
 }
 
 /// The `{error}` of `settings_update_error`.
-#[cfg_attr(not(test), expect(dead_code, reason = "settings (A4) calls it"))]
 pub(crate) fn update_check_error(error: UpdateCheckError) -> &'static str {
   match error {
     UpdateCheckError::Unreachable => update_err_unreachable(),
@@ -399,7 +397,6 @@ pub(crate) fn install_outcome_main(outcome: &InstallOutcome) -> &'static str {
 }
 
 /// A backend update outcome in Settings > About; `version` is the version installed.
-#[cfg_attr(not(test), expect(dead_code, reason = "settings (A4) calls it"))]
 pub(crate) fn install_outcome_settings(outcome: &InstallOutcome, version: &str) -> String {
   match outcome {
     InstallOutcome::Installed { reboot: false } => settings_backend_updated(version),

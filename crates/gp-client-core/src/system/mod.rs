@@ -11,6 +11,8 @@ mod diagnostics;
 mod host;
 mod install;
 mod script;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 mod updates;
 
 use std::cmp::Ordering;
@@ -637,33 +639,15 @@ fn argv(words: &[&str]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-  use std::path::{Path, PathBuf};
   use std::sync::atomic::{AtomicU16, Ordering as AtomicOrdering};
 
-  use zeroize::Zeroizing;
-
-  use super::host::fake::{Answer, Call, FakeHost};
   use super::script::{PROLOGUE, SHELL};
-  use super::updates::stub::{self, Reply};
+  use super::test_support::{Answer, Call, FakeHost, Reply, Served, bundle, fedora, flatpak, serve};
+  use super::updates::stub;
   use super::*;
-  use crate::keyring::PinStore;
-  use crate::runtime::{self, Bus, CoreOptions, Env};
-  use crate::session::SessionCommand;
+  use crate::runtime::Bus;
 
   const PKEXEC: &str = "/usr/bin/pkexec";
-
-  struct NoPins;
-
-  impl PinStore for NoPins {
-    fn available(&self) -> bool {
-      false
-    }
-    fn load(&self) -> Option<Zeroizing<String>> {
-      None
-    }
-    fn store(&self, _pin: &str) {}
-    fn clear(&self) {}
-  }
 
   /// A GP Client release newer than this build, whatever its version.
   fn newer_app() -> String {
@@ -804,109 +788,6 @@ mod tests {
     assert_eq!(snapshot.manual_app_update(), None);
   }
 
-  struct Running {
-    core: CoreHandle,
-    /// Where a test writes what the session actor would.
-    state: Arc<CoreState>,
-    host: Arc<FakeHost>,
-    /// The re-checks the session actor was asked for.
-    checks: Arc<AtomicU16>,
-    _root: tempfile::TempDir,
-  }
-
-  /// The session actor's part here: answers a re-check with the gate in the snapshot and counts it.
-  async fn session(
-    state: Arc<CoreState>,
-    mut commands: mpsc::UnboundedReceiver<SessionCommand>,
-    checks: Arc<AtomicU16>,
-  ) {
-    while let Some(command) = commands.recv().await {
-      if let SessionCommand::CheckBackend { reply } = command {
-        checks.fetch_add(1, AtomicOrdering::SeqCst);
-        let _ = reply.send(state.app.borrow().system.gate.unwrap_or(BackendGate::Missing));
-      }
-    }
-  }
-
-  /// A core as tests start it (design 1.6), with its files under `root`; the helper prints versions.
-  fn build(root: &Path) -> runtime::Started {
-    let helper = root.join("gp-client-sso");
-    write_helper(&helper);
-    let env = Env {
-      config_file: root.join("gp-client/config.json"),
-      vault_file: root.join("gp-client/identities.enc"),
-      host_config_dir: None,
-      current_desktop: "COSMIC".into(),
-      import: None,
-      flatpak: false,
-      pins: Box::new(NoPins),
-    };
-    let options = CoreOptions {
-      bus: Bus::Session,
-      helper,
-    };
-    runtime::build(options, env, &tokio::runtime::Handle::current())
-  }
-
-  /// Core with the system task on `host` and a release server at `api`.
-  fn start(host: FakeHost, api: String, timeout: Duration) -> Running {
-    let root = tempfile::tempdir().unwrap();
-    let started = build(root.path());
-    let host = Arc::new(host);
-    let lookup = Lookup {
-      connect_timeout: timeout,
-      timeout,
-      ..Lookup::at(&api)
-    };
-    tokio::spawn(run(
-      Arc::clone(&started.state),
-      started.system,
-      started.handle.clone(),
-      Arc::clone(&host) as Arc<dyn Host>,
-      lookup,
-    ));
-    let checks = Arc::new(AtomicU16::new(0));
-    tokio::spawn(session(
-      Arc::clone(&started.state),
-      started.session,
-      Arc::clone(&checks),
-    ));
-    Running {
-      core: started.handle,
-      state: started.state,
-      host,
-      checks,
-      _root: root,
-    }
-  }
-
-  fn write_helper(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(
-      path,
-      "#!/bin/sh\necho 'gp-client-sso 2.0.0 (GTK 4.24.1, WebKitGTK 2.54.1)'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-  }
-
-  fn fedora(exe: &str) -> FakeHost {
-    let host = FakeHost {
-      exe: Some(PathBuf::from(exe)),
-      ..FakeHost::default()
-    };
-    host.answer(
-      &[SHELL, "-c", host::PROBE],
-      Answer::ok("ID=fedora\nPRETTY_NAME=\"Fedora Linux 44 (Workstation Edition)\"\n"),
-    );
-    host.answer(
-      &["dnf", "repoquery"],
-      Answer::ok("copr:copr.fedorainfracloud.org:techneut92:gp-client\n"),
-    );
-    host.answer(&[PKEXEC], Answer::ok(""));
-    host
-  }
-
   async fn settle(core: &CoreHandle, done: impl FnMut(&AppSnapshot) -> bool) -> AppSnapshot {
     let mut app = core.app();
     tokio::time::timeout(Duration::from_secs(30), app.wait_for(done))
@@ -946,9 +827,9 @@ mod tests {
   /// then names the first backend.
   #[tokio::test]
   async fn an_offline_start_never_waits_on_the_network() {
-    let server = stub::serve(|_| Reply::Hang).await;
+    let server = serve(|_| Reply::Hang).await;
     let timeout = Duration::from_secs(4);
-    let running = start(fedora("/usr/bin/gp-client"), server.url(), timeout);
+    let running = Served::start(fedora("/usr/bin/gp-client"), &server.url(), timeout);
     let core = &running.core;
     let begun = Instant::now();
 
@@ -1000,7 +881,7 @@ mod tests {
     assert_eq!(release_lookup(Bus::Session).api, None);
 
     let root = tempfile::tempdir().unwrap();
-    let started = build(root.path());
+    let started = test_support::build(root.path());
     assert_eq!(started.state.options.bus, Bus::Session);
     tokio::spawn(handle(
       Arc::clone(&started.state),
@@ -1043,8 +924,8 @@ mod tests {
 
   #[tokio::test]
   async fn a_lookup_moves_the_install_steps_and_the_updates_to_the_latest_releases() {
-    let server = stub::serve(releases).await;
-    let running = start(fedora("/usr/bin/gp-client"), server.url(), Duration::from_secs(10));
+    let server = serve(releases).await;
+    let running = Served::start(fedora("/usr/bin/gp-client"), &server.url(), Duration::from_secs(10));
     let core = &running.core;
     let mut events = core.events();
     let snapshot = settle(core, |s| s.updates.app.is_some() && !s.updates.checking).await;
@@ -1092,8 +973,8 @@ mod tests {
   #[tokio::test]
   async fn installs_name_the_last_backend_release_a_lookup_found() {
     let (status, reply) = switchable();
-    let server = stub::serve(reply).await;
-    let running = start(fedora("/usr/bin/gp-client"), server.url(), Duration::from_secs(10));
+    let server = serve(reply).await;
+    let running = Served::start(fedora("/usr/bin/gp-client"), &server.url(), Duration::from_secs(10));
     let core = &running.core;
     let snapshot = settle(core, |s| s.updates.backend.is_some() && !s.updates.checking).await;
     assert_eq!(snapshot.updates.backend, Some(Err(UpdateCheckError::Server)));
@@ -1117,31 +998,6 @@ mod tests {
     assert_eq!(installed_version(&running.host), "1.7.2");
   }
 
-  /// `flatpak remotes --columns=name,url` with Flathub and the remote of a bundle, which has no URL.
-  const REMOTES: &str = "flathub\thttps://dl.flathub.org/repo/\nio.github.techneut92.GPClient-origin\n";
-
-  /// This app as a Flatpak of `branch` in the `scope` installation, installed from `remote`.
-  fn flatpak(scope: &str, branch: &str, remote: &str, remotes: &str) -> FakeHost {
-    let root = match scope {
-      "system" => "/var/lib/flatpak",
-      _ => "/home/u/.local/share/flatpak",
-    };
-    let host = FakeHost {
-      flatpak_info: Some(format!(
-        "[Application]\nname=io.github.techneut92.GPClient\nruntime=runtime/org.gnome.Platform/x86_64/51\n\n\
-         [Instance]\napp-path={root}/app/io.github.techneut92.GPClient/x86_64/{branch}/abc/files\nbranch={branch}\n"
-      )),
-      ..fedora("/app/bin/gp-client")
-    };
-    host.answer(&["flatpak", "info"], Answer::ok(&format!("{remote}\n")));
-    host.answer(&["flatpak", "remotes"], Answer::ok(remotes));
-    host
-  }
-
-  fn bundle(scope: &str) -> FakeHost {
-    flatpak(scope, "master", "io.github.techneut92.GPClient-origin", REMOTES)
-  }
-
   fn self_updated(host: &FakeHost) -> bool {
     host
       .calls()
@@ -1151,13 +1007,13 @@ mod tests {
 
   #[tokio::test]
   async fn a_bundle_updates_itself_in_its_own_installation_and_flathub_never_does() {
-    let server = stub::serve(releases).await;
+    let server = serve(releases).await;
     let host = bundle("system");
     host.answer(
       &[SHELL, "-c", PROLOGUE],
       Answer::exit(4, "checksum mismatch: io.github.techneut92.GPClient.flatpak"),
     );
-    let running = start(host, server.url(), Duration::from_secs(10));
+    let running = Served::start(host, &server.url(), Duration::from_secs(10));
     let core = &running.core;
     let snapshot = settle(core, |s| s.system.running_as.is_some()).await;
     let expected = FlatpakInstall {
@@ -1196,8 +1052,8 @@ mod tests {
       "the manual step names the same release: {manual}"
     );
 
-    let flathub = flatpak("user", "stable", "flathub", REMOTES);
-    let running = start(flathub, server.url(), Duration::from_secs(10));
+    let flathub = flatpak("user", "stable", "flathub", test_support::REMOTES);
+    let running = Served::start(flathub, &server.url(), Duration::from_secs(10));
     let outcome = running.core.update_app().await.unwrap();
     assert!(matches!(outcome, SelfUpdateOutcome::Failed { .. }), "{outcome:?}");
     assert!(!self_updated(&running.host));
@@ -1214,10 +1070,10 @@ mod tests {
   /// is not replaced by the bundle again, and the snapshot follows the origin the host reports now.
   #[tokio::test]
   async fn the_origin_is_read_again_right_before_the_self_update() {
-    let server = stub::serve(releases).await;
+    let server = serve(releases).await;
     let host = bundle("user");
     host.answer(&[SHELL, "-c", PROLOGUE], Answer::ok(""));
-    let running = start(host, server.url(), Duration::from_secs(10));
+    let running = Served::start(host, &server.url(), Duration::from_secs(10));
     let snapshot = settle(&running.core, |s| s.system.running_as.is_some()).await;
     assert!(
       matches!(
@@ -1259,7 +1115,7 @@ mod tests {
   /// at a mirror is Flathub, which updates the app.
   #[tokio::test]
   async fn a_flathub_install_from_its_website_never_updates_itself() {
-    let server = stub::serve(releases).await;
+    let server = serve(releases).await;
     let bundle_remote = "io.github.techneut92.GPClient-origin";
     for (remote, remotes, branch, origin) in [
       (
@@ -1283,7 +1139,7 @@ mod tests {
     ] {
       let host = flatpak("user", branch, remote, &remotes);
       host.answer(&[SHELL, "-c", PROLOGUE], Answer::ok(""));
-      let running = start(host, server.url(), Duration::from_secs(10));
+      let running = Served::start(host, &server.url(), Duration::from_secs(10));
       let snapshot = settle(&running.core, |s| {
         s.updates.app.is_some() && s.system.running_as.is_some()
       })
@@ -1311,14 +1167,14 @@ mod tests {
   /// may be a Flathub install.
   #[tokio::test]
   async fn an_unread_origin_never_updates_itself() {
-    let server = stub::serve(releases).await;
+    let server = serve(releases).await;
     let host = bundle("user");
     host.answer(
       &["flatpak", "info"],
       Answer::exit(1, "error: Failed to connect to the session helper"),
     );
     host.answer(&[SHELL, "-c", PROLOGUE], Answer::ok(""));
-    let running = start(host, server.url(), Duration::from_secs(10));
+    let running = Served::start(host, &server.url(), Duration::from_secs(10));
     let snapshot = settle(&running.core, |s| {
       s.updates.app.is_some() && s.system.running_as.is_some()
     })
@@ -1349,15 +1205,15 @@ mod tests {
   /// Only an install that put the release in place stops the offer: a cancelled one leaves it.
   #[tokio::test]
   async fn the_backend_update_ends_with_the_install_that_put_it_in_place() {
-    let server = stub::serve(releases).await;
+    let server = serve(releases).await;
     let host = fedora("/usr/bin/gp-client");
     host.answer(
       &[PKEXEC],
       Answer::exit(126, "Error executing command as another user: Not authorized"),
     );
-    let running = start(host, server.url(), Duration::from_secs(10));
+    let running = Served::start(host, &server.url(), Duration::from_secs(10));
     let core = &running.core;
-    running.state.app.send_modify(|s| {
+    running.publish(|s| {
       s.system.gate = Some(BackendGate::Ok);
       s.system.backend = Some(BackendInfo {
         version: "1.7.0 (abcdef123)".into(),
@@ -1393,15 +1249,15 @@ mod tests {
   /// The gate is read again once an install put the backend in place, before the install answers.
   #[tokio::test]
   async fn an_install_that_put_the_backend_in_place_reads_the_gate_again() {
-    let server = stub::serve(|_| Reply::Json(404, "{}".into())).await;
+    let server = serve(|_| Reply::Json(404, "{}".into())).await;
     let host = fedora("/usr/bin/gp-client");
     host.answer(
       &[PKEXEC],
       Answer::exit(126, "Error executing command as another user: Not authorized"),
     );
-    let running = start(host, server.url(), Duration::from_secs(10));
+    let running = Served::start(host, &server.url(), Duration::from_secs(10));
     let core = &running.core;
-    let checks = || running.checks.load(AtomicOrdering::SeqCst);
+    let checks = || running.checks();
     assert_eq!(
       core.install_backend(InstallKind::Dnf).await.unwrap(),
       InstallOutcome::Cancelled
@@ -1425,13 +1281,13 @@ mod tests {
 
   #[tokio::test]
   async fn an_install_reports_what_the_script_and_pkexec_answered() {
-    let server = stub::serve(|_| Reply::Json(404, "{}".into())).await;
+    let server = serve(|_| Reply::Json(404, "{}".into())).await;
     let host = fedora("/usr/bin/gp-client");
     host.answer(
       &[PKEXEC],
       Answer::exit(126, "Error executing command as another user: Not authorized"),
     );
-    let running = start(host, server.url(), Duration::from_secs(10));
+    let running = Served::start(host, &server.url(), Duration::from_secs(10));
     assert_eq!(
       running.core.install_backend(InstallKind::Zypper).await.unwrap(),
       InstallOutcome::Cancelled

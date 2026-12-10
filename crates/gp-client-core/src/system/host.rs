@@ -358,21 +358,22 @@ fn origin_of(remote: &str, url: Option<&str>, branch: Option<&str>) -> FlatpakOr
   }
 }
 
-#[cfg(test)]
+/// A host for tests that answers each command as told and records them (design 7.2).
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod fake {
   use std::os::unix::process::ExitStatusExt;
   use std::sync::{Mutex, PoisonError};
 
   use super::*;
 
-  pub(crate) struct Answer {
+  pub struct Answer {
     code: i32,
     stdout: String,
     stderr: String,
   }
 
   impl Answer {
-    pub(crate) fn ok(stdout: &str) -> Self {
+    pub fn ok(stdout: &str) -> Self {
       Self {
         code: 0,
         stdout: stdout.into(),
@@ -380,7 +381,7 @@ pub(crate) mod fake {
       }
     }
 
-    pub(crate) fn exit(code: i32, stderr: &str) -> Self {
+    pub fn exit(code: i32, stderr: &str) -> Self {
       Self {
         code,
         stdout: String::new(),
@@ -390,7 +391,7 @@ pub(crate) mod fake {
   }
 
   #[derive(Debug, Clone, PartialEq, Eq)]
-  pub(crate) struct Call {
+  pub struct Call {
     pub argv: Vec<String>,
     pub input: Option<String>,
   }
@@ -398,7 +399,7 @@ pub(crate) mod fake {
   /// Answers each command with the latest answer whose words start it, the last of them as a prefix; a
   /// command without one does not start.
   #[derive(Default)]
-  pub(crate) struct FakeHost {
+  pub struct FakeHost {
     pub flatpak_info: Option<String>,
     pub exe: Option<PathBuf>,
     pub answers: Mutex<Vec<(Vec<String>, Answer)>>,
@@ -406,7 +407,7 @@ pub(crate) mod fake {
   }
 
   impl FakeHost {
-    pub(crate) fn answer(&self, start: &[&str], answer: Answer) {
+    pub fn answer(&self, start: &[&str], answer: Answer) {
       let start = start.iter().map(|&word| word.to_owned()).collect();
       self
         .answers
@@ -415,7 +416,7 @@ pub(crate) mod fake {
         .push((start, answer));
     }
 
-    pub(crate) fn calls(&self) -> Vec<Call> {
+    pub fn calls(&self) -> Vec<Call> {
       self.calls.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
