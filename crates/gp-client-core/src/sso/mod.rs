@@ -129,13 +129,29 @@ pub(crate) fn failed(kind: FailureKind, detail: &str) -> DisconnectReason {
   }
 }
 
-/// The compatibility graphics a crashed launch asks for, from its stderr (design 2.5).
-pub(crate) fn recovery(stderr: &[String]) -> Option<SsoGraphics> {
-  const WAYLAND: &str = "Error 71 (Protocol error) dispatching to Wayland display";
-  const GBM: &str = "Failed to create GBM buffer";
-  if stderr.iter().any(|line| line.contains(WAYLAND)) {
+const WAYLAND_ERROR: &str = "Error 71 (Protocol error) dispatching to Wayland display";
+const GBM_FAILURE: &str = "Failed to create GBM buffer";
+
+/// A helper stderr line that says the window cannot render: WebKit's web process failed to create a GBM
+/// buffer, which leaves the window blank while the helper runs on (design 2.5).
+pub(crate) fn render_failed(line: &str) -> bool {
+  line.contains(GBM_FAILURE)
+}
+
+/// The compatibility graphics a launch asks for (design 2.5): it ended without a result (`None`), as
+/// `cancelled` or as `failed{signInCrashed}`, and its stderr holds a render failure. The Wayland error
+/// wins over a GBM failure.
+pub(crate) fn recovery(result: Option<&SsoResult>, stderr: &[String]) -> Option<SsoGraphics> {
+  let broken = match result {
+    None | Some(SsoResult::Cancelled) => true,
+    Some(SsoResult::Failed { failure }) => matches!(failure.kind, FailureKind::SignInCrashed),
+    Some(_) => false,
+  };
+  if !broken {
+    None
+  } else if stderr.iter().any(|line| line.contains(WAYLAND_ERROR)) {
     Some(SsoGraphics::DmabufOff)
-  } else if stderr.iter().any(|line| line.contains(GBM)) {
+  } else if stderr.iter().any(|line| render_failed(line)) {
     Some(SsoGraphics::ForceShm)
   } else {
     None
@@ -305,10 +321,41 @@ mod tests {
   #[test]
   fn recovery_signatures() {
     let wayland = ["Gdk-Message: 10:00:00.000: Error 71 (Protocol error) dispatching to Wayland display.".to_owned()];
-    assert_eq!(recovery(&wayland), Some(SsoGraphics::DmabufOff));
+    assert_eq!(recovery(None, &wayland), Some(SsoGraphics::DmabufOff));
+    let gbm = ["(WebKitWebProcess:42): Failed to create GBM buffer of size 280x404: Invalid argument".to_owned()];
+    assert!(render_failed(&gbm[0]));
+    assert_eq!(recovery(None, &gbm), Some(SsoGraphics::ForceShm));
+    let both = [gbm[0].clone(), wayland[0].clone()];
+    assert_eq!(recovery(None, &both), Some(SsoGraphics::DmabufOff));
+    assert_eq!(recovery(None, &["segfault".to_owned()]), None);
+    assert!(!render_failed(&wayland[0]));
+  }
+
+  /// A blank window the user closed, or a web process that died, recovers as a crash does; any other
+  /// result is the helper's answer.
+  #[test]
+  fn recovery_follows_the_result() {
     let gbm = ["Failed to create GBM buffer of size 280x404: Invalid argument".to_owned()];
-    assert_eq!(recovery(&gbm), Some(SsoGraphics::ForceShm));
-    assert_eq!(recovery(&["segfault".to_owned()]), None);
+    let crashed = SsoResult::Failed {
+      failure: failure(FailureKind::SignInCrashed, "web process terminated"),
+    };
+    assert_eq!(recovery(Some(&SsoResult::Cancelled), &gbm), Some(SsoGraphics::ForceShm));
+    assert_eq!(recovery(Some(&crashed), &gbm), Some(SsoGraphics::ForceShm));
+    assert_eq!(recovery(Some(&SsoResult::Cancelled), &[]), None);
+    let load_failed = SsoResult::Failed {
+      failure: failure(FailureKind::SignInLoadFailed, "load failed"),
+    };
+    let retry = SsoResult::Retry {
+      reason: RetryReason::LoadFailed,
+      origins: Vec::new(),
+    };
+    let rejected = SsoResult::Rejected {
+      status: "-1".into(),
+      origins: Vec::new(),
+    };
+    for result in [load_failed, retry, rejected] {
+      assert_eq!(recovery(Some(&result), &gbm), None, "{result:?}");
+    }
   }
 
   #[test]

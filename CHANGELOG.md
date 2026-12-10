@@ -485,6 +485,14 @@ fork).
 - **The support QR codes keep their shape** instead of being stretched.
 - **Settings opens on General,** as it has since 1.6.0; the 1.6.0 notes said
   it opens on Identities.
+- **A sign-in window that stays blank on the graphics driver recovers.** When
+  WebKit cannot create its GBM buffers, as with some NVIDIA drivers, the
+  window stayed blank and the safer graphics never applied, because only a
+  crash of the window counted. GP Client now reads WebKit's message about it,
+  closes the blank window itself and opens it once more with shared-memory
+  rendering, also when the window crashed or was closed first; after a
+  sign-in that works, the setting is kept. A window closed without that
+  message still ends the sign-in as cancelled.
 
 ### Security
 - **A second start talks only to a GP Client of the same user.** Before it

@@ -79,7 +79,8 @@ pub(super) struct JobCtx {
 }
 
 enum Run {
-  Result(SsoResult),
+  /// A result, and the helper's last stderr lines; none from the browser.
+  Result(SsoResult, Vec<String>),
   Abnormal(Vec<String>),
   Cancelled,
 }
@@ -307,21 +308,22 @@ impl JobCtx {
     } else {
       self.helper(identity, server, gateway, &prompt, tries).await?
     };
+    if let Some(graphics) = self.recovery(&run, tries) {
+      tracing::info!(
+        "the sign-in window failed to render; relaunching with {}",
+        graphics.as_str()
+      );
+      tries.recovery = Some(graphics);
+      tries.relaunched = true;
+      return Ok(Signed::Fresh);
+    }
     match run {
       Run::Cancelled => Err(DisconnectReason::User),
-      Run::Abnormal(lines) => match sso::recovery(&lines) {
-        Some(graphics) if tries.recovery.is_none() && self.core.config().sso_graphics == SsoGraphics::Default => {
-          tracing::info!("sign-in window crashed; relaunching with {}", graphics.as_str());
-          tries.recovery = Some(graphics);
-          tries.relaunched = true;
-          Ok(Signed::Fresh)
-        }
-        _ => Err(failed(
-          FailureKind::SignInCrashed,
-          "the sign-in helper ended abnormally",
-        )),
-      },
-      Run::Result(result) => match sso::finish(result) {
+      Run::Abnormal(_) => Err(failed(
+        FailureKind::SignInCrashed,
+        "the sign-in helper ended abnormally",
+      )),
+      Run::Result(result, _) => match sso::finish(result) {
         Next::Continue { credential, origins } => {
           self.record_origins(identity, origins).await;
           if let Some(graphics) = tries.recovery {
@@ -350,6 +352,20 @@ impl JobCtx {
         }
       },
     }
+  }
+
+  /// The compatibility graphics of the one render recovery of a sign-in, while the setting is still the
+  /// default (design 2.5).
+  fn recovery(&self, run: &Run, tries: &Tries) -> Option<SsoGraphics> {
+    let (result, stderr) = match run {
+      Run::Result(result, stderr) => (Some(result), stderr),
+      Run::Abnormal(stderr) => (None, stderr),
+      Run::Cancelled => return None,
+    };
+    if tries.recovery.is_some() || self.core.config().sso_graphics != SsoGraphics::Default {
+      return None;
+    }
+    sso::recovery(result, stderr)
   }
 
   async fn record_origins(&self, identity: &Identity, origins: Vec<String>) {
@@ -397,7 +413,8 @@ impl JobCtx {
     self.local(Some(Step::SigningIn), challenge);
     let graphics = tries.recovery.unwrap_or(self.core.config().sso_graphics);
     let command = helper::command(&self.core.options.helper, graphics);
-    let (ended, exit) = helper::run(command, &request, &self.cancel, &self.one_helper).await;
+    let recoverable = graphics == SsoGraphics::Default;
+    let (ended, exit) = helper::run(command, &request, &self.cancel, &self.one_helper, recoverable).await;
     if let Some(code) = exit {
       self
         .core
@@ -405,17 +422,20 @@ impl JobCtx {
         .send_if_modified(|s| s.system.sso_helper_exit.replace(code) != Some(code));
     }
     Ok(match ended {
-      Ended::Result(result) => {
+      Ended::Result(result, stderr) => {
         self.forgotten(identity, &result, tries).await;
-        Run::Result(result)
+        Run::Result(result, stderr)
       }
-      Ended::Abnormal(lines) => Run::Abnormal(lines),
+      Ended::Abnormal(stderr) => Run::Abnormal(stderr),
       Ended::Cancelled => Run::Cancelled,
       Ended::NotStarted(detail) => {
         tracing::error!("{detail}");
-        Run::Result(SsoResult::Failed {
-          failure: failure(FailureKind::Internal, &detail),
-        })
+        Run::Result(
+          SsoResult::Failed {
+            failure: failure(FailureKind::Internal, &detail),
+          },
+          Vec::new(),
+        )
       }
     })
   }
@@ -459,9 +479,12 @@ impl JobCtx {
     let server = match Loopback::start(page, browser::WAIT).await {
       Ok(server) => server,
       Err(e) => {
-        return Run::Result(SsoResult::Failed {
-          failure: failure(FailureKind::Protocol, &format!("sign-in page not served: {e}")),
-        });
+        return Run::Result(
+          SsoResult::Failed {
+            failure: failure(FailureKind::Protocol, &format!("sign-in page not served: {e}")),
+          },
+          Vec::new(),
+        );
       }
     };
     let mut paste_error = false;
@@ -478,14 +501,17 @@ impl JobCtx {
         biased;
         () = self.cancel.cancelled() => return Run::Cancelled,
         () = &mut deadline => {
-          return Run::Result(SsoResult::Failed {
-            failure: failure(FailureKind::SignInTimedOut, "no sign-in from the browser within 10 minutes"),
-          });
+          return Run::Result(
+            SsoResult::Failed {
+              failure: failure(FailureKind::SignInTimedOut, "no sign-in from the browser within 10 minutes"),
+            },
+            Vec::new(),
+          );
         }
         input = self.inputs.recv() => match input {
           None => return Run::Cancelled,
           Some(Input::Paste(url)) => match browser::outcome(&url) {
-            Some(result) => return Run::Result(result),
+            Some(result) => return Run::Result(result, Vec::new()),
             None if !paste_error => {
               paste_error = true;
               self.local(Some(Step::SigningIn), Some(wait(paste_error)));
@@ -495,7 +521,7 @@ impl JobCtx {
           Some(Input::Callback { url, reply }) => match browser::outcome(&url) {
             Some(result) => {
               let _ = reply.send(true);
-              return Run::Result(result);
+              return Run::Result(result, Vec::new());
             }
             None => {
               let _ = reply.send(false);
