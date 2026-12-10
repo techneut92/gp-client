@@ -212,6 +212,7 @@ pub fn help(text: impl Into<SharedString>) -> Div {
 
 /// `.formlog`: one centred line under a form, red for an error; it keeps its height when empty.
 pub fn formlog(text: impl Into<SharedString>, error: bool) -> Div {
+  let text: SharedString = text.into();
   div()
     .w_full()
     .min_h(px(15.))
@@ -219,7 +220,7 @@ pub fn formlog(text: impl Into<SharedString>, error: bool) -> Div {
     .text_center()
     .text_size(px(11.5))
     .text_color(if error { RED } else { FAINT })
-    .child(text.into())
+    .when(!text.is_empty(), |this| this.child(text))
 }
 
 /// `.term-card`: the terminal window frame with its three dots and a mono label.

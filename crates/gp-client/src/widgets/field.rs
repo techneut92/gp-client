@@ -17,7 +17,7 @@ use gpui_kit::{
 use gpui_kit::prelude::FluentBuilder as _;
 
 use super::icons::{self, Icon};
-use super::{Handler, halo, keyboard_focused, menu};
+use super::{Handler, Mark as _, halo, keyboard_focused, menu};
 use crate::i18n;
 use crate::theme::fonts;
 use crate::theme::tokens::*;
@@ -456,7 +456,7 @@ fn render_menu(
     let state = state.clone();
     let row = div()
       .id(("field-menu-item", index))
-      .debug_selector(move || format!("field-menu-item-{index}"))
+      .mark(format!("field-menu-item-{index}"))
       .relative()
       .px(px(11.))
       .py(px(8.))

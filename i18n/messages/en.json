@@ -129,6 +129,7 @@
   "main_details_transport_esp": "ESP (UDP)",
   "main_details_transport_negotiating": "Negotiating",
   "main_details_transport_tls": "TLS",
+  "main_details_truncated": "More routes are in use than listed",
   "main_details_tunnel": "Tunnel",
   "main_disconnect": "Disconnect",
   "main_expires": "Expires",

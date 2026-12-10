@@ -4,8 +4,9 @@
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px};
 
+use crate::theme::line_carry;
 use crate::theme::orb::Orb;
-use crate::theme::tokens::{MUTED, TEXT_HEADING, W680, tabular_nums};
+use crate::theme::tokens::{LINE_HEIGHT_TEXT, MUTED, TEXT_HEADING, W680, tabular_nums};
 
 #[derive(IntoElement)]
 pub struct Hero {
@@ -37,20 +38,35 @@ impl Hero {
   }
 }
 
+/// `.status-sub`'s height when it is empty.
+const SUB_MIN_HEIGHT: f32 = 16.0;
+const SUB_SIZE: f32 = 12.5;
+
+/// The title and the sub-line as WebKit stacks them; an empty sub-line keeps its minimum height.
+fn carry(title_size: f32, sub: bool) -> f32 {
+  let sub = if sub {
+    SUB_SIZE * LINE_HEIGHT_TEXT
+  } else {
+    SUB_MIN_HEIGHT
+  };
+  line_carry(&[title_size * LINE_HEIGHT_TEXT, sub])
+}
+
 impl RenderOnce for Hero {
   fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    let title_size = if self.compact { 17. } else { 21. };
     div()
       .w_full()
       .flex()
       .flex_col()
       .items_center()
       .pt(px(26.))
-      .pb(px(18.))
+      .pb(px(18. + carry(title_size, self.sub.is_some())))
       .child(Orb::new(self.kind, self.compact))
       .child(
         div()
           .mt(px(18.))
-          .text_size(px(if self.compact { 17. } else { 21. }))
+          .text_size(px(title_size))
           .font_weight(W680)
           .text_color(TEXT_HEADING)
           .child(self.title),
@@ -58,11 +74,24 @@ impl RenderOnce for Hero {
       .child(
         div()
           .mt(px(5.))
-          .min_h(px(16.))
-          .text_size(px(12.5))
+          .min_h(px(SUB_MIN_HEIGHT))
+          .text_size(px(SUB_SIZE))
           .font_features(tabular_nums())
           .text_color(MUTED)
           .when_some(self.sub, |this, sub| this.child(sub)),
       )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn only_the_full_hero_with_a_sub_line_carries_a_pixel() {
+    assert_eq!(carry(21., true), 1.0);
+    assert_eq!(carry(21., false), 0.0);
+    assert_eq!(carry(17., true), 0.0);
+    assert_eq!(carry(17., false), 0.0);
   }
 }

@@ -1,0 +1,428 @@
+//! Headless checks of the main window: what its controls send to core and what they change in the
+//! store, on the GPUI test platform with an unserved core.
+
+use std::sync::Arc;
+
+use gp_client_core::Sent;
+use gp_client_core::identity::AuthMethod;
+use gp_client_core::protocol::{ConnectedInfo, Gateway, SignInUse, TunnelConfiguration, TunnelTransport};
+use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, IdentitySummary, Phase};
+use gp_client_core::system::{BackendGate, InstallOutcome};
+use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
+
+use super::{MainView, PinError, Secret, SetupError};
+use crate::i18n::{Locale, with_locale};
+use crate::store::headless::{Core, english, start_with};
+use crate::store::{GatewayChoice, Install, MainRoute};
+use crate::theme::motion::{RECHECK_RESET, T_RECHECK_ROTATE};
+use crate::views::SurfaceView;
+use crate::windows::{self, Surface};
+
+fn unlocked() -> AppSnapshot {
+  let mut app = english();
+  app.system.gate = Some(BackendGate::Ok);
+  app.vault.exists = true;
+  app.vault.unlocked = true;
+  app.identities = vec![IdentitySummary {
+    name: "Work".into(),
+    portal: "vpn.example.com".into(),
+    auth_method: AuthMethod::Saml,
+    as_gateway: false,
+    username: "alice".into(),
+    cert_file_name: None,
+    smart_card: None,
+    vpnc_script_rejected: false,
+  }];
+  app
+}
+
+fn connected() -> ConnSnapshot {
+  ConnSnapshot {
+    seq: 1,
+    identity: Some("Work".into()),
+    phase: Phase::Connected,
+    connected: Some(Arc::new(ConnectedInfo {
+      portal: "vpn.example.com".into(),
+      gateway: Gateway {
+        name: "EU-West".into(),
+        address: "gw1.example.com".into(),
+      },
+      gateways: Vec::new(),
+      established_at: 0,
+      session: None,
+      tunnel: TunnelConfiguration {
+        interface: "tun0".into(),
+        ipv4: None,
+        ipv6: None,
+        gateway_ip: String::new(),
+        dns: Vec::new(),
+        search_domains: Vec::new(),
+        split_dns: Vec::new(),
+        included_routes: Vec::new(),
+        excluded_routes: Vec::new(),
+        mtu: 1400,
+        truncated: false,
+      },
+      transport: TunnelTransport::Esp,
+      skipped: Vec::new(),
+      sign_in: SignInUse::Interactive,
+    })),
+    ..ConnSnapshot::default()
+  }
+}
+
+fn challenge(challenge: Challenge) -> ConnSnapshot {
+  ConnSnapshot {
+    seq: 1,
+    identity: Some("Work".into()),
+    phase: Phase::Authenticating,
+    challenge: Some(challenge),
+    ..ConnSnapshot::default()
+  }
+}
+
+/// Opens the main window as a window manager would, active, and draws it.
+fn open(conn: ConnSnapshot, app: AppSnapshot, cx: &mut TestAppContext) -> (Core, VisualTestContext) {
+  let core = start_with(conn, app, cx);
+  let vcx = show(cx);
+  (core, vcx)
+}
+
+/// Shows the main window, re-creating it when it is not active as on Wayland, and draws it.
+fn show(cx: &mut TestAppContext) -> VisualTestContext {
+  with_locale(Locale::En, || cx.update(|cx| windows::show(Surface::Main, cx)));
+  cx.run_until_parked();
+  let window = cx
+    .update(|cx| cx.windows())
+    .into_iter()
+    .next()
+    .expect("the main window is open");
+  window
+    .update(cx, |_, window, _| window.activate_window())
+    .expect("the window is open");
+  let mut vcx = VisualTestContext::from_window(window, cx);
+  draw(&mut vcx);
+  vcx
+}
+
+/// Moves the focus away and shows the main window again, which re-creates it with a new view.
+fn recreate(vcx: &mut VisualTestContext, cx: &mut TestAppContext) -> VisualTestContext {
+  let before = view(vcx).entity_id();
+  vcx.deactivate_window();
+  vcx.run_until_parked();
+  let mut vcx = show(cx);
+  assert_ne!(view(&mut vcx).entity_id(), before, "the window was re-created");
+  vcx
+}
+
+fn draw(vcx: &mut VisualTestContext) {
+  vcx.run_until_parked();
+  vcx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+fn click(vcx: &mut VisualTestContext, selector: &'static str) {
+  let at = vcx
+    .debug_bounds(selector)
+    .unwrap_or_else(|| panic!("{selector} is drawn"))
+    .center();
+  vcx.simulate_click(at, Modifiers::none());
+  draw(vcx);
+}
+
+fn type_and_enter(vcx: &mut VisualTestContext, field: &'static str, text: &str) {
+  click(vcx, field);
+  vcx.simulate_input(text);
+  vcx.simulate_keystrokes("enter");
+  draw(vcx);
+}
+
+/// The commands sent since the last call, by `CoreHandle` method name.
+fn sent(sent: &mut Sent) -> Vec<&'static str> {
+  std::iter::from_fn(|| sent.try_next()).collect()
+}
+
+/// The same with the answer kind and the details flag.
+fn sent_detail(sent: &mut Sent) -> Vec<String> {
+  std::iter::from_fn(|| sent.try_next_detail()).collect()
+}
+
+fn view(vcx: &mut VisualTestContext) -> Entity<MainView> {
+  vcx.update(|window, cx| {
+    let root = gpui_kit::base::Root::read(window, cx).view().clone();
+    let surface = root.downcast::<SurfaceView>().expect("the window shows a surface");
+    surface
+      .read(cx)
+      .content
+      .clone()
+      .expect("the main view is built")
+      .downcast::<MainView>()
+      .expect("the content is the main view")
+  })
+}
+
+/// What a field shows and what the store keeps for it.
+fn text(vcx: &mut VisualTestContext, secret: Secret) -> (String, String) {
+  let view = view(vcx);
+  vcx.update(|_, cx| {
+    let view = view.read(cx);
+    let shown = view.field(secret).read(cx).value(cx).to_string();
+    let kept = secret.typed(&view.store.read(cx).ui.typed).to_string();
+    (shown, kept)
+  })
+}
+
+#[gpui_kit::test]
+fn enter_in_the_lock_field_unlocks(cx: &mut TestAppContext) {
+  let mut app = unlocked();
+  app.vault.unlocked = false;
+  let (mut core, mut vcx) = open(ConnSnapshot::default(), app, cx);
+  sent(&mut core.sent);
+  type_and_enter(&mut vcx, "lock-pin", "123456");
+  assert_eq!(sent(&mut core.sent), ["unlock"]);
+  let typed = core
+    .store
+    .read_with(&vcx, |store, _| store.ui.typed.lock_pin.to_string());
+  assert_eq!(
+    typed, "123456",
+    "the field keeps its PIN until the vault opens (ui-main 9.2)"
+  );
+}
+
+#[gpui_kit::test]
+fn setup_checks_the_pins_before_it_creates_the_vault(cx: &mut TestAppContext) {
+  let mut app = unlocked();
+  app.vault = Default::default();
+  let (mut core, mut vcx) = open(ConnSnapshot::default(), app, cx);
+  sent(&mut core.sent);
+  type_and_enter(&mut vcx, "setup-pin", "12");
+  let error = view(&mut vcx).read_with(&vcx, |view, _| view.local.setup_error);
+  assert_eq!(error, Some(SetupError::TooShort));
+  type_and_enter(&mut vcx, "setup-pin", "34");
+  type_and_enter(&mut vcx, "setup-confirm", "1243");
+  let error = view(&mut vcx).read_with(&vcx, |view, _| view.local.setup_error);
+  assert_eq!(error, Some(SetupError::Mismatch));
+  assert!(sent(&mut core.sent).is_empty());
+  click(&mut vcx, "setup-confirm");
+  vcx.simulate_keystrokes("backspace backspace");
+  vcx.simulate_input("34");
+  click(&mut vcx, "button-create-vault");
+  assert_eq!(sent(&mut core.sent), ["create_vault"]);
+}
+
+#[gpui_kit::test]
+fn the_footer_connects_the_selected_identity_and_disconnects(cx: &mut TestAppContext) {
+  let (mut core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
+  sent(&mut core.sent);
+  click(&mut vcx, "button-action");
+  assert_eq!(sent(&mut core.sent), ["connect"]);
+  core.conn.send_replace(connected());
+  draw(&mut vcx);
+  click(&mut vcx, "button-action");
+  assert_eq!(sent(&mut core.sent), ["disconnect"]);
+}
+
+#[gpui_kit::test]
+fn details_open_and_close_with_their_polling(cx: &mut TestAppContext) {
+  let (mut core, mut vcx) = open(connected(), unlocked(), cx);
+  sent(&mut core.sent);
+  click(&mut vcx, "button-details");
+  let route = core.store.read_with(&vcx, |store, _| store.ui.main_route);
+  assert_eq!(route, MainRoute::Details);
+  assert_eq!(sent_detail(&mut core.sent), ["set_details_open true"]);
+  click(&mut vcx, "button-details-view-back");
+  let route = core.store.read_with(&vcx, |store, _| store.ui.main_route);
+  assert_eq!(route, MainRoute::Status);
+  assert_eq!(sent_detail(&mut core.sent), ["set_details_open false"]);
+}
+
+#[gpui_kit::test]
+fn details_stop_their_polling_when_the_connection_ends(cx: &mut TestAppContext) {
+  let (mut core, mut vcx) = open(connected(), unlocked(), cx);
+  click(&mut vcx, "button-details");
+  sent(&mut core.sent);
+  core.conn.send_replace(ConnSnapshot::default());
+  draw(&mut vcx);
+  let route = core.store.read_with(&vcx, |store, _| store.ui.main_route);
+  assert_eq!(route, MainRoute::Status);
+  assert_eq!(sent_detail(&mut core.sent), ["set_details_open false"]);
+}
+
+#[gpui_kit::test]
+fn the_mfa_card_answers_once_per_prompt_and_clears_its_field(cx: &mut TestAppContext) {
+  let mfa = challenge(Challenge::Mfa {
+    prompt_id: 7,
+    message: "Enter the code".into(),
+  });
+  let (mut core, mut vcx) = open(mfa, unlocked(), cx);
+  sent(&mut core.sent);
+  type_and_enter(&mut vcx, "mfa-field", "push");
+  assert_eq!(sent_detail(&mut core.sent), ["answer mfa"]);
+  assert_eq!(text(&mut vcx, Secret::Mfa), (String::new(), String::new()));
+  let mut vcx = recreate(&mut vcx, cx);
+  type_and_enter(&mut vcx, "mfa-field", "again");
+  assert!(
+    sent(&mut core.sent).is_empty(),
+    "the next answer waits for the next prompt, also in a new window"
+  );
+  core.conn.send_replace(challenge(Challenge::Mfa {
+    prompt_id: 8,
+    message: String::new(),
+  }));
+  draw(&mut vcx);
+  vcx.simulate_keystrokes("enter");
+  draw(&mut vcx);
+  assert_eq!(sent(&mut core.sent), ["answer"]);
+}
+
+#[gpui_kit::test]
+fn the_pin_card_asks_for_a_pin_before_it_answers(cx: &mut TestAppContext) {
+  let pin = challenge(Challenge::Pin {
+    card: "piv_II".into(),
+    module: "/usr/lib64/opensc-pkcs11.so".into(),
+    certs: Vec::new(),
+    preselect: None,
+  });
+  let (mut core, mut vcx) = open(pin, unlocked(), cx);
+  sent(&mut core.sent);
+  type_and_enter(&mut vcx, "pin-field", "");
+  let error = view(&mut vcx).read_with(&vcx, |view, _| view.local.pin_error);
+  assert_eq!(error, Some(PinError::Enter));
+  assert!(sent(&mut core.sent).is_empty());
+  type_and_enter(&mut vcx, "pin-field", "123456");
+  assert_eq!(sent(&mut core.sent), ["answer"]);
+  let error = view(&mut vcx).read_with(&vcx, |view, _| view.local.pin_error);
+  assert_eq!(error, None, "typing cleared the error");
+  assert_eq!(text(&mut vcx, Secret::Pin), (String::new(), String::new()));
+}
+
+#[gpui_kit::test]
+fn the_gateway_picker_starts_on_the_preferred_gateway(cx: &mut TestAppContext) {
+  use gp_client_core::session::snapshot::{GatewayRow, Latency};
+  let rows = vec![
+    GatewayRow {
+      gateway: Gateway {
+        name: "EU-West".into(),
+        address: "gw1.example.com".into(),
+      },
+      latency: Latency::Pending,
+    },
+    GatewayRow {
+      gateway: Gateway {
+        name: "US-East".into(),
+        address: "gw2.example.com".into(),
+      },
+      latency: Latency::Millis(20),
+    },
+  ];
+  let gateway = challenge(Challenge::Gateway {
+    prompt_id: 3,
+    preferred: "gw2.example.com".into(),
+    gateways: rows.clone(),
+  });
+  let (mut core, mut vcx) = open(gateway, unlocked(), cx);
+  sent(&mut core.sent);
+  let chosen = view(&mut vcx).read_with(&vcx, |view, cx| view.chosen_gateway("gw2.example.com", &rows, cx));
+  assert_eq!(chosen, GatewayChoice::Address("gw2.example.com".into()));
+  click(&mut vcx, "check-gw-always");
+  click(&mut vcx, "button-gw-continue");
+  assert_eq!(
+    sent_detail(&mut core.sent),
+    ["answer gateway gw2.example.com always=true"]
+  );
+  core.conn.send_replace(challenge(Challenge::Gateway {
+    prompt_id: 4,
+    preferred: "gw2.example.com".into(),
+    gateways: rows.clone(),
+  }));
+  draw(&mut vcx);
+  click(&mut vcx, "gateway-");
+  let chosen = view(&mut vcx).read_with(&vcx, |view, cx| view.chosen_gateway("gw2.example.com", &rows, cx));
+  assert_eq!(
+    chosen,
+    GatewayChoice::Automatic,
+    "Automatic stays picked over the preferred gateway"
+  );
+  click(&mut vcx, "check-gw-always");
+  let always = core.store.read_with(&vcx, |store, _| store.ui.prompt.always);
+  assert!(!always, "Automatic has no gateway to always use");
+  click(&mut vcx, "button-gw-continue");
+  assert_eq!(sent_detail(&mut core.sent), ["answer gateway_auto"]);
+}
+
+#[gpui_kit::test]
+fn re_check_asks_core_for_the_gate(cx: &mut TestAppContext) {
+  let mut app = unlocked();
+  app.system.gate = Some(BackendGate::TooNew);
+  let (mut core, mut vcx) = open(ConnSnapshot::default(), app, cx);
+  sent(&mut core.sent);
+  click(&mut vcx, "button-recheck");
+  let backend = |vcx: &mut VisualTestContext| {
+    core
+      .store
+      .read_with(vcx, |store, _| (store.ui.backend.checking, store.ui.backend.turned))
+  };
+  assert_eq!(backend(&mut vcx), (true, Some(true)));
+  assert_eq!(sent(&mut core.sent), ["check_backend"]);
+  draw(&mut vcx);
+  assert_eq!(
+    backend(&mut vcx),
+    (false, Some(true)),
+    "the unserved core dropped its reply, which ends the check"
+  );
+  vcx.executor().advance_clock(RECHECK_RESET);
+  draw(&mut vcx);
+  assert_eq!(backend(&mut vcx), (false, Some(false)), "the glyph turns back");
+  vcx.executor().advance_clock(T_RECHECK_ROTATE);
+  draw(&mut vcx);
+  assert_eq!(backend(&mut vcx), (false, None), "and rests");
+}
+
+#[gpui_kit::test]
+fn an_install_keeps_running_and_shows_its_outcome_in_a_new_window(cx: &mut TestAppContext) {
+  let mut app = unlocked();
+  app.system.gate = Some(BackendGate::Missing);
+  app.system.install_options = vec![gp_client_core::system::InstallOption {
+    kind: gp_client_core::system::InstallKind::Dnf,
+    steps: Vec::new(),
+  }];
+  let (mut core, mut vcx) = open(ConnSnapshot::default(), app, cx);
+  sent(&mut core.sent);
+  click(&mut vcx, "button-install");
+  let install = |vcx: &mut VisualTestContext| core.store.read_with(vcx, |store, _| store.ui.backend.install.clone());
+  assert_eq!(install(&mut vcx), Some(Install::Asking));
+  let mut vcx = recreate(&mut vcx, cx);
+  assert_eq!(install(&mut vcx), Some(Install::Asking));
+  click(&mut vcx, "button-install");
+  assert_eq!(
+    sent(&mut core.sent),
+    ["install_backend"],
+    "the new window does not start a second install"
+  );
+  draw(&mut vcx);
+  assert_eq!(
+    install(&mut vcx),
+    Some(Install::Done(InstallOutcome::Failed { detail: String::new() })),
+    "the dropped reply ends the install as failed"
+  );
+}
+
+#[gpui_kit::test]
+fn a_prompt_opens_the_main_window_on_its_card(cx: &mut TestAppContext) {
+  let core = start_with(ConnSnapshot::default(), unlocked(), cx);
+  cx.run_until_parked();
+  assert!(!cx.update(|cx| windows::is_open(Surface::Main, cx)));
+  core.conn.send_replace(challenge(Challenge::Mfa {
+    prompt_id: 1,
+    message: String::new(),
+  }));
+  cx.run_until_parked();
+  assert!(cx.update(|cx| windows::is_open(Surface::Main, cx)));
+  let window = cx
+    .update(|cx| cx.windows())
+    .into_iter()
+    .next()
+    .expect("the main window is open");
+  let mut vcx = VisualTestContext::from_window(window, cx);
+  draw(&mut vcx);
+  assert!(vcx.debug_bounds("button-mfa-verify").is_some());
+}

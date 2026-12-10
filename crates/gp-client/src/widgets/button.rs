@@ -10,13 +10,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   Animation, AnimationExt as _, AnyElement, App, Background, BoxShadow, ClipboardItem, ElementId, FontWeight,
   InteractiveElement, IntoElement, ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled,
-  Task, Window, div, px, relative,
+  Task, Window, div, px,
 };
 
 use super::icons::{self, Icon};
-use super::{Handler, focus_handle, focus_ring, keyboard_focused, tooltip};
+use super::{Handler, Mark as _, focus_handle, focus_ring, keyboard_focused, tooltip};
 use crate::theme::tokens::*;
-use crate::theme::{gradient, motion, shadow};
+use crate::theme::{control_line_height, gradient, motion, shadow};
 
 /// The 1.6.1 class a button draws as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -356,7 +356,7 @@ impl RenderOnce for Button {
     BaseButton::new(self.id.clone())
       .track_focus(&focus)
       .disabled(inactive)
-      .debug_selector(move || selector)
+      .mark(selector)
       .when_some(self.label.clone(), |this, label| this.accessibility_label(label))
       .relative()
       .flex_none()
@@ -365,7 +365,7 @@ impl RenderOnce for Button {
       .py(px(look.pad_y))
       .rounded(px(look.radius))
       .text_size(px(look.size))
-      .line_height(relative(LINE_HEIGHT_CONTROL))
+      .line_height(control_line_height(look.size))
       .font_weight(look.weight)
       .text_color(text)
       .when(look.full, |this| this.w_full())
@@ -437,7 +437,8 @@ pub fn dot_opacity(t: f32, index: usize) -> f32 {
   0.3 + 0.7 * lift
 }
 
-/// `.copy-btn`: copies `text` to the clipboard and shows a green check for 1.5 s.
+/// `.copy-btn`: copies `text` to the clipboard and shows a green check for 1.5 s. In a row it stretches
+/// to the row's height, as `.step-cmd-row` does.
 #[derive(IntoElement)]
 pub struct CopyButton {
   id: ElementId,
@@ -479,12 +480,11 @@ impl RenderOnce for CopyButton {
     let text = self.text.clone();
     BaseButton::new(self.id.clone())
       .track_focus(&focus)
-      .debug_selector(move || selector)
+      .mark(selector)
       .accessibility_label(self.tooltip.clone())
       .relative()
       .flex_none()
       .w(px(38.))
-      .h_full()
       .min_h(px(38.))
       .rounded(px(9.))
       .border_1()

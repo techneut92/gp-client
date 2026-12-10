@@ -6,23 +6,30 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gp_client_core::CoreHandle;
 use gp_client_core::identity::Identity;
 use gp_client_core::notify::Notifier;
 use gp_client_core::protocol::{DisconnectReason, Extension};
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, CoreEvent, Phase};
-use gp_client_core::system::{BackendGate, InstallKind};
+use gp_client_core::system::{BackendGate, InstallKind, InstallOutcome, SelfUpdateOutcome};
+use gp_client_core::vault::VaultError;
+use gp_client_core::{CoreHandle, ImportError};
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Global, Pixels, Point, Task};
 use tokio::sync::broadcast::{self, error::RecvError};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use zeroize::{Zeroize as _, Zeroizing};
 
-use crate::theme::motion::EXTENSION_RESULT_VISIBLE;
+use crate::theme::motion::{EXTENSION_RESULT_VISIBLE, RECHECK_RESET, T_RECHECK_ROTATE};
 use crate::{i18n, platform, windows};
 
 /// Settings sections, in rail order; General is the default (S22).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-#[expect(dead_code, reason = "the settings rail (A4) and the tray (A5) select the other tabs")]
+#[cfg_attr(
+  not(all(test, feature = "capture")),
+  expect(
+    dead_code,
+    reason = "the settings rail (A4) and the tray (A5) select Support and About"
+  )
+)]
 pub(crate) enum SettingsTab {
   Identities,
   #[default]
@@ -38,7 +45,6 @@ pub(crate) enum MainRoute {
   #[default]
   Status,
   /// The connection details in place of the connected card's body (1.18).
-  #[cfg_attr(not(test), expect(dead_code, reason = "the main window (A2) opens the details"))]
   Details,
 }
 
@@ -89,15 +95,15 @@ pub(crate) enum Disclosure {
   PinCertificates,
   /// The setup screen's note on automatic unlock (ui-main 9.1).
   AutoUnlockNote,
+  /// The lock screen's reset warning (ui-main 9.2).
+  ResetWarning,
 }
 
 /// The gateway picker's row (1.18).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GatewayChoice {
   /// "Automatic", answered with `GatewayAuto`.
-  #[cfg_attr(not(test), expect(dead_code, reason = "the gateway picker (A2) sets it"))]
   Automatic,
-  #[cfg_attr(not(test), expect(dead_code, reason = "the gateway picker (A2) sets it"))]
   Address(String),
 }
 
@@ -115,7 +121,62 @@ pub(crate) struct PromptChoices {
   pub always: bool,
   /// The gateway sign-in username; `None` is the prefilled one.
   pub username: Option<String>,
+  /// The prompt is answered: the MFA card waits for the next prompt (5.1).
+  pub answered: bool,
 }
+
+/// The setup and lock screens' vault call (ui-main 9).
+#[derive(Debug, Default)]
+pub(crate) struct VaultUi {
+  /// The setup screen's "Unlock automatically".
+  pub remember: bool,
+  /// A create, unlock or reset is running.
+  pub busy: bool,
+  /// How the last one failed.
+  pub error: Option<VaultError>,
+}
+
+/// The gpgui import (ui-main 10).
+#[derive(Debug, Default)]
+pub(crate) struct ImportUi {
+  pub busy: bool,
+  pub error: Option<ImportError>,
+}
+
+/// The backend install on the backend screen (ui-main 11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Install {
+  /// Started; pkexec asks for the password.
+  Asking,
+  /// Still running after [`INSTALL_SLOW`].
+  Running,
+  Done(InstallOutcome),
+}
+
+/// The app update on the backend-too-new screen (ui-main 12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AppUpdate {
+  /// Running, to the version a lookup found.
+  Running(Option<String>),
+  /// A successful lookup found nothing newer.
+  NoUpdate,
+  Done(SelfUpdateOutcome),
+}
+
+/// The backend screens' calls (ui-main 11, 12).
+#[derive(Debug, Default)]
+pub(crate) struct BackendUi {
+  pub install: Option<Install>,
+  pub update: Option<AppUpdate>,
+  /// Re-check is running.
+  pub checking: bool,
+  /// The Re-check glyph: `Some(true)` turned by a check, `Some(false)` turning back after it, `None`
+  /// at rest.
+  pub turned: Option<bool>,
+}
+
+/// The install prompt turns into the progress line after this long (ui-main 11).
+const INSTALL_SLOW: Duration = Duration::from_secs(4);
 
 /// Typed secrets (1.5). A view clears its field on submit and cancel; the store clears the attempt's
 /// fields when its prompt changes or goes, and the vault's once the vault exists or is unlocked.
@@ -138,7 +199,8 @@ impl fmt::Debug for Typed {
 }
 
 /// What a view needs across window re-creation (reveal on COSMIC re-creates the window); a view keeps
-/// only what it can rebuild from this and the snapshots.
+/// only what it can rebuild from this and the snapshots. The calls whose reply a window shows run
+/// here, so a new window shows them running and how they ended.
 #[derive(Debug, Default)]
 pub(crate) struct UiState {
   pub main_route: MainRoute,
@@ -154,6 +216,9 @@ pub(crate) struct UiState {
   /// The session row's inline result of an extension, for [`EXTENSION_RESULT_VISIBLE`]: `true`
   /// extended, `false` failed (1.18).
   pub extension_result: Option<bool>,
+  pub vault: VaultUi,
+  pub import: ImportUi,
+  pub backend: BackendUi,
 }
 
 impl UiState {
@@ -182,19 +247,27 @@ impl UiState {
     }
   }
 
-  /// Drops the setup screen's state once the vault exists, the lock PIN once it is unlocked, and the
-  /// backend screen's choice once the backend passes the gate.
+  /// Drops the setup screen's state once the vault exists, the lock screen's once it is unlocked, the
+  /// import's once it is done, and the backend screens' once the backend passes the gate.
   fn on_app(&mut self, app: &AppSnapshot) {
     if app.system.gate == Some(BackendGate::Ok) {
       self.install_kind = None;
+      self.backend.install = None;
+      self.backend.update = None;
     }
     if app.vault.exists {
       self.typed.setup_pin.zeroize();
       self.typed.setup_confirm.zeroize();
       self.disclosures.remove(&Disclosure::AutoUnlockNote);
+      self.vault.remember = false;
     }
     if app.vault.unlocked {
       self.typed.lock_pin.zeroize();
+      self.disclosures.remove(&Disclosure::ResetWarning);
+      self.vault.error = None;
+    }
+    if !app.import.available {
+      self.import.error = None;
     }
   }
 }
@@ -300,8 +373,20 @@ pub(crate) struct Store {
   edges: Edges,
   ticker: Option<Task<()>>,
   extension_timer: Option<Task<()>>,
+  calls: Calls,
   /// `None` in the headless tests, which show nothing on the desktop.
   notifier: Option<Notifier>,
+}
+
+/// The tasks of the calls in [`UiState`]; dropping one cancels it.
+#[derive(Default)]
+struct Calls {
+  vault: Option<Task<()>>,
+  import: Option<Task<()>>,
+  install: Option<Task<()>>,
+  install_slow: Option<Task<()>>,
+  update: Option<Task<()>>,
+  check: Option<Task<()>>,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -321,6 +406,11 @@ pub(crate) fn entity(cx: &App) -> Entity<Store> {
 /// The handle views call core through.
 pub(crate) fn core(cx: &App) -> CoreHandle {
   cx.global::<CoreGlobal>().0.clone()
+}
+
+/// The handle for calls a view makes while it is built, which capture renders without a core.
+pub(crate) fn try_core(cx: &App) -> Option<CoreHandle> {
+  cx.try_global::<CoreGlobal>().map(|core| core.0.clone())
 }
 
 /// Creates the store from the core's current snapshots, bridges the core's receivers into it and
@@ -350,6 +440,7 @@ pub(crate) fn start(
     edges: Edges::default(),
     ticker: None,
     extension_timer: None,
+    calls: Calls::default(),
     notifier,
   });
   cx.set_global(StoreGlobal(store.clone()));
@@ -401,8 +492,16 @@ pub(crate) fn start(
 impl Store {
   fn set_conn(&mut self, conn: ConnSnapshot, cx: &mut Context<Self>) {
     let edges = self.edges.conn(&conn);
+    let details = self.ui.main_route == MainRoute::Details;
     self.ui.on_conn(&self.conn, &conn);
     self.conn = conn;
+    // The details close with the connection; their polling stops with them (1.18).
+    if details
+      && self.ui.main_route == MainRoute::Status
+      && let Some(core) = try_core(cx)
+    {
+      core.set_details_open(false);
+    }
     if let Some(extended) = edges.extension {
       self.show_extension_result(extended, cx);
     }
@@ -465,6 +564,163 @@ impl Store {
       CoreEvent::OpenUrl(url) => platform::open_url(&url, cx),
       CoreEvent::CallbackRejected => cx.emit(StoreEvent::CallbackRejected),
     }
+  }
+
+  /// Creates the vault with the setup screen's PIN and choice (ui-main 9.1).
+  pub(crate) fn create_vault(&mut self, pin: Zeroizing<String>, cx: &mut Context<Self>) {
+    if self.ui.vault.busy {
+      return;
+    }
+    let remember = self.ui.vault.remember && self.app.keyring_available;
+    let answer = core(cx).create_vault(pin, remember);
+    self.vault_call(answer, cx);
+  }
+
+  pub(crate) fn unlock(&mut self, pin: Zeroizing<String>, cx: &mut Context<Self>) {
+    if self.ui.vault.busy {
+      return;
+    }
+    let answer = core(cx).unlock(pin);
+    self.vault_call(answer, cx);
+  }
+
+  fn vault_call(&mut self, answer: oneshot::Receiver<Result<(), VaultError>>, cx: &mut Context<Self>) {
+    self.ui.vault.busy = true;
+    self.ui.vault.error = None;
+    self.calls.vault = Some(cx.spawn(async move |this, cx| {
+      let result = answer.await;
+      let _ = this.update(cx, |store, cx| {
+        store.ui.vault.busy = false;
+        store.ui.vault.error = result.ok().and_then(Result::err);
+        cx.notify();
+      });
+    }));
+    cx.notify();
+  }
+
+  /// The lock screen's reset: closes the warning and drops the typed PIN.
+  pub(crate) fn reset_vault(&mut self, cx: &mut Context<Self>) {
+    let answer = core(cx).reset_vault();
+    self.ui.disclosures.remove(&Disclosure::ResetWarning);
+    self.ui.typed.lock_pin.zeroize();
+    self.ui.vault.error = None;
+    self.calls.vault = Some(cx.spawn(async move |this, cx| {
+      if let Ok(Err(e)) = answer.await {
+        let _ = this.update(cx, |store, cx| {
+          store.ui.vault.error = Some(e);
+          cx.notify();
+        });
+      }
+    }));
+    cx.notify();
+  }
+
+  /// The gpgui import, or "start fresh" without it (ui-main 10).
+  pub(crate) fn import(&mut self, import: bool, cx: &mut Context<Self>) {
+    if self.ui.import.busy {
+      return;
+    }
+    let core = core(cx);
+    self.ui.import.busy = true;
+    self.ui.import.error = None;
+    self.calls.import = Some(cx.spawn(async move |this, cx| {
+      let result = if import {
+        core.import_gpgui().await.map(|r| r.map(|_| ()))
+      } else {
+        core.remove_predecessor().await
+      };
+      let _ = this.update(cx, |store, cx| {
+        store.ui.import.busy = false;
+        store.ui.import.error = result.ok().and_then(Result::err);
+        cx.notify();
+      });
+    }));
+    cx.notify();
+  }
+
+  fn gate_passed(&self) -> bool {
+    self.app.system.gate == Some(BackendGate::Ok)
+  }
+
+  /// Installs or updates the backend (ui-main 11); the outcome stays until the gate passes.
+  pub(crate) fn install_backend(&mut self, kind: InstallKind, cx: &mut Context<Self>) {
+    if matches!(self.ui.backend.install, Some(Install::Asking | Install::Running)) {
+      return;
+    }
+    let answer = core(cx).install_backend(kind);
+    self.ui.backend.install = Some(Install::Asking);
+    self.calls.install_slow = Some(cx.spawn(async move |this, cx| {
+      cx.background_executor().timer(INSTALL_SLOW).await;
+      let _ = this.update(cx, |store, cx| {
+        if store.ui.backend.install == Some(Install::Asking) {
+          store.ui.backend.install = Some(Install::Running);
+          cx.notify();
+        }
+      });
+    }));
+    self.calls.install = Some(cx.spawn(async move |this, cx| {
+      let outcome = answer
+        .await
+        .unwrap_or_else(|_| InstallOutcome::Failed { detail: String::new() });
+      let _ = this.update(cx, |store, cx| {
+        store.calls.install_slow = None;
+        store.ui.backend.install = (!store.gate_passed()).then_some(Install::Done(outcome));
+        cx.notify();
+      });
+    }));
+    cx.notify();
+  }
+
+  /// "Update GP Client" when the backend is newer (ui-main 12). Core finds the release itself, so
+  /// only a successful lookup that found nothing newer stops it.
+  pub(crate) fn update_app(&mut self, cx: &mut Context<Self>) {
+    if matches!(self.ui.backend.update, Some(AppUpdate::Running(_))) {
+      return;
+    }
+    let looked_up = matches!(self.app.updates.app, Some(Ok(_)));
+    let version = self.app.app_update().map(|r| r.version.clone());
+    if looked_up && version.is_none() {
+      self.ui.backend.update = Some(AppUpdate::NoUpdate);
+      cx.notify();
+      return;
+    }
+    let answer = core(cx).update_app();
+    self.ui.backend.update = Some(AppUpdate::Running(version));
+    self.calls.update = Some(cx.spawn(async move |this, cx| {
+      let outcome = answer.await;
+      let _ = this.update(cx, |store, cx| {
+        let shown = !store.gate_passed();
+        store.ui.backend.update = outcome.ok().filter(|_| shown).map(AppUpdate::Done);
+        cx.notify();
+      });
+    }));
+    cx.notify();
+  }
+
+  /// Re-check: asks the gate again; the glyph turns while it runs and turns back after (1.6.1).
+  pub(crate) fn check_backend(&mut self, cx: &mut Context<Self>) {
+    if self.ui.backend.checking {
+      return;
+    }
+    let answer = core(cx).check_backend();
+    self.ui.backend.checking = true;
+    self.ui.backend.turned = Some(true);
+    self.calls.check = Some(cx.spawn(async move |this, cx| {
+      let _ = answer.await;
+      let set = |turned: Option<bool>, cx: &mut gpui_kit::AsyncApp| {
+        this.update(cx, |store, cx| {
+          store.ui.backend.checking = false;
+          store.ui.backend.turned = turned;
+          cx.notify();
+        })
+      };
+      let _ = set(Some(true), cx);
+      cx.background_executor().timer(RECHECK_RESET).await;
+      let _ = set(Some(false), cx);
+      cx.background_executor().timer(T_RECHECK_ROTATE).await;
+      let _ = set(None, cx);
+    }));
+    cx.notify();
   }
 }
 
@@ -785,6 +1041,7 @@ mod tests {
       gateway: Some(gateway),
       always: true,
       username: Some("jdoe".into()),
+      answered: true,
     };
     let address = || GatewayChoice::Address("gw2.example.com".into());
     let fill = |ui: &mut UiState, gateway| {
@@ -918,9 +1175,12 @@ mod tests {
       ui.on_app(&app);
       assert_eq!(ui.install_kind, Some(InstallKind::Apt), "{gate:?}");
     }
+    ui.backend.install = Some(Install::Done(InstallOutcome::Installed { reboot: false }));
+    ui.backend.update = Some(AppUpdate::NoUpdate);
     app.system.gate = Some(BackendGate::Ok);
     ui.on_app(&app);
     assert_eq!(ui.install_kind, None);
+    assert_eq!((ui.backend.install, ui.backend.update), (None, None));
   }
 
   #[test]
@@ -930,16 +1190,20 @@ mod tests {
     ui.typed.setup_confirm.push_str("1234");
     ui.typed.lock_pin.push_str("9999");
     ui.disclosures.insert(Disclosure::AutoUnlockNote);
+    ui.vault.remember = true;
     let mut app = AppSnapshot::default();
     ui.on_app(&app);
     assert_eq!(ui.typed.setup_pin.as_str(), "1234");
     app.vault.exists = true;
     ui.on_app(&app);
     assert!(ui.typed.setup_pin.is_empty() && ui.typed.setup_confirm.is_empty() && ui.disclosures.is_empty());
+    assert!(!ui.vault.remember);
     assert_eq!(ui.typed.lock_pin.as_str(), "9999");
+    ui.vault.error = Some(VaultError::WrongPin);
+    ui.disclosures.insert(Disclosure::ResetWarning);
     app.vault.unlocked = true;
     ui.on_app(&app);
-    assert!(ui.typed.lock_pin.is_empty());
+    assert!(ui.typed.lock_pin.is_empty() && ui.vault.error.is_none() && ui.disclosures.is_empty());
   }
 
   #[cfg(feature = "capture")]

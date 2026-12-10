@@ -1,7 +1,0 @@
-# The window frame every view draws into: the gradient body before a view adds its content.
-
-[[case]]
-name = "main-frame"
-window = "main"
-conn = "idle"
-app = "unlocked"

@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use super::icons::{self, Art, Icon};
-use super::{focus_handle, focus_ring, keyboard_focused, menu};
+use super::{Mark as _, focus_handle, focus_ring, keyboard_focused, menu};
 use crate::theme::shadow;
 use crate::theme::tokens::*;
 
@@ -164,7 +164,7 @@ impl RenderOnce for Rail {
             .track_focus(&focus)
             .tab_stop(active)
             .accessibility_label(tab.label.clone())
-            .debug_selector(move || selector)
+            .mark(selector)
             .relative()
             .w_full()
             .justify_start()

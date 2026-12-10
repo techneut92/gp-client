@@ -8,7 +8,7 @@ pub mod shadow;
 pub mod tokens;
 pub mod usage;
 
-use gpui_kit::{Styled, px, relative};
+use gpui_kit::{Pixels, Styled, px, relative};
 
 use tokens::{FONT_SIZE_BASE, LINE_HEIGHT_CONTROL, LINE_HEIGHT_TEXT, TEXT};
 
@@ -25,4 +25,37 @@ pub fn text_root<E: Styled>(element: E) -> E {
 /// Buttons and inputs use CSS `normal`, about 1.21 for this font.
 pub fn control_text<E: Styled>(element: E) -> E {
   element.line_height(relative(LINE_HEIGHT_CONTROL))
+}
+
+/// The whole pixels by which a stack of line boxes ends lower in WebKit than in GPUI. WebKit keeps each
+/// box fractional (21 px text at 1.45 is 30.45 px) and rounds where the next element lands; GPUI rounds
+/// every line box. `lines` are the exact heights, top to bottom.
+pub fn line_carry(lines: &[f32]) -> f32 {
+  let exact: f32 = lines.iter().sum();
+  exact.round() - lines.iter().map(|line| line.round()).sum::<f32>()
+}
+
+/// CSS `normal` at `size` as WebKit lays it out: the font's ascent and descent (1984 and 494 of 2048
+/// units) each rounded to whole pixels, so 14.5 px text gets a 17 px line where 1.21 times 14.5 rounds
+/// to 18.
+pub fn control_line_height(size: f32) -> Pixels {
+  px((size * 1984.0 / 2048.0).round() + (size * 494.0 / 2048.0).round())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn control_lines_follow_webkit_normal() {
+    let lines = [11., 12.5, 13., 14.5].map(|size| f32::from(control_line_height(size)));
+    assert_eq!(lines, [14., 15., 16., 17.]);
+  }
+
+  #[test]
+  fn fractional_line_boxes_carry_whole_pixels() {
+    assert_eq!(line_carry(&[30.45, 18.125]), 1.0);
+    assert_eq!(line_carry(&[30.45, 16.0]), 0.0);
+    assert_eq!(line_carry(&[30.45, 20.15]), 1.0);
+  }
 }

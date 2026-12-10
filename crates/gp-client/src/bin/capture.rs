@@ -14,7 +14,8 @@
 //! conn = "idle"               # a ConnSnapshot of `fixtures::conn`; default "idle"
 //! app = "unlocked"            # an AppSnapshot of `fixtures::app`; default "unlocked"
 //! ui = "default"              # a UiState of `fixtures::ui`; default "default"
-//! locale = "en"               # the capture's language; default "en"
+//! locale = "en"               # the capture's language; default "en", shown as "System default"
+//! stage = ["open:identity"]   # what a user does after the first frame, in order; default none
 //! phase_ms = 650              # simulated time before the capture, for animations; default 0
 //! reference = "main-idle"     # a case of reshoot.toml; without it tests/golden/v2/<file>/<name>.png
 //! pending_review = true       # no reference and no golden yet: the capture waits for the owner's review
@@ -38,7 +39,17 @@
 //! ```
 //!
 //! Rectangles are logical pixels from the window's top left. A fixture that does not exist yet is added
-//! to the `fixtures` module below, next to the others. The gallery window is the widget gallery at
+//! to the `fixtures` module below, next to the others.
+//!
+//! A stage step is `click:<mark>` (a left click on the centre of the element marked so with
+//! `widgets::Mark`, such as `button-unlock` or `link-forgot`), `open:<dropdown id>` (a click on that
+//! dropdown's trigger), `type:<text>` (typed into the focused field) or `key:<keys>` (keystrokes as GPUI
+//! parses them, such as `enter` or `shift-tab`, separated by spaces). The window is drawn before every
+//! step, and the pointer leaves the window after the last, as in the 1.6.1 reshoot. No core serves the
+//! capture, so a step that calls core fails; a state that needs core's answer is a `ui` fixture.
+//!
+//! The `en` cases show the language picker on "System default", as the 1.6.1 reshoot did, so the
+//! system language must be English: `tests/golden.rs` runs the binary with `LANGUAGE=en`. The gallery window is the widget gallery at
 //! `widgets::gallery::SIZE`, written to `target/capture/widgets/<name>.png`. It reads no store: `conn`,
 //! `app` and `ui` do not apply to it, `locale` does.
 
@@ -78,8 +89,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context as _, Result, bail, ensure};
 use futures::FutureExt as _;
 use gpui_kit::{
-  AnyWindowHandle, AppContext as _, HeadlessAppContext, Pixels, PlatformHeadlessRenderer, PlatformTextSystem, Render,
-  Size, Styled as _, px, size,
+  AnyWindowHandle, AppContext as _, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+  MouseUpEvent, Pixels, PlatformHeadlessRenderer, PlatformInput, PlatformTextSystem, Render, Size, Styled as _, px,
+  size,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
@@ -187,6 +199,8 @@ struct Case {
   locale: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   page: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  stage: Vec<String>,
   #[serde(default)]
   phase_ms: u64,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -212,6 +226,38 @@ struct CaseFile {
 struct Loaded {
   file: String,
   case: Case,
+}
+
+/// One step of a case's `stage`.
+enum Step<'a> {
+  Click(String),
+  Type(&'a str),
+  Keys(Vec<gpui_kit::Keystroke>),
+}
+
+impl<'a> Step<'a> {
+  fn parse(step: &'a str) -> Result<Self> {
+    let (verb, arg) = step
+      .split_once(':')
+      .with_context(|| format!("the stage step {step:?} is not verb:argument"))?;
+    ensure!(!arg.is_empty(), "the stage step {step:?} has no argument");
+    Ok(match verb {
+      "click" => Step::Click(arg.to_owned()),
+      "open" => Step::Click(format!("dropdown-{arg}")),
+      "type" => Step::Type(arg),
+      "key" => Step::Keys(
+        arg
+          .split(' ')
+          .map(|key| {
+            gpui_kit::Keystroke::parse_with_os(key, gpui_kit::OperatingSystem::Linux)
+              .ok()
+              .with_context(|| format!("{step:?}: no key {key:?}"))
+          })
+          .collect::<Result<_>>()?,
+      ),
+      _ => bail!("the stage step {step:?} is not click, open, type or key"),
+    })
+  }
 }
 
 impl Case {
@@ -250,6 +296,9 @@ fn check(case: &Case) -> Result<()> {
     case.name
   );
   case.page()?;
+  for step in &case.stage {
+    Step::parse(step).with_context(|| case.name.clone())?;
+  }
   if let Some(t) = &case.thresholds {
     ensure!(
       !t.reason.trim().is_empty(),
@@ -319,15 +368,20 @@ mod fixtures {
   use std::sync::Arc;
 
   use anyhow::{Result, bail};
+  use gp_client_core::CertInfo;
   use gp_client_core::identity::AuthMethod;
   use gp_client_core::protocol::{
     ConnectedInfo, DisconnectReason, Extension, Failure, FailureKind, Gateway, SessionInfo, SessionWarning, SignInUse,
-    TunnelAddress, TunnelConfiguration, TunnelTransport,
+    SkipReason, SkippedGateway, TunnelAddress, TunnelConfiguration, TunnelStatistics, TunnelTransport,
   };
-  use gp_client_core::session::snapshot::{AppSnapshot, ConnSnapshot, IdentitySummary, Phase, Step};
-  use gp_client_core::system::BackendGate;
+  use gp_client_core::session::snapshot::{
+    AppSnapshot, Challenge, ConnSnapshot, GatewayRow, GatewaySignInPrompt, HandlerStatus, IdentitySummary, Latency,
+    Phase, SmartCardRef, Step,
+  };
+  use gp_client_core::system::{BackendGate, BackendInfo, InstallKind, Release, RunningAs};
+  use gp_client_core::vault::VaultError;
 
-  use crate::store::UiState;
+  use crate::store::{MainRoute, UiState};
 
   /// How long the connected fixtures have been up: `Connected · 00:12:34`.
   const UP_SECS: u64 = 754;
@@ -342,6 +396,44 @@ mod fixtures {
       cert_file_name: None,
       smart_card: None,
       vpnc_script_rejected: false,
+    }
+  }
+
+  /// The identities of the 1.6.1 fixture vault, in its order (reshoot.toml).
+  fn reshoot() -> Vec<IdentitySummary> {
+    let card = |name: &str, cert_id: &str| IdentitySummary {
+      smart_card: Some(SmartCardRef {
+        module_path: "/usr/lib64/opensc-pkcs11.so".into(),
+        cert_id: cert_id.into(),
+        cert_manufacturer: "piv_II".into(),
+      }),
+      ..identity(name, AuthMethod::SmartCard)
+    };
+    vec![
+      identity("Auto detect", AuthMethod::Auto),
+      card("Card stored", "03"),
+      card("Card ask PIN", "03"),
+      card("Card ask cert", ""),
+      card("Card ask both", ""),
+      IdentitySummary {
+        cert_file_name: Some("client.p12".into()),
+        ..identity("Cert file", AuthMethod::CertFile)
+      },
+      identity("SAML browser", AuthMethod::Saml),
+      identity("Password", AuthMethod::Password),
+    ]
+  }
+
+  fn cert(id: &str, slot: &str, expiry: &str) -> CertInfo {
+    CertInfo {
+      manufacturer: "piv_II".into(),
+      id: id.into(),
+      label: format!("Certificate for {slot}"),
+      subject: "CN=Alice Example,O=Example".into(),
+      token: "Alice Example".into(),
+      model: "YubiKey".into(),
+      slot: slot.into(),
+      expiry: expiry.into(),
     }
   }
 
@@ -426,6 +518,168 @@ mod fixtures {
         }),
         ..ConnSnapshot::default()
       },
+      _ => return main_conn(name, now),
+    })
+  }
+
+  /// The main window's states (ui-main 6.3, 1.18), for the identity "Auto detect" of the reshoot
+  /// vault.
+  fn main_conn(name: &str, now: u64) -> Result<ConnSnapshot> {
+    let auto = Some("Auto detect".to_owned());
+    let busy = |challenge: Challenge| ConnSnapshot {
+      seq: 2,
+      identity: auto.clone(),
+      phase: Phase::Authenticating,
+      challenge: Some(challenge),
+      ..ConnSnapshot::default()
+    };
+    let up = |phase: Phase, info: ConnectedInfo| ConnSnapshot {
+      seq: 2,
+      identity: auto.clone(),
+      phase,
+      connected: Some(Arc::new(info)),
+      ..ConnSnapshot::default()
+    };
+    let ended = |reason: DisconnectReason| ConnSnapshot {
+      seq: 2,
+      identity: auto.clone(),
+      ended: Some(reason),
+      ..ConnSnapshot::default()
+    };
+    let rows = |latencies: [Latency; 3]| {
+      connected_info(now)
+        .gateways
+        .into_iter()
+        .zip(latencies)
+        .map(|(gateway, latency)| GatewayRow { gateway, latency })
+        .collect::<Vec<_>>()
+    };
+    Ok(match name {
+      "auth-failed" => ended(DisconnectReason::Failed {
+        failure: Failure {
+          kind: FailureKind::GatewayRejected,
+          detail: "sending ConnectAuth to gpservice: org.freedesktop.DBus.Error.Failed: gateway login failed: invalid \
+                   username or password"
+            .into(),
+          server: Some("gw1.example.com".into()),
+        },
+      }),
+      "dropped" => ended(DisconnectReason::Dropped {
+        retries: 4,
+        failure: Some(Failure {
+          kind: FailureKind::Network,
+          detail: "gw1.example.com: connection timed out".into(),
+          server: Some("gw1.example.com".into()),
+        }),
+      }),
+      "session-ended" => ended(DisconnectReason::SessionEnded {
+        message: Some("Your session was ended by the administrator.".into()),
+      }),
+      "card-removed" => ended(DisconnectReason::SmartCardRemoved),
+      "trying-gateway" => ConnSnapshot {
+        seq: 2,
+        identity: auto.clone(),
+        phase: Phase::Connecting,
+        step: Some(Step::TryingGateway {
+          name: "US-East".into(),
+          index: 2,
+          total: 3,
+        }),
+        ..ConnSnapshot::default()
+      },
+      "disconnecting" => ConnSnapshot {
+        phase: Phase::Disconnecting { cancelling: false },
+        ..up(Phase::Connected, connected_info(now))
+      },
+      "reconnecting" => up(
+        Phase::Reconnecting {
+          retry: 2,
+          gives_up_at: (now + 600) * 1000,
+        },
+        connected_info(now),
+      ),
+      "extend" => {
+        let mut info = connected_info(now);
+        if let Some(session) = info.session.as_mut() {
+          session.expires_at = Some(now + 9 * 60);
+          session.can_extend = true;
+        }
+        up(Phase::Connected, info)
+      }
+      "details" => {
+        let mut info = connected_info(now);
+        info.tunnel.ipv6 = Some(TunnelAddress {
+          address: "fd00:10:8::12".into(),
+          prefix_length: 64,
+        });
+        info.tunnel.dns.push("10.0.0.54".into());
+        info.tunnel.split_dns = vec!["corp.example.com".into(), "lab.example.com".into()];
+        info.tunnel.included_routes = (0..11).map(|i| format!("10.{i}.0.0/16")).collect();
+        info.tunnel.excluded_routes = vec!["10.0.99.0/24".into()];
+        info.skipped = vec![SkippedGateway {
+          gateway: gateway("US-East", "gw2.example.com"),
+          reason: SkipReason::Unreachable,
+        }];
+        ConnSnapshot {
+          statistics: Some(TunnelStatistics {
+            rx_bytes: 52_428_800,
+            tx_bytes: 3_250_585,
+            rx_packets: 41_000,
+            tx_packets: 23_000,
+            age_ms: 1200,
+          }),
+          ..up(Phase::Connected, info)
+        }
+      }
+      "pin" => busy(Challenge::Pin {
+        card: "piv_II".into(),
+        module: "/usr/lib64/opensc-pkcs11.so".into(),
+        certs: Vec::new(),
+        preselect: None,
+      }),
+      "pin-certs" => busy(Challenge::Pin {
+        card: "piv_II".into(),
+        module: "/usr/lib64/opensc-pkcs11.so".into(),
+        certs: vec![
+          cert("01", "PIV Authentication", "2027-06-30"),
+          cert("03", "Key Management", "2027-06-30"),
+        ],
+        preselect: None,
+      }),
+      "mfa" => busy(Challenge::Mfa {
+        prompt_id: 1,
+        message: "Enter the code from your authenticator app".into(),
+      }),
+      "gateway" => busy(Challenge::Gateway {
+        prompt_id: 1,
+        preferred: "gw1.example.com".into(),
+        gateways: rows([Latency::Millis(18), Latency::Pending, Latency::Unreachable]),
+      }),
+      "gateway-password" => busy(Challenge::GatewaySignIn {
+        prompt_id: 1,
+        gateway: gateway("EU-West", "gw1.example.com"),
+        prompt: GatewaySignInPrompt::Password {
+          username_label: "Username".into(),
+          password_label: "Password".into(),
+          rejected: true,
+        },
+      }),
+      "gateway-saml" => busy(Challenge::GatewaySignIn {
+        prompt_id: 1,
+        gateway: gateway("EU-West", "gw1.example.com"),
+        prompt: GatewaySignInPrompt::Saml,
+      }),
+      "browser" => busy(Challenge::BrowserWait {
+        paste_error: false,
+        handler: HandlerStatus::Registered,
+      }),
+      "browser-problem" => busy(Challenge::BrowserWait {
+        paste_error: true,
+        handler: HandlerStatus::Override {
+          file: "/home/alice/.config/mimeapps.list".into(),
+          line: 4,
+        },
+      }),
       _ => bail!("no ConnSnapshot fixture {name:?}"),
     })
   }
@@ -461,6 +715,66 @@ mod fixtures {
         app.identities.clear();
       }
       "backend-missing" => app.system.gate = Some(BackendGate::Missing),
+      _ => return main_app(name),
+    }
+    Ok(app)
+  }
+
+  /// The 1.6.1 fixture vault unlocked, as the reshoot shot it: no keyring, no tray.
+  fn main_app(name: &str) -> Result<AppSnapshot> {
+    let mut app = AppSnapshot {
+      identities: reshoot(),
+      ..AppSnapshot::default()
+    };
+    app.system.gate = Some(BackendGate::Ok);
+    app.system.install_kind = Some(InstallKind::Dnf);
+    app.system.running_as = Some(RunningAs::Package { from_repository: true });
+    app.vault.exists = true;
+    app.vault.unlocked = true;
+    app.config.selected_identity = Some("Auto detect".into());
+    let release = |version: &str| {
+      Some(Ok(Release {
+        version: version.into(),
+        url: format!("https://github.com/techneut92/gp-client/releases/tag/v{version}"),
+      }))
+    };
+    match name {
+      "reshoot" => {}
+      "reshoot-card" => app.config.selected_identity = Some("Card stored".into()),
+      "vpnc-rejected" => app.identities[0].vpnc_script_rejected = true,
+      "update" => {
+        app.updates.app = release("2.1.0");
+        app.updates.backend = release("1.7.2");
+        app.system.backend = Some(BackendInfo {
+          version: "1.7.0".into(),
+          protocol: (6, 6),
+        });
+      }
+      "setup-no-keyring" => {
+        app.identities.clear();
+        app.vault.exists = false;
+        app.vault.unlocked = false;
+        app.config.selected_identity = None;
+      }
+      "unreadable" => {
+        app.identities.clear();
+        app.vault.unlocked = false;
+        app.vault.unreadable = true;
+      }
+      "import" => {
+        app.identities.clear();
+        app.vault.exists = false;
+        app.vault.unlocked = false;
+        app.import.available = true;
+      }
+      "backend-too-old" => app.system.gate = Some(BackendGate::TooOld),
+      "backend-too-new" => {
+        app.system.gate = Some(BackendGate::TooNew);
+        app.system.backend = Some(BackendInfo {
+          version: "1.9.0".into(),
+          protocol: (7, 7),
+        });
+      }
       _ => bail!("no AppSnapshot fixture {name:?}"),
     }
     Ok(app)
@@ -469,6 +783,21 @@ mod fixtures {
   pub(crate) fn ui(name: &str) -> Result<UiState> {
     Ok(match name {
       "default" => UiState::default(),
+      "details" => UiState {
+        main_route: MainRoute::Details,
+        ..UiState::default()
+      },
+      "extended" => UiState {
+        extension_result: Some(true),
+        ..UiState::default()
+      },
+      // The unlock with 111111 that core refused: the reply is the store's, so a capture seeds it.
+      "wrong-pin" => {
+        let mut ui = UiState::default();
+        ui.typed.lock_pin.push_str("111111");
+        ui.vault.error = Some(VaultError::WrongPin);
+        ui
+      }
       _ => bail!("no UiState fixture {name:?}"),
     })
   }
@@ -870,7 +1199,14 @@ fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWi
   };
   let conn = fixtures::conn(&case.conn, unix_now())?;
   let mut app = fixtures::app(&case.app)?;
-  app.config.locale = Some(locale.to_owned());
+  if locale == LOCALE {
+    ensure!(
+      i18n::system_locale() == i18n::Locale::En,
+      "the {LOCALE} captures show the system language, which is not English: run with LANGUAGE={LOCALE}"
+    );
+  } else {
+    app.config.locale = Some(locale.to_owned());
+  }
   let ui = fixtures::ui(&case.ui)?;
   let (conn_tx, conn_rx) = watch::channel(conn);
   let (app_tx, app_rx) = watch::channel(app);
@@ -918,8 +1254,74 @@ fn open_gallery(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Resul
   Ok(window)
 }
 
-/// Runs the case's phase and draws the window once more for the capture.
+/// Plays the case's stage on what the first frame drew: every step draws the window first, so a click
+/// finds the elements the step before left on screen.
+fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> Result<()> {
+  let mouse = |position: gpui_kit::Point<Pixels>, input: u8| match input {
+    0 => PlatformInput::MouseMove(MouseMoveEvent {
+      position,
+      pressed_button: None,
+      modifiers: Modifiers::none(),
+    }),
+    1 => PlatformInput::MouseDown(MouseDownEvent {
+      button: MouseButton::Left,
+      position,
+      modifiers: Modifiers::none(),
+      click_count: 1,
+      first_mouse: false,
+    }),
+    _ => PlatformInput::MouseUp(MouseUpEvent {
+      button: MouseButton::Left,
+      position,
+      modifiers: Modifiers::none(),
+      click_count: 1,
+    }),
+  };
+  for step in &case.stage {
+    let parsed = Step::parse(step)?;
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| -> Result<()> {
+      widgets::marks::clear();
+      window.draw(cx).clear(cx);
+      match parsed {
+        Step::Click(mark) => {
+          let at = widgets::marks::get(&mark)
+            .with_context(|| format!("{}: {step:?} finds nothing marked {mark:?}", case.name))?
+            .center();
+          for input in 0..3 {
+            window.dispatch_event(mouse(at, input), cx);
+          }
+        }
+        Step::Type(text) => {
+          for c in text.chars() {
+            let key = if c == ' ' { "space".to_owned() } else { c.to_string() };
+            let keystroke = gpui_kit::Keystroke::parse_with_os(&key, gpui_kit::OperatingSystem::Linux)
+              .ok()
+              .with_context(|| format!("{step:?}: no key {key:?}"))?;
+            window.dispatch_keystroke(keystroke, cx);
+          }
+        }
+        Step::Keys(keys) => {
+          for keystroke in keys {
+            window.dispatch_keystroke(keystroke, cx);
+          }
+        }
+      }
+      Ok(())
+    })??;
+  }
+  if !case.stage.is_empty() {
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+      window.dispatch_event(mouse(gpui_kit::point(px(-1.), px(-1.)), 0), cx);
+    })?;
+  }
+  Ok(())
+}
+
+/// Plays the case's stage, runs its phase and draws the window once more for the capture.
 fn settle(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> Result<()> {
+  stage(cx, case, window)?;
   cx.run_until_parked();
   if case.phase_ms > 0 {
     cx.advance_clock(Duration::from_millis(case.phase_ms));
