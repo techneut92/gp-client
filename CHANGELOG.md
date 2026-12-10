@@ -215,6 +215,21 @@ fork).
   encoding than UTF-8 no longer stop GP Client from reading the ones after
   them, so a graphics crash is still recognised. A state the backend reports
   just before an older answer to a state request is no longer lost.
+- **Controls of GP Client 2.0.** Buttons, text fields, dropdowns, switches,
+  tooltips, cards, the settings tab rail and the gateway list are drawn by the
+  app itself in the 1.6.1 look. Every control works from the keyboard: Tab
+  moves the focus and shows a focus ring, and Enter and Space press. Up or
+  Down opens a dropdown. In its list and in a text field's menu, Up, Down,
+  Home, End, Page Up and Page Down move, Enter picks (Space too, in a list
+  without a search field), and Escape or Tab closes the list without a change.
+  In the settings tab rail and the gateway list, Up, Down, Home and End select
+  the previous, next, first or last entry. A dropdown opens above its field
+  when there is no room below, stays open while its own list scrolls, and
+  closes on any other scroll or when its field moves or goes away; a disabled
+  dropdown does not open. The language list can be searched and shows each
+  language in its own name. Delete asks for a second click within three
+  seconds, and files are picked through the desktop's file dialog, also in the
+  Flatpak.
 
 ### Changed
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its

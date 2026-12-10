@@ -111,7 +111,6 @@ pub(crate) fn apply(configured: Option<&str>) -> bool {
 }
 
 /// The picker's selection for `Config.locale`.
-#[cfg_attr(not(test), expect(dead_code, reason = "the language pickers of A2 and A4 call it"))]
 pub(crate) fn choice(configured: Option<&str>) -> LocaleChoice {
   match configured.and_then(Locale::from_code) {
     Some(locale) => LocaleChoice::Fixed(locale.code().to_owned()),
@@ -119,7 +118,6 @@ pub(crate) fn choice(configured: Option<&str>) -> LocaleChoice {
   }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the language pickers of A2 and A4 read it"))]
 pub(crate) struct LanguageOption {
   pub choice: LocaleChoice,
   /// The endonym, never translated.
@@ -137,7 +135,6 @@ const fn names(locale: Locale) -> (&'static str, &'static str) {
 }
 
 /// The language list of every picker, in the order of 1.6.1's `localeOptions()`.
-#[cfg_attr(not(test), expect(dead_code, reason = "the language pickers of A2 and A4 call it"))]
 pub(crate) fn language_options() -> Vec<LanguageOption> {
   let system = LanguageOption {
     choice: LocaleChoice::System,

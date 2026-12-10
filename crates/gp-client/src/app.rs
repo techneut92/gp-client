@@ -10,7 +10,7 @@ use gp_client_core::single_instance::{self, Listener};
 use gpui_kit::{App, AssetSource, Global, QuitMode, SharedString};
 
 use crate::store::{self, SettingsTab};
-use crate::{theme, windows};
+use crate::{theme, widgets, windows};
 
 /// Commands from outside the GPUI thread: the tray (ksni) and the single-instance listener.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,13 +33,16 @@ pub(crate) fn commands(cx: &App) -> UnboundedSender<UiCmd> {
   cx.global::<Commands>().0.clone()
 }
 
-/// Our generated SVGs, then gpui-kit's icons.
+/// Our generated SVGs and art, then gpui-kit's icons.
 struct Assets;
 
 impl AssetSource for Assets {
   fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
-    match theme::orb::asset(path) {
-      Some(bytes) => Ok(Some(Cow::Borrowed(bytes))),
+    if let Some(bytes) = theme::orb::asset(path) {
+      return Ok(Some(Cow::Borrowed(bytes)));
+    }
+    match widgets::icons::asset(path) {
+      Some(bytes) => Ok(Some(bytes)),
       None => gpui_kit::assets::Assets.load(path),
     }
   }
@@ -81,6 +84,7 @@ pub(crate) fn run(start: Start) {
     .with_quit_mode(QuitMode::Explicit)
     .run(move |cx| {
       gpui_kit::init(cx);
+      widgets::init(cx);
       theme::fonts::register(cx);
       windows::init(cx);
       cx.set_global(Commands(sender.clone()));
