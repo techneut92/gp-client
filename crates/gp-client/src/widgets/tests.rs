@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  AnyElement, AppContext as _, Background, Bounds, Context, DevicePixels, Entity, HeadlessAppContext, HeadlessAtlas,
-  Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, ParentElement,
-  Pixels, PlatformAtlas, PlatformHeadlessRenderer, Point, Render, Rgba, ScaledPixels, Scene, ScrollDelta, ScrollEvent,
-  ScrollHandle, SharedString, Size, Styled, TestAppContext, VisualTestContext, Window, WindowBounds, WindowOptions,
-  div, point, px, size,
+  AnyElement, AppContext as _, AssetSource, Background, Bounds, Context, DevicePixels, Entity, HeadlessAppContext,
+  HeadlessAtlas, Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+  ParentElement, Pixels, PlatformAtlas, PlatformHeadlessRenderer, Point, Render, Rgba, ScaledPixels, Scene,
+  ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Size, Styled, TestAppContext, VisualTestContext, Window,
+  WindowBounds, WindowOptions, div, point, px, size,
 };
 
 use super::button::{Button, CopyButton, Kind};
@@ -21,7 +21,7 @@ use super::dropdown::{Choice, Dropdown, DropdownEvent, DropdownState, Look};
 use super::field::{self as field_mod, Field, FieldState};
 use super::gallery::{self, Gallery, GalleryPage};
 use super::header::{self, Header, WindowButton, WindowKind};
-use super::icons::Icon;
+use super::icons::{self, Art, Icon};
 use super::language::{self, LanguagePicker};
 use super::rail::{Entry, Rail, Tab};
 use super::scroll::{self, ScrollArea};
@@ -827,9 +827,12 @@ fn notify<S: 'static>(host: &Entity<Host<S>>, vcx: &mut VisualTestContext) {
 
 /// What the headless renderer was last given: each glyph's bounds and colour.
 type Glyphs = Arc<Mutex<Vec<(Bounds<ScaledPixels>, Hsla)>>>;
+/// And the bounds of each image, in paint order.
+type Images = Arc<Mutex<Vec<Bounds<ScaledPixels>>>>;
 
 struct Recorder {
   glyphs: Glyphs,
+  images: Images,
   atlas: Arc<dyn PlatformAtlas>,
 }
 
@@ -846,6 +849,7 @@ impl PlatformHeadlessRenderer for Recorder {
     let mono = scene.monochrome_sprites.iter().map(|s| (s.bounds, s.color));
     let subpixel = scene.subpixel_sprites.iter().map(|s| (s.bounds, s.color));
     *self.glyphs.lock().expect("the glyph list") = mono.chain(subpixel).collect();
+    *self.images.lock().expect("the image list") = scene.polychrome_sprites.iter().map(|s| s.bounds).collect();
     Ok(())
   }
 
@@ -854,16 +858,15 @@ impl PlatformHeadlessRenderer for Recorder {
   }
 }
 
-/// Fields drawn with the real text system: each placeholder's glyphs come out in the colour its field
-/// was given, whatever the look, and a value is drawn in the look's text colour instead.
-#[test]
-fn each_field_draws_its_placeholder_in_the_colour_it_was_given() {
+/// A headless app with the real text system and `assets`, whose renderer records every frame.
+fn recording(assets: Arc<dyn AssetSource>) -> (HeadlessAppContext, Glyphs, Images) {
   let text_system = gpui_kit::platform::current_platform(true).text_system();
-  let glyphs = Glyphs::default();
-  let recorded = glyphs.clone();
-  let mut hcx = HeadlessAppContext::with_platform(text_system, Arc::new(()), move || {
+  let (glyphs, images) = (Glyphs::default(), Images::default());
+  let recorded = (glyphs.clone(), images.clone());
+  let mut hcx = HeadlessAppContext::with_platform(text_system, assets, move || {
     Ok(Some(Box::new(Recorder {
-      glyphs: recorded.clone(),
+      glyphs: recorded.0.clone(),
+      images: recorded.1.clone(),
       atlas: Arc::new(HeadlessAtlas::default()),
     }) as Box<dyn PlatformHeadlessRenderer>))
   });
@@ -872,6 +875,14 @@ fn each_field_draws_its_placeholder_in_the_colour_it_was_given() {
     crate::theme::fonts::register(cx);
     super::init(cx);
   });
+  (hcx, glyphs, images)
+}
+
+/// Fields drawn with the real text system: each placeholder's glyphs come out in the colour its field
+/// was given, whatever the look, and a value is drawn in the look's text colour instead.
+#[test]
+fn each_field_draws_its_placeholder_in_the_colour_it_was_given() {
+  let (mut hcx, glyphs, _) = recording(Arc::new(()));
   let magenta = Rgba {
     r: 1.0,
     g: 0.0,
@@ -951,6 +962,94 @@ fn each_field_draws_its_placeholder_in_the_colour_it_was_given() {
         assert_colour(glyph, TEXT.into(), &format!("{look:?} value, in the text colour"));
       }
     }
+  }
+}
+
+/// Art in boxes of another shape than its image, in a flex row as the gallery places it and in a plain
+/// block: each image is drawn whole inside its box, centred, in its own aspect ratio.
+#[test]
+fn art_keeps_its_aspect_ratio_in_any_box() {
+  use image::GenericImageView as _;
+  const PLACED: [(Art, f32, f32, bool); 5] = [
+    (Art::KofiButton, 120., 36., true),
+    (Art::KofiButton, 120., 36., false),
+    (Art::KofiButton, 20., 60., true),
+    (Art::EthQr, 64., 64., true),
+    (Art::RevolutQr, 150., 40., false),
+  ];
+  let (mut hcx, _, images) = recording(Arc::new(crate::app::Assets));
+  let places: Rc<Vec<Rc<Cell<Bounds<Pixels>>>>> = Rc::new(PLACED.iter().map(|_| Rc::default()).collect());
+  let boxes = places.clone();
+  let window = hcx
+    .open_window(size(px(400.), px(400.)), move |_, cx| {
+      cx.new(|_| Host {
+        state: (),
+        build: Rc::new(move |_: &(), window: &mut Window, _: &mut Context<Host<()>>| {
+          use gpui_kit::base::ElementExt as _;
+          div()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .children(
+              PLACED
+                .iter()
+                .zip(boxes.iter())
+                .map(|((art, width, height, in_row), place)| {
+                  let place = place.clone();
+                  let boxed = div()
+                    .w(px(*width))
+                    .h(px(*height))
+                    .on_prepaint(move |bounds, _, _| place.set(bounds))
+                    .child(icons::art(*art, window).size_full());
+                  let parent = if *in_row {
+                    div().flex().items_center().gap(px(10.))
+                  } else {
+                    div()
+                  };
+                  parent.child(boxed)
+                }),
+            )
+            .into_any_element()
+        }),
+      })
+    })
+    .expect("a headless window");
+  for _ in 0..2 {
+    hcx.run_until_parked();
+    hcx
+      .update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+      .expect("the window");
+  }
+  hcx
+    .capture_screenshot(window.into())
+    .expect("the frame reaches the renderer");
+  let scale = hcx
+    .update_window(window.into(), |_, window, _| window.scale_factor())
+    .expect("the window");
+  let drawn = images.lock().expect("the image list").clone();
+  assert_eq!(drawn.len(), PLACED.len(), "each art is drawn once: {drawn:?}");
+  let near = |a: ScaledPixels, b: ScaledPixels| (a.0 - b.0).abs() <= 1.0;
+  for ((art, ..), (place, image)) in PLACED.iter().zip(places.iter().zip(drawn)) {
+    let place = place.get().scale(scale);
+    let file = icons::asset(&art.path(scale)).expect("the art is served");
+    let (width, height) = image::load_from_memory(&file).expect("a PNG").dimensions();
+    let ratio = width as f32 / height as f32;
+    let what = format!("{art:?} in {place:?}, drawn at {image:?}");
+    assert!(
+      near(image.size.height, ScaledPixels(image.size.width.0 / ratio)),
+      "{what}: not its {width}x{height} ratio"
+    );
+    assert!(
+      near(image.size.width, place.size.width) || near(image.size.height, place.size.height),
+      "{what}: it fills one side"
+    );
+    assert!(
+      image.size.width.0 <= place.size.width.0 + 1.0 && image.size.height.0 <= place.size.height.0 + 1.0,
+      "{what}: it stays in its box"
+    );
+    let (centre, middle) = (image.center(), place.center());
+    assert!(near(centre.x, middle.x) && near(centre.y, middle.y), "{what}: centred");
   }
 }
 
