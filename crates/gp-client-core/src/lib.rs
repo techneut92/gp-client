@@ -22,6 +22,8 @@ mod tiling;
 
 pub use gp_protocol as protocol;
 pub use handle::CoreHandle;
+#[cfg(any(test, feature = "test-support"))]
+pub use handle::Sent;
 pub use import::ImportError;
 pub use pkcs11::CertInfo;
 pub use runtime::{Bus, Core, CoreOptions};

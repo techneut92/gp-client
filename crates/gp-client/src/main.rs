@@ -9,6 +9,7 @@ mod store;
   reason = "the tokens, shadows and gradients are drawn by the views of A1 to A4"
 )]
 mod theme;
+mod tray;
 mod views;
 #[allow(dead_code, reason = "the views of A2 to A4 draw the widgets")]
 mod widgets;

@@ -244,6 +244,12 @@ fork).
   the test unless the case accepts that cut with a reason. A contrast test
   checks every text colour against its background by WCAG; the pairs that keep
   the 1.6.1 look are listed with their ratio and may not get lower.
+- **Tray of GP Client 2.0.** The tray icon shows the connection state in the
+  chosen shield or ring art, animates while connecting, disconnecting or
+  reconnecting, and its tooltip names the state. Its menu opens GP Client,
+  shows the status, connects with an identity, disconnects and quits, in the
+  language of the app. A left click opens the main window. Inside the Flatpak
+  the tray works under the sandbox's bus rules, as in 1.6.1.
 
 ### Changed
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its
@@ -370,6 +376,18 @@ fork).
   is no longer taken for a dnf system inside the Flatpak.
 - **A release candidate counts as older than its release** when versions are
   compared for updates.
+- **The tray appears when the panel starts after GP Client.** 1.6.1 showed no
+  tray for the rest of the session when no panel was there at its start; now
+  the tray also starts then and shows once the panel or the GNOME
+  AppIndicator extension comes up.
+- **Closing the main window follows the tray as it comes and goes.** 1.6.1
+  decided once at start whether closing hides the window, so after the panel
+  or the AppIndicator extension stopped, closing left GP Client running with
+  no window and no tray icon.
+- **The tray menu says why it lists no identities.** With an unlocked vault
+  that holds none it says "No identities yet" instead of asking to unlock the
+  app, and identity names with an underscore show in full instead of
+  underlining the next letter.
 
 ### Security
 - **A second start talks only to a GP Client of the same user.** Before it

@@ -166,10 +166,6 @@ pub(crate) fn duration(secs: u64) -> String {
 }
 
 /// The header pill, the tray status and the tooltip (theme-i18n 8.2).
-#[cfg_attr(
-  not(test),
-  expect(dead_code, reason = "the header pill (A2) and the tray (A5) call it")
-)]
 pub(crate) fn status(conn: &ConnSnapshot) -> &'static str {
   match (conn.kind(), &conn.phase) {
     (1, Phase::Disconnecting { .. }) => status_disconnecting(),

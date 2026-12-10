@@ -2670,6 +2670,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "x11rb",
+ "zbus 5.19.0",
  "zeroize",
 ]
 

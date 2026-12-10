@@ -287,22 +287,45 @@ impl CoreHandle {
   }
 }
 
-#[cfg(test)]
-mod tests {
-  use super::*;
+/// What a handle of [`CoreHandle::unserved`] sent, in order.
+#[cfg(any(test, feature = "test-support"))]
+pub struct Sent {
+  commands: mpsc::UnboundedReceiver<Command>,
+  _runtime: tokio::runtime::Runtime,
+}
 
-  fn handle() -> (CoreHandle, mpsc::UnboundedReceiver<Command>, tokio::runtime::Runtime) {
-    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    let (commands, rx) = mpsc::unbounded_channel();
-    let (_, conn) = watch::channel(ConnSnapshot::default());
-    let (_, app) = watch::channel(AppSnapshot::default());
-    let (events, _) = broadcast::channel(4);
-    let handle = CoreHandle::new(commands, conn, app, events, runtime.handle().clone());
-    (handle, rx, runtime)
+#[cfg(any(test, feature = "test-support"))]
+impl Sent {
+  /// The name of the [`CoreHandle`] method that sent the next command; a reply it waits for is dropped.
+  pub fn try_next(&mut self) -> Option<&'static str> {
+    self.commands.try_recv().ok().map(|command| command.name())
   }
+}
 
-  fn label(command: &Command) -> &'static str {
-    match command {
+#[cfg(any(test, feature = "test-support"))]
+impl CoreHandle {
+  /// A handle over `conn` and `app` that nothing serves, for tests: its commands go to [`Sent`].
+  pub fn unserved(conn: watch::Receiver<ConnSnapshot>, app: watch::Receiver<AppSnapshot>) -> (Self, Sent) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+      .build()
+      .expect("a current-thread runtime");
+    let (commands, rx) = mpsc::unbounded_channel();
+    let (events, _) = broadcast::channel(4);
+    let handle = Self::new(commands, conn, app, events, runtime.handle().clone());
+    (
+      handle,
+      Sent {
+        commands: rx,
+        _runtime: runtime,
+      },
+    )
+  }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Command {
+  fn name(&self) -> &'static str {
+    match self {
       Command::Store(c) => match c {
         StoreCommand::CreateVault { .. } => "create_vault",
         StoreCommand::Unlock { .. } => "unlock",
@@ -340,10 +363,17 @@ mod tests {
       },
     }
   }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
 
   #[test]
   fn every_action_sends_exactly_one_command_of_its_own() {
-    let (core, mut rx, _runtime) = handle();
+    let (_, conn) = watch::channel(ConnSnapshot::default());
+    let (_, app) = watch::channel(AppSnapshot::default());
+    let (core, mut sent) = CoreHandle::unserved(conn, app);
     let settings = SettingsForm {
       tray_icon: crate::config::TrayIcon::Ring,
       run_at_startup: false,
@@ -406,11 +436,10 @@ mod tests {
     ];
     for (name, call) in &calls {
       call(&core);
-      let command = rx.try_recv().unwrap_or_else(|_| panic!("{name} sent nothing"));
-      assert_eq!(label(&command), *name);
-      assert!(rx.try_recv().is_err(), "{name} sent more than one command");
+      assert_eq!(sent.try_next(), Some(*name));
+      assert_eq!(sent.try_next(), None, "{name} sent more than one command");
     }
     assert!(core.pkcs11_modules().iter().all(|m| std::path::Path::new(m).exists()));
-    assert!(rx.try_recv().is_err());
+    assert_eq!(sent.try_next(), None);
   }
 }

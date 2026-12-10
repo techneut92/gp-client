@@ -79,7 +79,6 @@ main_details_transport_esp
 main_details_transport_negotiating
 main_details_transport_tls
 main_details_tunnel
-main_disconnect
 main_expires
 main_forgot_pin
 main_gateway
@@ -360,10 +359,3 @@ sso_gateway_sub
 sso_gateway_title
 sso_handler_lxqt
 sso_handler_override
-tray_already_connected
-tray_connect_with
-tray_no_identities
-tray_open
-tray_quit
-tray_status
-tray_unlock_to_list

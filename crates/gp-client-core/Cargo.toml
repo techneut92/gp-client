@@ -8,6 +8,10 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[features]
+# CoreHandle::unserved, for the tests of the crates above core.
+test-support = []
+
 [dependencies]
 gp-protocol.workspace = true
 gp-sso.workspace = true
