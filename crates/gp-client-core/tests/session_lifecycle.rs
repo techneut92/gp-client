@@ -1824,3 +1824,177 @@ fn s12c_forget_survives_a_crashed_launch() {
     },
   );
 }
+
+/// What WebKit's web process writes when its DMA-BUF renderer gets no GBM buffer: the window stays blank.
+const GBM_LINE: &str = "(WebKitWebProcess:42): Failed to create GBM buffer of size 280x404: Invalid argument";
+const SIGNED_IN: &str = r#"[{"sleepMs":100},{"result":{"result":"success","data":{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"},"origins":["https://idp.example.com"]}}]"#;
+
+/// A script whose first launch prints the GBM line, then ends with `then`; later launches sign in.
+fn gbm_then(then: &str) -> String {
+  format!("[{{\"stderr\":\"{GBM_LINE}\"}},{then}]\n{SIGNED_IN}\n")
+}
+
+/// Two probes, the second for the relaunch, then the connection and its disconnect.
+fn recovered_scenario() -> String {
+  [
+    expect("Probe"),
+    saml_prompt("saml-request-SENTINEL"),
+    expect("Probe"),
+    saml_prompt("saml-request-SENTINEL-2"),
+    expect("ConnectAuth"),
+    reply(json!(1), 0),
+    emit(1, connected_state(session_info(), "interactive")),
+    user_disconnect(1),
+  ]
+  .join("\n")
+}
+
+/// Two launches: the first with the default graphics, the relaunch with `var`, as attempt 2 with the SAML
+/// request of the second probe.
+fn assert_relaunched_with(var: &str) {
+  let launches = sso_starts();
+  assert_eq!(launches.len(), 2, "{launches:?}");
+  let SsoRecord::Start { env: first, .. } = &launches[0] else {
+    unreachable!()
+  };
+  assert!(first.is_empty(), "the first launch had render settings: {first:?}");
+  let SsoRecord::Start {
+    request: Some(request),
+    env,
+    ..
+  } = &launches[1]
+  else {
+    panic!("{launches:?}")
+  };
+  assert_eq!(request["attempt"], 2);
+  assert_eq!(
+    request["samlRequest"],
+    "https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL-2"
+  );
+  assert_eq!(env.get(var).map(String::as_str), Some("1"), "{env:?}");
+  assert_eq!(env.len(), 1, "{env:?}");
+}
+
+/// Design 2.5: a helper that dies after WebKit's GBM failure is relaunched once with shared-memory
+/// rendering, which is kept after the sign-in.
+#[test]
+fn s12d_gbm_failure_then_a_crash() {
+  let script = gbm_then(r#"{"exit":134}"#);
+  isolated_with(
+    "s12d_gbm_failure_then_a_crash",
+    Setup {
+      sso_script: Some(&script),
+      ..Setup::default()
+    },
+    || async {
+      let mut s = Session::start_text(&recovered_scenario()).await;
+      s.save(identity(AuthMethod::Saml)).await;
+      s.connect_and_wait().await;
+      assert_relaunched_with("WEBKIT_DMABUF_RENDERER_FORCE_SHM");
+      assert_eq!(s.core.app().borrow().config.sso_graphics, SsoGraphics::ForceShm);
+      s.disconnect_and_wait().await;
+      s.finish().await;
+    },
+  );
+}
+
+/// The GBM line alone starts the recovery: the blank window that would stay open is closed by GP Client,
+/// through the helper's stdin.
+#[test]
+fn s12e_gbm_failure_in_a_window_left_open() {
+  let script = gbm_then(r#"{"hang":true}"#);
+  isolated_with(
+    "s12e_gbm_failure_in_a_window_left_open",
+    Setup {
+      sso_script: Some(&script),
+      ..Setup::default()
+    },
+    || async {
+      let mut s = Session::start_text(&recovered_scenario()).await;
+      s.save(identity(AuthMethod::Saml)).await;
+      s.connect_and_wait().await;
+      assert_relaunched_with("WEBKIT_DMABUF_RENDERER_FORCE_SHM");
+      let records = fake_sso::read_records(sso_record()).unwrap();
+      assert!(records.contains(&SsoRecord::Eof { launch: 0 }), "{records:?}");
+      assert_eq!(s.core.app().borrow().config.sso_graphics, SsoGraphics::ForceShm);
+      s.disconnect_and_wait().await;
+      s.finish().await;
+    },
+  );
+}
+
+/// A blank window the user closes is relaunched once with shared-memory rendering. Closing the relaunch
+/// as well ends the attempt as cancelled, with no third launch, and the setting stays as it was, since
+/// no sign-in showed that it works.
+#[test]
+fn s12f_gbm_failure_then_the_window_closed() {
+  let closed = format!("[{{\"stderr\":\"{GBM_LINE}\"}},{{\"result\":{{\"result\":\"cancelled\"}}}}]\n");
+  isolated_with(
+    "s12f_gbm_failure_then_the_window_closed",
+    Setup {
+      sso_script: Some(&closed),
+      ..Setup::default()
+    },
+    || async {
+      let scenario = [
+        expect("Probe"),
+        saml_prompt("saml-request-SENTINEL"),
+        expect("Probe"),
+        saml_prompt("saml-request-SENTINEL-2"),
+      ];
+      let mut s = Session::start_text(&scenario.join("\n")).await;
+      s.save(identity(AuthMethod::Saml)).await;
+      s.core.connect(NAME);
+      s.ended_by_user().await;
+      assert_relaunched_with("WEBKIT_DMABUF_RENDERER_FORCE_SHM");
+      assert_eq!(s.core.app().borrow().config.sso_graphics, SsoGraphics::Default);
+      s.finish().await;
+    },
+  );
+}
+
+/// Without a render failure on stderr, a crash, a closed window and a lost web process end the attempt
+/// as the helper reported them, after one launch each and with the default graphics.
+#[test]
+fn s12g_no_render_failure_no_relaunch() {
+  const SCRIPT: &str = r#"[{"stderr":"Gtk-WARNING: unrelated"},{"exit":134}]
+[{"stderr":"Gtk-WARNING: unrelated"},{"result":{"result":"cancelled"}}]
+[{"stderr":"Gtk-WARNING: unrelated"},{"result":{"result":"failed","failure":{"kind":{"code":"signInCrashed"},"detail":"the web process ended"}}}]
+"#;
+  isolated_with(
+    "s12g_no_render_failure_no_relaunch",
+    Setup {
+      sso_script: Some(SCRIPT),
+      ..Setup::default()
+    },
+    || async {
+      let probe = [expect("Probe"), saml_prompt("saml-request-SENTINEL")].join("\n");
+      let mut s = Session::start_text(&[probe.as_str(); 3].join("\n")).await;
+      s.save(identity(AuthMethod::Saml)).await;
+      s.core.connect(NAME);
+      s.ended("ended = signInCrashed", failed(FailureKind::SignInCrashed))
+        .await;
+      s.core.connect(NAME);
+      s.ended_by_user().await;
+      s.core.connect(NAME);
+      s.ended("ended = signInCrashed", failed(FailureKind::SignInCrashed))
+        .await;
+      let launches = sso_starts();
+      assert_eq!(launches.len(), 3, "{launches:?}");
+      for launch in &launches {
+        let SsoRecord::Start {
+          request: Some(request),
+          env,
+          ..
+        } = launch
+        else {
+          panic!("{launch:?}")
+        };
+        assert_eq!(request["attempt"], 1);
+        assert!(env.is_empty(), "{env:?}");
+      }
+      assert_eq!(s.core.app().borrow().config.sso_graphics, SsoGraphics::Default);
+      s.finish().await;
+    },
+  );
+}

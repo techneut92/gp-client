@@ -2,8 +2,9 @@
 //! on stdout, accepted only with its own exit code; stderr kept as the last lines for render recovery;
 //! the exit code kept for diagnostics (1.17). One helper runs at a time: a launch waits until the one
 //! before was reaped.
-//! Cancel closes stdin, waits 2 s, then kills the helper's process group. The request and the result
-//! live in buffers of a fixed size, so no copy of them is left behind by a buffer that grew.
+//! Cancel closes stdin, waits 2 s, then kills the helper's process group; a render failure on stderr
+//! stops the helper the same way (2.5). The request and the result live in buffers of a fixed size, so
+//! no copy of them is left behind by a buffer that grew.
 
 use std::collections::VecDeque;
 use std::os::unix::process::ExitStatusExt;
@@ -14,7 +15,7 @@ use std::time::Duration;
 
 use gp_sso::contract::{MAX_REQUEST_LEN, MAX_RESULT_LEN, SsoRequest, SsoResult};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, ChildStdin, Command};
 use tokio_util::sync::CancellationToken;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -28,11 +29,19 @@ const DRAIN: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 pub(crate) enum Ended {
-  Result(SsoResult),
+  /// The result and the last stderr lines.
+  Result(SsoResult, Vec<String>),
   /// A signal, a crash, no result line or a result whose exit code differs: stdout is discarded.
   Abnormal(Vec<String>),
   Cancelled,
   NotStarted(String),
+}
+
+/// What ended the wait for the helper.
+enum Wait {
+  Exited(std::io::Result<ExitStatus>),
+  Cancelled,
+  RenderFailed,
 }
 
 /// The helper command: the GUI's environment plus the render setting (design 2.1).
@@ -111,11 +120,14 @@ fn exit_code(status: ExitStatus) -> Option<i32> {
 }
 
 /// How the launch ended, and the exit code of the helper when one was reaped. Waits for `one` first.
+/// With `stop_on_render_failure`, a render failure on stderr stops the helper, which then ends as it
+/// does without a result.
 pub(crate) async fn run(
   command: Command,
   request: &SsoRequest,
   cancel: &CancellationToken,
   one: &OneHelper,
+  stop_on_render_failure: bool,
 ) -> (Ended, Option<i32>) {
   let _turn = tokio::select! {
     biased;
@@ -123,7 +135,7 @@ pub(crate) async fn run(
     turn = one.0.lock() => turn,
   };
   let mut exit = None;
-  let ended = launch(command, request, cancel, &mut exit).await;
+  let ended = launch(command, request, cancel, stop_on_render_failure, &mut exit).await;
   (ended, exit.and_then(exit_code))
 }
 
@@ -131,6 +143,7 @@ async fn launch(
   mut command: Command,
   request: &SsoRequest,
   cancel: &CancellationToken,
+  stop_on_render_failure: bool,
   exit: &mut Option<ExitStatus>,
 ) -> Ended {
   let line = match request_line(request) {
@@ -155,7 +168,12 @@ async fn launch(
     return Ended::NotStarted("helper pipes missing".into());
   };
   let ring = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_LINES)));
-  let mut stderr_task = tokio::spawn(keep_stderr(BufReader::new(stderr), Arc::clone(&ring)));
+  let render_failed = CancellationToken::new();
+  let mut stderr_task = tokio::spawn(keep_stderr(
+    BufReader::new(stderr),
+    Arc::clone(&ring),
+    stop_on_render_failure.then(|| render_failed.clone()),
+  ));
   let out = Arc::new(Mutex::new(Stdout {
     bytes: Zeroizing::new(Vec::with_capacity(MAX_RESULT_LEN)),
     over: false,
@@ -171,32 +189,33 @@ async fn launch(
   if let Some(Err(e)) = &written {
     tracing::debug!("helper request not written: {e}");
   }
-  let status = if written.is_none() {
-    None
+  let wait = if written.is_none() {
+    Wait::Cancelled
   } else {
     tokio::select! {
       biased;
-      () = cancel.cancelled() => None,
-      status = child.wait() => Some(status),
+      () = cancel.cancelled() => Wait::Cancelled,
+      status = child.wait() => Wait::Exited(status),
+      () = render_failed.cancelled() => Wait::RenderFailed,
     }
   };
-  let Some(status) = status else {
-    drop(stdin);
-    *exit = match tokio::time::timeout(CANCEL_GRACE, child.wait()).await {
-      Ok(status) => status.ok(),
-      Err(_) => {
-        tracing::info!("the sign-in helper did not exit on cancel; killing its process group");
-        group.kill();
-        child.wait().await.ok()
-      }
-    };
-    group.reaped();
-    stdout_task.abort();
-    stderr_task.abort();
-    return Ended::Cancelled;
+  let status = match wait {
+    Wait::Exited(status) => {
+      group.reaped();
+      drop(stdin);
+      status
+    }
+    Wait::Cancelled => {
+      *exit = stop(&mut child, stdin, &mut group).await.ok();
+      stdout_task.abort();
+      stderr_task.abort();
+      return Ended::Cancelled;
+    }
+    Wait::RenderFailed => {
+      tracing::info!("the sign-in window cannot render; stopping the helper");
+      stop(&mut child, stdin, &mut group).await
+    }
   };
-  group.reaped();
-  drop(stdin);
   let _ = tokio::time::timeout(DRAIN, async {
     let _ = (&mut stdout_task).await;
     let _ = (&mut stderr_task).await;
@@ -223,12 +242,28 @@ async fn launch(
   };
   *exit = Some(status);
   match result {
-    Some(result) if status.code() == Some(result.exit_code()) => Ended::Result(result),
+    Some(result) if status.code() == Some(result.exit_code()) => Ended::Result(result, lines),
     _ => {
       tracing::info!("the sign-in helper ended abnormally ({status})");
       Ended::Abnormal(lines)
     }
   }
+}
+
+/// Closes stdin, waits [`CANCEL_GRACE`] for the helper to exit, then kills its process group, and reaps
+/// it.
+async fn stop(child: &mut Child, stdin: ChildStdin, group: &mut Group) -> std::io::Result<ExitStatus> {
+  drop(stdin);
+  let status = match tokio::time::timeout(CANCEL_GRACE, child.wait()).await {
+    Ok(status) => status,
+    Err(_) => {
+      tracing::info!("the sign-in helper did not exit when its input closed; killing its process group");
+      group.kill();
+      child.wait().await
+    }
+  };
+  group.reaped();
+  status
 }
 
 /// The one result line: valid JSON, then nothing but whitespace.
@@ -266,8 +301,12 @@ async fn read_stdout(mut stdout: impl AsyncRead + Unpin, out: Arc<Mutex<Stdout>>
 
 /// Stderr as bytes until EOF, so the pipe stays open for as long as the helper writes to it: each line
 /// is kept up to [`STDERR_LINE_MAX`] bytes, the rest of it is dropped, and bytes that are not UTF-8 are
-/// replaced.
-async fn keep_stderr(mut stderr: impl AsyncBufRead + Unpin, ring: Arc<Mutex<VecDeque<String>>>) {
+/// replaced. A render failure cancels `render_failed`.
+async fn keep_stderr(
+  mut stderr: impl AsyncBufRead + Unpin,
+  ring: Arc<Mutex<VecDeque<String>>>,
+  render_failed: Option<CancellationToken>,
+) {
   let mut line = Vec::with_capacity(STDERR_LINE_MAX);
   loop {
     let (newline, used) = match stderr.fill_buf().await {
@@ -282,19 +321,24 @@ async fn keep_stderr(mut stderr: impl AsyncBufRead + Unpin, ring: Arc<Mutex<VecD
     };
     stderr.consume(used);
     if newline {
-      keep_line(&ring, &line);
+      keep_line(&ring, &line, render_failed.as_ref());
       line.clear();
     }
   }
   if !line.is_empty() {
-    keep_line(&ring, &line);
+    keep_line(&ring, &line, render_failed.as_ref());
   }
 }
 
-fn keep_line(ring: &Mutex<VecDeque<String>>, line: &[u8]) {
+fn keep_line(ring: &Mutex<VecDeque<String>>, line: &[u8], render_failed: Option<&CancellationToken>) {
   let line = line.strip_suffix(b"\r").unwrap_or(line);
   let line = String::from_utf8_lossy(line).into_owned();
   tracing::debug!(target: "gp_client_core::sso::helper", "helper: {line}");
+  if let Some(token) = render_failed
+    && super::render_failed(&line)
+  {
+    token.cancel();
+  }
   let mut ring = ring.lock().unwrap_or_else(PoisonError::into_inner);
   if ring.len() == STDERR_LINES {
     ring.pop_front();
@@ -359,15 +403,23 @@ mod tests {
   }
 
   async fn run_script(script: &str) -> Ended {
-    run(sh(script), &request(), &CancellationToken::new(), &OneHelper::default())
-      .await
-      .0
+    run(
+      sh(script),
+      &request(),
+      &CancellationToken::new(),
+      &OneHelper::default(),
+      false,
+    )
+    .await
+    .0
   }
+
+  const GBM: &str = "(WebKitWebProcess:42): Failed to create GBM buffer of size 280x404: Invalid argument";
 
   #[tokio::test]
   async fn a_result_needs_its_own_exit_code() {
     let ok = run_script(r#"read -r line; echo '{"result":"cancelled"}'; exit 1"#).await;
-    assert!(matches!(ok, Ended::Result(SsoResult::Cancelled)), "{ok:?}");
+    assert!(matches!(ok, Ended::Result(SsoResult::Cancelled, _)), "{ok:?}");
     let mismatch = run_script(r#"read -r line; echo '{"result":"cancelled"}'; exit 0"#).await;
     assert!(matches!(mismatch, Ended::Abnormal(_)), "{mismatch:?}");
     let two_lines = run_script(r#"read -r line; echo '{"result":"cancelled"}'; echo more; exit 1"#).await;
@@ -381,7 +433,7 @@ mod tests {
   async fn a_result_counts_while_a_grandchild_holds_stdout() {
     let start = Instant::now();
     let ended = run_script(r#"read -r line; (sleep 3) & echo '{"result":"cancelled"}'; exit 1"#).await;
-    assert!(matches!(ended, Ended::Result(SsoResult::Cancelled)), "{ended:?}");
+    assert!(matches!(ended, Ended::Result(SsoResult::Cancelled, _)), "{ended:?}");
     assert!(start.elapsed() < Duration::from_millis(2500), "{:?}", start.elapsed());
   }
 
@@ -401,7 +453,7 @@ mod tests {
       r#"read -r line; case "$line" in *saml-request-SENTINEL*) echo '{"result":"cancelled"}'; exit 1;; esac; exit 5"#,
     )
     .await;
-    assert!(matches!(ended, Ended::Result(SsoResult::Cancelled)), "{ended:?}");
+    assert!(matches!(ended, Ended::Result(SsoResult::Cancelled, _)), "{ended:?}");
   }
 
   #[tokio::test]
@@ -413,7 +465,48 @@ mod tests {
     let Ended::Abnormal(lines) = ended else {
       panic!("{ended:?}");
     };
-    assert_eq!(super::super::recovery(&lines), Some(SsoGraphics::DmabufOff));
+    assert_eq!(super::super::recovery(None, &lines), Some(SsoGraphics::DmabufOff));
+  }
+
+  /// A GBM failure leaves the window blank while the helper runs on: the line alone closes its stdin,
+  /// and the launch ends as one without a result, with the line kept for the recovery.
+  #[tokio::test]
+  async fn a_render_failure_stops_the_helper() {
+    let script = format!("read -r line; echo '{GBM}' >&2; read -r eof; exit 1");
+    let start = Instant::now();
+    let (ended, exit) = run(
+      sh(&script),
+      &request(),
+      &CancellationToken::new(),
+      &OneHelper::default(),
+      true,
+    )
+    .await;
+    assert!(start.elapsed() < CANCEL_GRACE, "{:?}", start.elapsed());
+    assert_eq!(exit, Some(1));
+    let Ended::Abnormal(lines) = ended else {
+      panic!("{ended:?}");
+    };
+    assert_eq!(lines, [GBM]);
+    assert_eq!(super::super::recovery(None, &lines), Some(SsoGraphics::ForceShm));
+  }
+
+  /// Without the watch, the line is only kept: the result counts, and carries the line.
+  #[tokio::test]
+  async fn a_render_failure_is_kept_with_the_result() {
+    let ended = run_script(&format!(
+      r#"read -r line; echo '{GBM}' >&2; sleep 0.2; echo '{{"result":"cancelled"}}'; exit 1"#
+    ))
+    .await;
+    let Ended::Result(SsoResult::Cancelled, lines) = ended else {
+      panic!("{ended:?}");
+    };
+    assert_eq!(lines, [GBM]);
+    let result = SsoResult::Cancelled;
+    assert_eq!(
+      super::super::recovery(Some(&result), &lines),
+      Some(SsoGraphics::ForceShm)
+    );
   }
 
   /// A byte that is not UTF-8, as GLib writes under a Latin-1 locale, neither ends the reading nor closes
@@ -429,7 +522,7 @@ mod tests {
     };
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert_eq!(lines[0], "Gtk-WARNING: \u{fffd}chec");
-    assert_eq!(super::super::recovery(&lines), Some(SsoGraphics::DmabufOff));
+    assert_eq!(super::super::recovery(None, &lines), Some(SsoGraphics::DmabufOff));
   }
 
   /// A line without a newline is cut at its limit and the rest of it dropped, not held in memory.
@@ -437,7 +530,7 @@ mod tests {
   async fn a_long_stderr_line_is_cut() {
     let ring = Arc::new(Mutex::new(VecDeque::new()));
     let long = [vec![b'a'; STDERR_LINE_MAX * 4], b"\nnext".to_vec()].concat();
-    keep_stderr(&long[..], Arc::clone(&ring)).await;
+    keep_stderr(&long[..], Arc::clone(&ring), None).await;
     let lines: Vec<String> = ring.lock().unwrap().iter().cloned().collect();
     let lengths: Vec<usize> = lines.iter().map(String::len).collect();
     assert_eq!(lengths, [STDERR_LINE_MAX, 4]);
@@ -463,7 +556,7 @@ mod tests {
     let cancel = CancellationToken::new();
     let running = tokio::spawn({
       let (cancel, one) = (cancel.clone(), Arc::clone(&one));
-      async move { run(sh(&first), &request(), &cancel, &one).await }
+      async move { run(sh(&first), &request(), &cancel, &one, false).await }
     });
     let written = |path: &Path| std::fs::read_to_string(path).is_ok_and(|pid| pid.ends_with('\n'));
     while !written(&pid_file) {
@@ -471,8 +564,10 @@ mod tests {
     }
     cancel.cancel();
     let start = Instant::now();
-    let next = run(sh(&second), &request(), &CancellationToken::new(), &one).await.0;
-    assert!(matches!(next, Ended::Result(SsoResult::Cancelled)), "{next:?}");
+    let next = run(sh(&second), &request(), &CancellationToken::new(), &one, false)
+      .await
+      .0;
+    assert!(matches!(next, Ended::Result(SsoResult::Cancelled, _)), "{next:?}");
     assert!(start.elapsed() >= CANCEL_GRACE, "{:?}", start.elapsed());
     assert!(matches!(running.await.unwrap(), (Ended::Cancelled, Some(137))));
   }
@@ -490,7 +585,14 @@ mod tests {
       let cancel = cancel.clone();
       async move {
         let one = OneHelper::default();
-        run(sh("read -r line; read -r eof; exit 0"), &request(), &cancel, &one).await
+        run(
+          sh("read -r line; read -r eof; exit 0"),
+          &request(),
+          &cancel,
+          &one,
+          false,
+        )
+        .await
       }
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -511,7 +613,7 @@ mod tests {
     let cancel = CancellationToken::new();
     let run = tokio::spawn({
       let cancel = cancel.clone();
-      async move { run(sh(&script), &request(), &cancel, &OneHelper::default()).await }
+      async move { run(sh(&script), &request(), &cancel, &OneHelper::default(), false).await }
     });
     while !pid_file.exists() {
       tokio::time::sleep(Duration::from_millis(20)).await;
@@ -543,24 +645,37 @@ mod tests {
     command.arg("-c").arg(
       r#"read -r line; [ "$WEBKIT_DISABLE_DMABUF_RENDERER" = 1 ] && echo '{"result":"cancelled"}' && exit 1; exit 9"#,
     );
-    let ended = run(command, &request(), &CancellationToken::new(), &OneHelper::default())
-      .await
-      .0;
-    assert!(matches!(ended, Ended::Result(SsoResult::Cancelled)), "{ended:?}");
+    let ended = run(
+      command,
+      &request(),
+      &CancellationToken::new(),
+      &OneHelper::default(),
+      false,
+    )
+    .await
+    .0;
+    assert!(matches!(ended, Ended::Result(SsoResult::Cancelled, _)), "{ended:?}");
   }
 
   #[tokio::test]
   async fn the_exit_code_is_kept() {
     let token = &CancellationToken::new();
     let one = &OneHelper::default();
-    let exit = |script: &'static str| async move { run(sh(script), &request(), token, one).await.1 };
+    let exit = |script: &'static str| async move { run(sh(script), &request(), token, one, false).await.1 };
     assert_eq!(
       exit(r#"read -r line; echo '{"result":"cancelled"}'; exit 1"#).await,
       Some(1)
     );
     assert_eq!(exit("read -r line; exit 0").await, Some(0));
     assert_eq!(exit("read -r line; kill -9 $$").await, Some(137));
-    let missing = run(Command::new("/nonexistent/gp-client-sso"), &request(), token, one).await;
+    let missing = run(
+      Command::new("/nonexistent/gp-client-sso"),
+      &request(),
+      token,
+      one,
+      false,
+    )
+    .await;
     assert!(matches!(missing, (Ended::NotStarted(_), None)), "{missing:?}");
   }
 }
