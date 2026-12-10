@@ -23,13 +23,13 @@ gp-sso = { path = "crates/gp-sso", version = "2" }
 # Until gp-protocol 1.7.0 is pushed: then a git dependency pinned by rev, then the crates.io release before X1.
 gp-protocol = { path = "../gp-protocol", version = "=1.7.0" }
 
-gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "x11", "assets"] }
-gpui-pre = "=0.3.15"
-gpui-pre-platform = "=0.3.15"
-ksni = { version = "=0.3.7", default-features = false, features = ["blocking", "async-io"] }
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser", "raw_handle"] }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "x11", "assets"] }
+gpui-pre = "=0.3.16"
+gpui-pre-platform = "=0.3.16"
+ksni = { version = "=0.3.8", default-features = false, features = ["blocking", "async-io"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "file_chooser", "raw_handle"] }
 sys-locale = "0.3"
-x11rb = "0.13"
+x11rb = "0.14"
 raw-window-handle = "0.6"
 png = "0.18"
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -37,14 +37,15 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 gtk4 = { version = "0.11", features = ["v4_10"] }
 webkit6 = "0.6"
 
-zbus = "5"
+zbus = "6"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "net", "io-util"] }
 tokio-util = "0.7"
 futures = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset", "system-proxy", "json"] }
-keyring = { version = "=3.6.3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
-argon2 = "0.5"
-chacha20poly1305 = { version = "0.10", features = ["std"] }
+keyring-core = "1"
+dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+argon2 = "0.6"
+chacha20poly1305 = "0.11"
 zeroize = "1"
 semver = "1"
 ron = "0.12"
@@ -53,11 +54,11 @@ uuid = { version = "1", features = ["v4"] }
 directories = "6"
 
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 toml = "1"
 base64 = "0.23"
 percent-encoding = "2"
-html-escape = "0.2"
+html-escape = "0.3"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

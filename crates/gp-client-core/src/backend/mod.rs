@@ -13,8 +13,8 @@ use serde::de::DeserializeOwned;
 use zbus::message::{Sequence, Type};
 use zbus::names::{BusName, WellKnownName};
 use zbus::proxy::{CacheProperties, MethodFlags};
-use zbus::zvariant::{DynamicDeserialize, DynamicType, OwnedValue};
-use zbus::{Connection, MatchRule, Message, MessageStream};
+use zbus::wire::DynamicDeserialize;
+use zbus::{Connection, DynamicType, MatchRule, Message, MessageStream, OwnedVariant};
 use zeroize::Zeroizing;
 
 use crate::protocol::{
@@ -70,7 +70,7 @@ pub(crate) fn internal(detail: impl Into<String>) -> Failure {
 /// failure, `StalePrompt` is [`CallError::Stale`], a backend that left or is not running is
 /// `backendStopped`, anything else is `internal` with the error name.
 fn call_error(error: &zbus::Error) -> CallError {
-  let zbus::Error::MethodError(name, description, _) = error else {
+  let Some((name, description)) = reply_error(error) else {
     return CallError::Failed(internal(error.to_string()));
   };
   let name = name.as_str();
@@ -90,11 +90,21 @@ fn call_error(error: &zbus::Error) -> CallError {
     }),
     Some("Rejected") => CallError::Failed(
       description
-        .as_deref()
         .and_then(|text| serde_json::from_str::<Failure>(text).ok())
         .unwrap_or_else(|| internal(name)),
     ),
     _ => CallError::Failed(internal(name)),
+  }
+}
+
+/// The name and description of an error reply: zbus reports a name that `fdo::Error` defines as
+/// `Error::FDO`, any other as `Error::MethodError`.
+fn reply_error(error: &zbus::Error) -> Option<(String, Option<&str>)> {
+  use zbus::DBusError as _;
+  match error {
+    zbus::Error::MethodError(name, description, _) => Some((name.to_string(), description.as_deref())),
+    zbus::Error::FDO(error) => Some((error.name().to_string(), error.description())),
+    _ => None,
   }
 }
 
@@ -124,7 +134,7 @@ async fn read<T>(member: &str, call: impl Future<Output = Result<T, CallError>>)
   })
 }
 
-fn decode<R: DeserializeOwned + zbus::zvariant::Type>(member: &str, reply: &Message) -> Result<R, CallError> {
+fn decode<R: DeserializeOwned + zbus::Type>(member: &str, reply: &Message) -> Result<R, CallError> {
   reply
     .body()
     .deserialize::<R>()
@@ -201,7 +211,7 @@ impl Backend {
   {
     self
       .service
-      .call_with_flags(member, MethodFlags::NoAutoStart.into(), body)
+      .call_with_flags(member, MethodFlags::NO_AUTO_START, body)
       .await
       .map_err(|e| call_error(&e))?
       .ok_or_else(|| CallError::Failed(internal(format!("{member}: no reply"))))
@@ -327,32 +337,34 @@ impl Backend {
     }
     let flags = match activation {
       Activation::Allowed => Default::default(),
-      Activation::Never => MethodFlags::NoAutoStart.into(),
+      Activation::Never => MethodFlags::NO_AUTO_START,
     };
     let reply = tokio::time::timeout(
       READ_LIMIT,
       self
         .properties
-        .call_with_flags::<_, _, HashMap<String, OwnedValue>>("GetAll", flags, &(INTERFACE,)),
+        .call_with_flags::<_, _, HashMap<String, OwnedVariant>>("GetAll", flags, &(INTERFACE,)),
     )
     .await
     .unwrap_or_else(|_| Err(zbus::Error::Failure("no reply".into())));
     match reply {
       Ok(properties) => Some(answered(properties.unwrap_or_default())),
-      Err(zbus::Error::MethodError(name, _, _)) => match name.as_str().strip_prefix(DBUS_ERRORS) {
-        Some("UnknownInterface" | "UnknownProperty" | "InvalidArgs" | "UnknownObject" | "UnknownMethod") => {
-          Some(GateRead::without_info(BackendGate::TooOld))
-        }
-        _ if activation == Activation::Never && gone(name.as_str()) => None,
-        _ => {
-          tracing::warn!("ProtocolRange not read: {name}");
+      Err(e) => match reply_error(&e) {
+        Some((name, _)) => match name.strip_prefix(DBUS_ERRORS) {
+          Some("UnknownInterface" | "UnknownProperty" | "InvalidArgs" | "UnknownObject" | "UnknownMethod") => {
+            Some(GateRead::without_info(BackendGate::TooOld))
+          }
+          _ if activation == Activation::Never && gone(&name) => None,
+          _ => {
+            tracing::warn!("ProtocolRange not read: {name}");
+            Some(GateRead::without_info(BackendGate::Missing))
+          }
+        },
+        None => {
+          tracing::warn!("ProtocolRange not read: {e}");
           Some(GateRead::without_info(BackendGate::Missing))
         }
       },
-      Err(e) => {
-        tracing::warn!("ProtocolRange not read: {e}");
-        Some(GateRead::without_info(BackendGate::Missing))
-      }
     }
   }
 
@@ -362,11 +374,11 @@ impl Backend {
   pub(crate) async fn state_changes(&self) -> zbus::Result<MessageStream> {
     let rule = MatchRule::builder()
       .msg_type(Type::Signal)
-      .sender(BUS_NAME)?
-      .interface(INTERFACE)?
-      .member("StateChanged")?
-      .path(OBJECT_PATH)?
-      .build();
+      .sender(BUS_NAME)
+      .interface(INTERFACE)
+      .member("StateChanged")
+      .path(OBJECT_PATH)
+      .build()?;
     MessageStream::for_match_rule(rule, &self.conn, None).await
   }
 
@@ -375,11 +387,11 @@ impl Backend {
   pub(crate) async fn owner_changes(&self) -> zbus::Result<MessageStream> {
     let rule = MatchRule::builder()
       .msg_type(Type::Signal)
-      .sender(DBUS)?
-      .interface(DBUS)?
-      .member("NameOwnerChanged")?
-      .arg(0, BUS_NAME)?
-      .build();
+      .sender(DBUS)
+      .interface(DBUS)
+      .member("NameOwnerChanged")
+      .arg(0, BUS_NAME)
+      .build()?;
     MessageStream::for_match_rule(rule, &self.conn, None).await
   }
 
@@ -426,9 +438,9 @@ impl std::io::Write for ByteCount {
 
 async fn proxy(conn: &Connection, interface: &'static str) -> zbus::Result<zbus::Proxy<'static>> {
   zbus::proxy::Builder::new(conn)
-    .destination(BUS_NAME)?
-    .path(OBJECT_PATH)?
-    .interface(interface)?
+    .destination(BUS_NAME)
+    .path(OBJECT_PATH)
+    .interface(interface)
     .cache_properties(CacheProperties::No)
     .build()
     .await
@@ -436,7 +448,7 @@ async fn proxy(conn: &Connection, interface: &'static str) -> zbus::Result<zbus:
 
 /// The gate from the properties a `GPService2` answered with; a range missing or of another type is a
 /// backend older than 1.7.0.
-fn answered(mut properties: HashMap<String, OwnedValue>) -> GateRead {
+fn answered(mut properties: HashMap<String, OwnedVariant>) -> GateRead {
   let protocol = properties
     .remove("ProtocolRange")
     .and_then(|value| <(u32, u32)>::try_from(value).ok());
@@ -459,13 +471,15 @@ mod tests {
   use super::*;
   use crate::protocol::RejectedField;
 
+  /// The error zbus makes of an error reply named `name`.
   fn method_error(name: &str, description: Option<&str>) -> zbus::Error {
-    let message = Message::method_call("/", "Ping").unwrap().build(&()).unwrap();
-    zbus::Error::MethodError(
-      zbus::names::OwnedErrorName::try_from(name).unwrap(),
-      description.map(str::to_owned),
-      message,
-    )
+    let call = Message::method_call("/", "Ping").build(&()).unwrap();
+    let reply = Message::error(&call.header(), name);
+    let reply = match description {
+      Some(text) => reply.build(&(text,)),
+      None => reply.build(&()),
+    };
+    zbus::Error::from(reply.unwrap())
   }
 
   #[test]
@@ -524,7 +538,7 @@ mod tests {
 
   #[test]
   fn the_gate_keeps_version_and_range() {
-    let properties = |range: Option<OwnedValue>, version: Option<&str>| {
+    let properties = |range: Option<OwnedVariant>, version: Option<&str>| {
       let mut map = HashMap::new();
       if let Some(range) = range {
         map.insert("ProtocolRange".to_owned(), range);
@@ -532,12 +546,12 @@ mod tests {
       if let Some(version) = version {
         map.insert(
           "Version".to_owned(),
-          OwnedValue::from(zbus::zvariant::Str::from(version.to_owned())),
+          OwnedVariant::from(zbus::Str::from(version.to_owned())),
         );
       }
       answered(map)
     };
-    let range = |min: u32, max: u32| Some(OwnedValue::try_from(zbus::zvariant::Structure::from((min, max))).unwrap());
+    let range = |min: u32, max: u32| Some(OwnedVariant::try_from(zbus::Structure::from((min, max))).unwrap());
     let info = |protocol| {
       Some(BackendInfo {
         version: "1.7.0 (abc)".into(),
@@ -567,7 +581,7 @@ mod tests {
       GateRead::without_info(BackendGate::TooOld)
     );
     assert_eq!(
-      properties(Some(OwnedValue::from(6_u32)), Some("1.7.0 (abc)")),
+      properties(Some(OwnedVariant::from(6_u32)), Some("1.7.0 (abc)")),
       GateRead::without_info(BackendGate::TooOld)
     );
   }
@@ -584,9 +598,7 @@ mod tests {
   fn owner_changes_count_only_from_the_bus() {
     let change = |sender: &str| {
       let message = Message::signal("/org/freedesktop/DBus", DBUS, "NameOwnerChanged")
-        .unwrap()
         .sender(sender)
-        .unwrap()
         .build(&(BUS_NAME, ":1.5", ""))
         .unwrap();
       Backend::owner_change(&message)

@@ -58,7 +58,6 @@ impl PrivateBus {
 
   pub async fn client(&self) -> zbus::Connection {
     zbus::connection::Builder::address(self.address.as_str())
-      .unwrap()
       .build()
       .await
       .unwrap()
@@ -75,7 +74,7 @@ impl Drop for PrivateBus {
 /// A call to the mock; a mock that never answers fails the test after [`WAIT`].
 pub async fn call<B>(conn: &zbus::Connection, interface: &str, member: &str, body: &B) -> zbus::Result<zbus::Message>
 where
-  B: serde::Serialize + zbus::zvariant::DynamicType,
+  B: serde::Serialize + zbus::DynamicType,
 {
   let call = conn.call_method(Some(BUS_NAME), OBJECT_PATH, Some(interface), member, body);
   tokio::time::timeout(WAIT, call)
@@ -85,7 +84,7 @@ where
 
 pub async fn call_str<B>(conn: &zbus::Connection, interface: &str, member: &str, body: &B) -> String
 where
-  B: serde::Serialize + zbus::zvariant::DynamicType,
+  B: serde::Serialize + zbus::DynamicType,
 {
   call(conn, interface, member, body)
     .await
@@ -97,8 +96,13 @@ where
 
 /// The name and description of a D-Bus error reply.
 pub fn error_of(result: zbus::Result<zbus::Message>) -> (String, String) {
+  use zbus::DBusError as _;
   match result {
     Err(zbus::Error::MethodError(name, description, _)) => (name.to_string(), description.unwrap_or_default()),
+    Err(zbus::Error::FDO(error)) => (
+      error.name().to_string(),
+      error.description().unwrap_or_default().to_owned(),
+    ),
     other => panic!("expected a D-Bus error, got {other:?}"),
   }
 }
@@ -107,10 +111,9 @@ pub async fn signals(conn: &zbus::Connection, interface: &'static str, member: &
   let rule = MatchRule::builder()
     .msg_type(Type::Signal)
     .interface(interface)
-    .unwrap()
     .member(member)
-    .unwrap()
-    .build();
+    .build()
+    .unwrap();
   MessageStream::for_match_rule(rule, conn, None).await.unwrap()
 }
 

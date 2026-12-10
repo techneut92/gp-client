@@ -76,6 +76,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use futures::FutureExt as _;
 use gpui_kit::{
   AnyWindowHandle, AppContext as _, HeadlessAppContext, Pixels, PlatformHeadlessRenderer, PlatformTextSystem, Render,
   Size, Styled as _, px, size,
@@ -670,6 +671,22 @@ mod overflow {
         tiles.keys.remove(&tile.tile_id.0);
       }
     }
+
+    fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
+      let mut tiles = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+      let Tiles { by_key, keys, .. } = &mut *tiles;
+      by_key.retain(|key, tile| {
+        let gone = predicate(key);
+        if gone {
+          keys.remove(&tile.tile_id.0);
+        }
+        !gone
+      });
+    }
+
+    fn texture_bytes(&self, _: AtlasTextureId) -> usize {
+      0
+    }
   }
 
   /// Draws nothing: on a capture it records the clipped text of the scene instead.
@@ -864,6 +881,7 @@ fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWi
     cx.notify();
   });
   cx.update(|cx| windows::show(surface, cx));
+  cx.run_until_parked();
   let window = cx
     .update(|cx| cx.windows())
     .into_iter()
@@ -887,7 +905,9 @@ fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWi
 fn open_gallery(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<AnyWindowHandle> {
   let page = case.page()?;
   i18n::apply(Some(locale));
-  let (window, _) = cx.update(|cx| Gallery::open(cx, GalleryPage::Rest))?;
+  let opening = cx.update(|cx| Gallery::open(cx, GalleryPage::Rest));
+  cx.run_until_parked();
+  let (window, _) = opening.now_or_never().context("the gallery window did not open")??;
   cx.simulate_window_scale_factor_change(window, 1.0);
   cx.run_until_parked();
   cx.update_window(window, |_, window, cx| {

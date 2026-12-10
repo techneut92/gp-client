@@ -33,7 +33,7 @@ jobs:
     name: fmt, clippy and dependency rules
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Test scripts/cargo-serial
         run: scripts/test-cargo-serial.sh
@@ -85,25 +85,25 @@ jobs:
             exit 1
           fi
 
-      - name: zbus 5 runs without its tokio feature
+      - name: zbus runs without its tokio feature
         run: |
-          tree=$(cargo tree --locked --workspace --all-features -e features -i zbus@5)
+          tree=$(cargo tree --locked --workspace --all-features -e features -i zbus@5 -i zbus@6)
           if printf '%s\n' "$tree" | grep -F 'feature "tokio"'; then
             exit 1
           fi
 
   deny:
     name: cargo deny
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
 
   build-budget:
     name: release build memory
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install build packages
         run: |

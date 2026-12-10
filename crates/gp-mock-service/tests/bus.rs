@@ -476,11 +476,8 @@ async fn a_controller_that_left_before_its_reply_is_lost() {
   let gui = bus.client().await;
   let name = gui.unique_name().unwrap().to_string();
   let connect_auth = zbus::Message::method_call(OBJECT_PATH, "ConnectAuth")
-    .unwrap()
     .destination(BUS_NAME)
-    .unwrap()
     .interface(V6)
-    .unwrap()
     .build(&(password_request().to_string(),))
     .unwrap();
   gui.send(&connect_auth).await.unwrap();
@@ -797,17 +794,14 @@ async fn introspection_matches_the_member_tables() {
       .await
       .unwrap()
       .body()
-      .deserialize::<zbus::zvariant::OwnedValue>()
+      .deserialize::<zbus::OwnedVariant>()
       .unwrap()
   };
   let range = get("ProtocolRange").await;
-  let zbus::zvariant::Value::Structure(range) = &*range else {
+  let zbus::Variant::Structure(range) = &*range else {
     panic!("ProtocolRange is not a structure: {range:?}");
   };
-  assert_eq!(
-    range.fields(),
-    &[zbus::zvariant::Value::U32(7), zbus::zvariant::Value::U32(7)]
-  );
+  assert_eq!(range.fields(), &[zbus::Variant::U32(7), zbus::Variant::U32(7)]);
   assert_eq!(String::try_from(get("Version").await).unwrap(), "1.7.0 (test)");
   let scripts: Vec<String> = call(&gui, V6, "VpncScripts", &())
     .await

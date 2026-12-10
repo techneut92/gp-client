@@ -2,8 +2,10 @@
 //! or broken secret store reads as "nothing stored". Blocking D-Bus calls: core calls them in
 //! `spawn_blocking`.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use keyring_core::{CredentialStore, Entry, Error};
 use zeroize::Zeroizing;
 
 use crate::APP_ID;
@@ -24,8 +26,13 @@ pub(crate) trait PinStore: Send + Sync {
 
 pub(crate) struct SecretService;
 
-fn entry() -> Option<keyring::Entry> {
-  keyring::Entry::new(APP_ID, ACCOUNT)
+/// The item through libdbus, found by its service and user attributes as keyring 3 wrote it in 1.6.1.
+fn entry() -> Option<Entry> {
+  dbus_secret_service_keyring_store::Store::new()
+    .and_then(|store| {
+      let store: Arc<CredentialStore> = store;
+      Entry::new_in_store(&store, APP_ID, ACCOUNT)
+    })
     .inspect_err(|e| tracing::debug!("secret service unavailable: {e}"))
     .ok()
 }
@@ -34,21 +41,23 @@ impl PinStore for SecretService {
   /// Asks the session bus whether `org.freedesktop.secrets` has an owner or can be activated; the
   /// Flatpak may talk to that name, so its bus proxy answers too.
   fn available(&self) -> bool {
-    let probe = || -> zbus::Result<bool> {
-      let bus = zbus::blocking::connection::Builder::session()?
+    let probe = async {
+      let bus = zbus::connection::Builder::session()
         .method_timeout(PROBE_TIMEOUT)
-        .build()?;
-      let dbus = zbus::blocking::fdo::DBusProxy::new(&bus)?;
+        .build()
+        .await?;
+      let dbus = zbus::fdo::DBusProxy::new(&bus).await?;
       let name = zbus::names::BusName::try_from(SECRET_SERVICE)?;
-      Ok(
-        dbus.name_has_owner(name)?
+      zbus::Result::Ok(
+        dbus.name_has_owner(name).await?
           || dbus
-            .list_activatable_names()?
+            .list_activatable_names()
+            .await?
             .iter()
             .any(|n| n.as_str() == SECRET_SERVICE),
       )
     };
-    probe()
+    zbus::block_on(probe)
       .inspect_err(|e| tracing::debug!("secret service unavailable: {e}"))
       .unwrap_or(false)
   }
@@ -56,7 +65,7 @@ impl PinStore for SecretService {
   fn load(&self) -> Option<Zeroizing<String>> {
     match entry()?.get_password() {
       Ok(pin) => Some(Zeroizing::new(pin)),
-      Err(keyring::Error::NoEntry) => None,
+      Err(Error::NoEntry) => None,
       Err(e) => {
         tracing::warn!("could not read the unlock PIN from the keyring: {e}");
         None
@@ -75,7 +84,7 @@ impl PinStore for SecretService {
   fn clear(&self) {
     if let Some(e) = entry() {
       match e.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => {}
+        Ok(()) | Err(Error::NoEntry) => {}
         Err(err) => tracing::warn!("could not clear the unlock PIN from the keyring: {err}"),
       }
     }

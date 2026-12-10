@@ -320,7 +320,7 @@ impl MockError {
 
 impl zbus::DBusError for MockError {
   fn create_reply(&self, call: &Header<'_>) -> zbus::Result<Message> {
-    Message::error(call, self.name.as_ref())?.build(&(self.message.as_str(),))
+    Message::error(call, self.name.as_ref()).build(&(self.message.as_str(),))
   }
 
   fn name(&self) -> ErrorName<'_> {
