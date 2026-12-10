@@ -34,7 +34,7 @@ pub(crate) fn commands(cx: &App) -> UnboundedSender<UiCmd> {
 }
 
 /// Our generated SVGs and art, then gpui-kit's icons.
-struct Assets;
+pub(crate) struct Assets;
 
 impl AssetSource for Assets {
   fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
@@ -77,16 +77,22 @@ fn drain(mut commands: UnboundedReceiver<UiCmd>, cx: &mut App) {
   .detach();
 }
 
+/// The toolkit, widget keys, fonts and window registry, before the first window opens; the capture runs
+/// it too.
+pub(crate) fn init(cx: &mut App) {
+  gpui_kit::init(cx);
+  widgets::init(cx);
+  theme::fonts::register(cx);
+  windows::init(cx);
+}
+
 pub(crate) fn run(start: Start) {
   let (sender, receiver) = unbounded();
   gpui_kit::application()
     .with_assets(Assets)
     .with_quit_mode(QuitMode::Explicit)
     .run(move |cx| {
-      gpui_kit::init(cx);
-      widgets::init(cx);
-      theme::fonts::register(cx);
-      windows::init(cx);
+      init(cx);
       cx.set_global(Commands(sender.clone()));
       let store = store::init(start.core.clone(), cx);
       if let Some(listener) = start.listener {

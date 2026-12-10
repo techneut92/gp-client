@@ -9,8 +9,23 @@ authors.workspace = true
 repository.workspace = true
 
 [features]
-capture = ["gpui-pre/test-support", "gpui-pre-platform/test-support"]
+capture = [
+  "gpui-pre/test-support",
+  "gpui-pre-platform/test-support",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:toml",
+]
 soak = []
+
+[[bin]]
+name = "capture"
+required-features = ["capture"]
+test = false
+
+[[test]]
+name = "golden"
+required-features = ["capture"]
 
 [dependencies]
 gp-client-core.workspace = true
@@ -31,6 +46,9 @@ zeroize.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
 
 [build-dependencies]
 serde.workspace = true
@@ -39,6 +57,7 @@ serde_json.workspace = true
 [dev-dependencies]
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

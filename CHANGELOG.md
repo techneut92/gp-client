@@ -230,6 +230,20 @@ fork).
   language in its own name. Delete asks for a second click within three
   seconds, and files are picked through the desktop's file dialog, also in the
   Flatpak.
+- **Screenshot and contrast tests for GP Client 2.0.** The `capture` tool
+  (built with the `capture` feature) draws each 2.0 window without a display,
+  from fixed app states, and the golden test compares every capture with GP
+  Client 1.6.1 or with a reviewed 2.0 capture and writes
+  `target/capture/report.html` with both side by side. A case with neither
+  fails, unless it is marked as waiting for the owner's review: the report
+  lists it under "Pending owner review", and a release check fails while any
+  case waits. The 1.6.1 references are re-shot at the real window sizes by
+  `scripts/reshoot-1.6.1.sh`, which drives the installed 1.6.1 on a headless
+  compositor and stops if anything in its real app data changes. Every
+  case is also drawn in Dutch and Frisian, and text cut off by its box fails
+  the test unless the case accepts that cut with a reason. A contrast test
+  checks every text colour against its background by WCAG; the pairs that keep
+  the 1.6.1 look are listed with their ratio and may not get lower.
 
 ### Changed
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its

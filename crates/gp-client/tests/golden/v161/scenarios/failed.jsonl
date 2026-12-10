@@ -1,0 +1,6 @@
+// Connect: the portal asks for a password and the gateway refuses the stored one.
+{"serve":["GPService1"]}
+{"expect":"GPService1.Probe"}
+{"reply":{"ok":{"kind":"standard","username_label":"Username","password_label":"Password"}}}
+{"expect":"GPService1.ConnectAuth"}
+{"reply":{"error":"Failed","message":"gateway login failed: invalid username or password"}}
