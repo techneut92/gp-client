@@ -4,6 +4,8 @@ mod app;
 mod i18n;
 mod platform;
 mod store;
+#[cfg(test)]
+mod test_bus;
 #[allow(
   dead_code,
   reason = "the tokens, shadows and gradients are drawn by the views of A1 to A4"

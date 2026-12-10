@@ -298,16 +298,85 @@ pub struct Sent {
 impl Sent {
   /// The name of the [`CoreHandle`] method that sent the next command; a reply it waits for is dropped.
   pub fn try_next(&mut self) -> Option<&'static str> {
-    self.commands.try_recv().ok().map(|command| command.name())
+    self.next_held().map(|held| held.name())
+  }
+
+  /// The next command, held so the test can read it and answer it.
+  pub fn next_held(&mut self) -> Option<Held> {
+    self.commands.try_recv().ok().map(Held)
   }
 
   /// Like [`Sent::try_next`], followed by what sets two commands of one method apart and is no secret:
   /// the kind of an answer, its gateway, and the flag of `set_details_open`.
   pub fn try_next_detail(&mut self) -> Option<String> {
-    self.commands.try_recv().ok().map(|command| match command.detail() {
-      Some(detail) => format!("{} {detail}", command.name()),
-      None => command.name().to_owned(),
+    self.next_held().map(|held| match held.0.detail() {
+      Some(detail) => format!("{} {detail}", held.name()),
+      None => held.name().to_owned(),
     })
+  }
+}
+
+/// A command from [`Sent::next_held`]; dropping it drops the reply it waits for.
+#[cfg(any(test, feature = "test-support"))]
+pub struct Held(Command);
+
+#[cfg(any(test, feature = "test-support"))]
+impl Held {
+  pub fn name(&self) -> &'static str {
+    self.0.name()
+  }
+
+  /// What `save_identity` carries: the name it replaces and the identity.
+  pub fn saved(&self) -> Option<(Option<&str>, &Identity)> {
+    match &self.0 {
+      Command::Store(StoreCommand::SaveIdentity {
+        previous_name,
+        identity,
+        ..
+      }) => Some((previous_name.as_deref(), identity)),
+      _ => None,
+    }
+  }
+
+  /// The form `probe` carries.
+  pub fn probed(&self) -> Option<&ProbeForm> {
+    match &self.0 {
+      Command::Session(SessionCommand::Probe { form, .. }) => Some(form),
+      _ => None,
+    }
+  }
+
+  /// Answers `save_identity`, `delete_identity` or `forget_sign_in`.
+  pub fn answer_vault(self, result: Result<(), VaultError>) {
+    match self.0 {
+      Command::Store(
+        StoreCommand::SaveIdentity { reply, .. }
+        | StoreCommand::DeleteIdentity { reply, .. }
+        | StoreCommand::ForgetSignIn { reply, .. },
+      ) => drop(reply.send(result)),
+      other => panic!("{} has no vault answer", other.name()),
+    }
+  }
+
+  pub fn answer_probe(self, outcome: ProbeOutcome) {
+    match self.0 {
+      Command::Session(SessionCommand::Probe { reply, .. }) => drop(reply.send(outcome)),
+      other => panic!("{} is no probe", other.name()),
+    }
+  }
+
+  pub fn answer_scripts(self, scripts: Result<Vec<String>, Failure>) {
+    match self.0 {
+      Command::Session(SessionCommand::VpncScripts { reply }) => drop(reply.send(scripts)),
+      other => panic!("{} is no vpnc_scripts", other.name()),
+    }
+  }
+
+  pub fn answer_certs(self, certs: Vec<CertInfo>) {
+    match self.0 {
+      Command::Store(StoreCommand::ScanCerts { reply, .. }) => drop(reply.send(certs)),
+      other => panic!("{} is no scan_certs", other.name()),
+    }
   }
 }
 
@@ -485,5 +554,43 @@ mod tests {
     assert_eq!(sent.try_next_detail().as_deref(), Some("answer gateway gw always=true"));
     assert_eq!(sent.try_next_detail().as_deref(), Some("set_details_open false"));
     assert_eq!(sent.try_next_detail().as_deref(), Some("disconnect"));
+  }
+
+  #[test]
+  fn a_held_command_shows_what_it_carries_and_takes_its_answer() {
+    let (_, conn) = watch::channel(ConnSnapshot::default());
+    let (_, app) = watch::channel(AppSnapshot::default());
+    let (core, mut sent) = CoreHandle::unserved(conn, app);
+    let identity = Identity {
+      name: "b".into(),
+      ..Identity::default()
+    };
+    let mut saved = core.save_identity(Some("a".into()), identity.clone());
+    let held = sent.next_held().expect("a command");
+    assert_eq!(held.saved(), Some((Some("a"), &identity)));
+    assert!(held.probed().is_none());
+    held.answer_vault(Err(VaultError::DuplicateName));
+    assert_eq!(saved.try_recv(), Ok(Err(VaultError::DuplicateName)));
+
+    let mut probed = core.probe(ProbeForm {
+      draft: identity.clone(),
+    });
+    let held = sent.next_held().expect("a command");
+    assert_eq!(held.probed().map(|form| &form.draft), Some(&identity));
+    held.answer_probe(ProbeOutcome::Saml {
+      supports_browser: false,
+    });
+    assert!(probed.try_recv().is_ok());
+
+    let mut scripts = core.vpnc_scripts();
+    sent
+      .next_held()
+      .expect("a command")
+      .answer_scripts(Ok(vec!["/etc/vpnc/x".into()]));
+    assert_eq!(scripts.try_recv(), Ok(Ok(vec!["/etc/vpnc/x".to_owned()])));
+
+    let mut certs = core.scan_certs("/m.so");
+    sent.next_held().expect("a command").answer_certs(Vec::new());
+    assert_eq!(certs.try_recv(), Ok(Vec::new()));
   }
 }

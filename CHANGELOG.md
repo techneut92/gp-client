@@ -267,6 +267,18 @@ fork).
   GP Client, the window offers the app update. An install, an update, a sent
   MFA answer and a Re-check carry on in a window that is opened again. A
   prompt opens the main window when it is closed.
+- **Identity editor of GP Client 2.0.** The editor opens on Details with the
+  name, the portal and "Connect directly as gateway". Detect sends the whole
+  form, so the identity's TLS and client settings apply to the probe, shows
+  that it is busy, and asks for a portal first when there is none. New per
+  identity: Remember sign-in with Forget sign-in, the gateway to use, the
+  gateway address family, Send HIP report and Extend sessions automatically.
+  MTU, reconnect and DPD take digits only within their ranges, and a VPNC
+  script must be one the backend allows, which Save checks with the backend
+  again; a stored value outside these rules is shown from the first look at
+  the identity, and Save waits until it is fixed, with the reason in the
+  footer on every tab. A smart-card certificate shows its slot and expiry: an
+  expired one in red, one that expires within 30 days in yellow.
 
 ### Changed
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its
@@ -294,6 +306,9 @@ fork).
   so every unused text is named. Texts new in 2.0 are English in Dutch and
   Frisian until they are translated, and texts of removed 1.6.1 screens are
   gone.
+- **The sign-in options of an identity are on the Authentication tab.** The
+  method, Detect, each method's fields and the single sign-on note moved there
+  from Details, above the SSO method; existing identities load as before.
 
 ### Fixed
 - **A damaged `config.json` no longer resets every setting.** GP Client runs
@@ -423,6 +438,20 @@ fork).
   and when the window opens,** so a certificate's expiry and a token that was
   inserted meanwhile are current. 1.6.1 read them only when an identity was
   picked, the vault unlocked or the identities changed.
+- **The identity editor keeps what it shows.** A saved certificate the card
+  does not list stays saved and shows as "Not present". A name already in use
+  is refused under the name field. Delete asks for a second click. Clear on a
+  new identity resets the whole form, the PKCS#11 module included, and a
+  detection or certificate scan still running no longer fills it afterwards.
+  Choosing the PKCS#11 module that is already selected keeps the saved
+  certificate. Only the chosen method's credentials are saved. A portal that
+  asks for a certificate selects the certificate file when the identity has
+  one, else the smart card with its certificate list shown. An empty
+  User-Agent shows the default. The title follows the portal while there is
+  no name. Opening another identity with unsaved edits warns first and takes a
+  second open within five seconds. A revealed row scrolls into view instead of
+  the end of the form. A rename is one write, so a failed save keeps the old
+  name. Certificate scans and the file dialog no longer freeze the window.
 
 ### Security
 - **A second start talks only to a GP Client of the same user.** Before it

@@ -1,0 +1,615 @@
+# The identity editor (A3), 600x640. The `editor-*` ui fixtures (views/editor/fixtures.rs) are loaded
+# openings of the re-shoot's fixture vault, so the window asks core for nothing.
+#
+# Cases with a `reference` compare with the 1.6.1 re-shoot (reshoot.toml). 1.18 moves the method row,
+# its block and the SAML note from Details to the Authentication tab and adds the gateway rows to the
+# Connection tab (ui-manager 18.2), so those regions are masked and the header, rail, footer and what
+# kept its place are compared. The other cases are 2.0 surfaces and states the re-shoot could not
+# reach: each stays pending_review until the owner has reviewed its capture, committed it as
+# tests/golden/v2/editor/<name>.png and removed the flag. Four re-shoot cases have no case here yet:
+# those with an open menu (editor-new-methods, editor-new-sso-methods, editor-new-os) wait for the
+# capture runner to stage an open menu, as a ui fixture cannot open one; editor-card-end, the end of a
+# Details tab that no longer scrolls, has none, as editor-auth-card-end shows that block's end. Every tab
+# scrolls inside the pane right of the rail, so text cut at its top or bottom is accepted; the allowed
+# rectangle is wider than the pane, so text cut at its left or right edge still fails.
+
+[[case]]
+name = "editor-new"
+window = "editor"
+ui = "editor-new"
+reference = "editor-new"
+
+[case.thresholds]
+pixels_percent = 2.0
+mean = 2.0
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 1.70 % of pixels, mean 1.61"
+
+[[case.mask]]
+rect = [190, 100, 400, 20]
+reason = "editor_details_desc no longer mentions sign-in (ui-manager 18.3)"
+
+[[case.mask]]
+rect = [168, 290, 432, 180]
+reason = "1.18 moves the method row to the Authentication tab (ui-manager 18.2), so the gateway switch row follows the portal"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-name"
+window = "editor"
+ui = "editor-new-name"
+reference = "editor-new-name"
+
+[case.thresholds]
+pixels_percent = 2.1
+mean = 2.0
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 1.76 % of pixels, mean 1.62"
+
+[[case.mask]]
+rect = [190, 100, 400, 20]
+reason = "editor_details_desc no longer mentions sign-in (ui-manager 18.3)"
+
+[[case.mask]]
+rect = [186, 156, 396, 48]
+reason = "the re-shoot typed into the name field, which keeps the focus ring; the fixture does not focus it"
+
+[[case.mask]]
+rect = [168, 290, 432, 180]
+reason = "1.18 moves the method row to the Authentication tab (ui-manager 18.2), so the gateway switch row follows the portal"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-save-empty"
+window = "editor"
+ui = "editor-new-save-empty"
+reference = "editor-new-save-empty"
+
+[case.thresholds]
+pixels_percent = 2.3
+mean = 2.0
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 1.95 % of pixels, mean 1.70"
+
+[[case.mask]]
+rect = [190, 100, 400, 20]
+reason = "editor_details_desc no longer mentions sign-in (ui-manager 18.3)"
+
+[[case.mask]]
+rect = [168, 290, 432, 180]
+reason = "1.18 moves the method row to the Authentication tab (ui-manager 18.2), so the gateway switch row follows the portal"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auto"
+window = "editor"
+ui = "editor-auto"
+reference = "editor-auto"
+
+[case.thresholds]
+pixels_percent = 2.3
+mean = 2.0
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 1.90 % of pixels, mean 1.63"
+
+[[case.mask]]
+rect = [190, 100, 400, 20]
+reason = "editor_details_desc no longer mentions sign-in (ui-manager 18.3)"
+
+[[case.mask]]
+rect = [168, 290, 432, 180]
+reason = "1.18 moves the method row to the Authentication tab (ui-manager 18.2), so the gateway switch row follows the portal"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-card"
+window = "editor"
+ui = "editor-card"
+reference = "editor-card"
+
+[case.thresholds]
+pixels_percent = 2.7
+mean = 2.4
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.36 % of pixels, mean 2.02"
+
+[[case.mask]]
+rect = [190, 100, 400, 20]
+reason = "editor_details_desc no longer mentions sign-in (ui-manager 18.3)"
+
+[[case.mask]]
+rect = [168, 290, 432, 285]
+reason = "1.18 moves the method row and its block to the Authentication tab (ui-manager 18.2), so the gateway switch row follows the portal"
+
+[[case.mask]]
+rect = [556, 52, 44, 238]
+reason = "1.6.1's Details tab overflows with the method block, so its scrollbar narrows the fields; 2.0's Details fits"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-card-ask-both"
+window = "editor"
+ui = "editor-card-ask-both"
+reference = "editor-card-ask-both"
+
+[case.thresholds]
+pixels_percent = 2.8
+mean = 2.5
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.43 % of pixels, mean 2.11"
+
+[[case.mask]]
+rect = [190, 100, 400, 20]
+reason = "editor_details_desc no longer mentions sign-in (ui-manager 18.3)"
+
+[[case.mask]]
+rect = [168, 290, 432, 285]
+reason = "1.18 moves the method row and its block to the Authentication tab (ui-manager 18.2), so the gateway switch row follows the portal"
+
+[[case.mask]]
+rect = [556, 52, 44, 238]
+reason = "1.6.1's Details tab overflows with the method block, so its scrollbar narrows the fields; 2.0's Details fits"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-cert-file"
+window = "editor"
+ui = "editor-cert-file"
+reference = "editor-cert-file"
+
+[case.thresholds]
+pixels_percent = 2.6
+mean = 2.3
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.25 % of pixels, mean 1.93"
+
+[[case.mask]]
+rect = [190, 100, 400, 20]
+reason = "editor_details_desc no longer mentions sign-in (ui-manager 18.3)"
+
+[[case.mask]]
+rect = [168, 290, 432, 285]
+reason = "1.18 moves the method row and its block to the Authentication tab (ui-manager 18.2), so the gateway switch row follows the portal"
+
+[[case.mask]]
+rect = [556, 52, 44, 238]
+reason = "1.6.1's Details tab overflows with the method block, so its scrollbar narrows the fields; 2.0's Details fits"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-saml"
+window = "editor"
+ui = "editor-saml"
+reference = "editor-saml"
+
+[case.thresholds]
+pixels_percent = 2.9
+mean = 2.5
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.58 % of pixels, mean 2.15"
+
+[[case.mask]]
+rect = [190, 100, 400, 20]
+reason = "editor_details_desc no longer mentions sign-in (ui-manager 18.3)"
+
+[[case.mask]]
+rect = [168, 290, 432, 285]
+reason = "1.18 moves the method row and its block to the Authentication tab (ui-manager 18.2), so the gateway switch row follows the portal"
+
+[[case.mask]]
+rect = [556, 52, 44, 238]
+reason = "1.6.1's Details tab overflows with the method block, so its scrollbar narrows the fields; 2.0's Details fits"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-password"
+window = "editor"
+ui = "editor-new-password"
+reference = "editor-new-password"
+
+[case.thresholds]
+pixels_percent = 2.4
+mean = 2.3
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.08 % of pixels, mean 1.97"
+
+[[case.mask]]
+rect = [190, 100, 400, 20]
+reason = "editor_details_desc no longer mentions sign-in (ui-manager 18.3)"
+
+[[case.mask]]
+rect = [168, 290, 432, 285]
+reason = "1.18 moves the method row and its block to the Authentication tab (ui-manager 18.2), so the gateway switch row follows the portal"
+
+[[case.mask]]
+rect = [556, 52, 44, 238]
+reason = "1.6.1's Details tab overflows with the method block, so its scrollbar narrows the fields; 2.0's Details fits"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-detect-saml"
+window = "editor"
+ui = "editor-new-detect-saml"
+reference = "editor-new-detect-saml"
+
+[case.thresholds]
+pixels_percent = 2.8
+mean = 2.7
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.40 % of pixels, mean 2.31"
+
+[[case.mask]]
+rect = [190, 100, 400, 20]
+reason = "editor_details_desc no longer mentions sign-in (ui-manager 18.3)"
+
+[[case.mask]]
+rect = [168, 290, 432, 285]
+reason = "1.18 moves the method row and its block to the Authentication tab (ui-manager 18.2), so the gateway switch row follows the portal"
+
+[[case.mask]]
+rect = [556, 52, 44, 238]
+reason = "1.6.1's Details tab overflows with the method block, so its scrollbar narrows the fields; 2.0's Details fits"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-detect-saml-browser"
+window = "editor"
+ui = "editor-new-detect-saml-browser"
+reference = "editor-new-detect-saml-browser"
+
+[case.thresholds]
+pixels_percent = 2.8
+mean = 2.7
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.40 % of pixels, mean 2.31"
+
+[[case.mask]]
+rect = [190, 100, 400, 20]
+reason = "editor_details_desc no longer mentions sign-in (ui-manager 18.3)"
+
+[[case.mask]]
+rect = [168, 290, 432, 285]
+reason = "1.18 moves the method row and its block to the Authentication tab (ui-manager 18.2), so the gateway switch row follows the portal"
+
+[[case.mask]]
+rect = [556, 52, 44, 238]
+reason = "1.6.1's Details tab overflows with the method block, so its scrollbar narrows the fields; 2.0's Details fits"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-auth"
+window = "editor"
+ui = "editor-new-auth"
+reference = "editor-new-authentication"
+
+[case.thresholds]
+pixels_percent = 3.2
+mean = 3.3
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.90 % of pixels, mean 2.92"
+
+[[case.mask]]
+rect = [168, 100, 432, 475]
+reason = "1.18 brings the method row, its block and Remember sign-in to this tab and words its description for them (ui-manager 18.2, 18.3)"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-saml-auth"
+window = "editor"
+ui = "editor-saml-auth"
+reference = "editor-saml-authentication"
+
+[case.thresholds]
+pixels_percent = 3.3
+mean = 3.3
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.96 % of pixels, mean 2.94"
+
+[[case.mask]]
+rect = [168, 100, 432, 475]
+reason = "1.18 brings the method row, its block and Remember sign-in to this tab and words its description for them (ui-manager 18.2, 18.3)"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-connection"
+window = "editor"
+ui = "editor-new-connection"
+reference = "editor-new-connection"
+
+[case.thresholds]
+pixels_percent = 3.2
+mean = 3.0
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.88 % of pixels, mean 2.63"
+
+[[case.mask]]
+rect = [168, 130, 432, 445]
+reason = "1.18 adds the Gateway and Gateway address rows above the OS row, so every row below sits 156 px lower"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-connection-end"
+window = "editor"
+ui = "editor-new-connection-end"
+reference = "editor-new-connection-end"
+
+[case.thresholds]
+pixels_percent = 4.7
+mean = 3.6
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; the toggle rows and the DNS label sit 1 to 2 px higher; measured on lavapipe 2026-12-10: 4.38 % of pixels, mean 3.29"
+
+[[case.mask]]
+rect = [168, 52, 432, 222]
+reason = "1.18 adds Send HIP report and Extend sessions automatically after Disable DTLS, so the rows above No XML POST differ"
+
+[[case.mask]]
+rect = [186, 424, 324, 44]
+reason = "the DNS entry is monospace in 2.0 (M20)"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-dns"
+window = "editor"
+ui = "editor-new-dns"
+reference = "editor-new-dns"
+
+[case.thresholds]
+pixels_percent = 5.5
+mean = 4.2
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; the toggle rows and the DNS label sit 1 to 2 px higher; measured on lavapipe 2026-12-10: 5.11 % of pixels, mean 3.88"
+
+[[case.mask]]
+rect = [168, 52, 432, 140]
+reason = "1.18 adds Send HIP report and Extend sessions automatically after Disable DTLS, so the rows above No XML POST differ"
+
+[[case.mask]]
+rect = [186, 342, 324, 48]
+reason = "the DNS entry is monospace in 2.0 (M20), and the re-shoot typed into it, which keeps the focus ring"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-detect-saml-auth"
+window = "editor"
+ui = "editor-new-detect-saml-auth"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-auto"
+window = "editor"
+ui = "editor-auth-auto"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-portal-empty"
+window = "editor"
+ui = "editor-auth-portal-empty"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-detecting"
+window = "editor"
+ui = "editor-auth-detecting"
+phase_ms = 1000
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-probe-failed"
+window = "editor"
+ui = "editor-auth-probe-failed"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-cert-required"
+window = "editor"
+ui = "editor-auth-cert-required"
+phase_ms = 1000
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-card"
+window = "editor"
+ui = "editor-auth-card"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-card-end"
+window = "editor"
+ui = "editor-auth-card-end"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-card-expired"
+window = "editor"
+ui = "editor-auth-card-expired"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-card-missing"
+window = "editor"
+ui = "editor-auth-card-missing"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-card-ask-both"
+window = "editor"
+ui = "editor-auth-card-ask-both"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-cert-file"
+window = "editor"
+ui = "editor-auth-cert-file"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-saml"
+window = "editor"
+ui = "editor-auth-saml"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-password"
+window = "editor"
+ui = "editor-auth-password"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-auth-gateway"
+window = "editor"
+ui = "editor-auth-gateway"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-connection"
+window = "editor"
+ui = "editor-connection"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-connection-invalid"
+window = "editor"
+ui = "editor-connection-invalid"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-duplicate-name"
+window = "editor"
+ui = "editor-duplicate-name"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-unsaved"
+window = "editor"
+ui = "editor-unsaved"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-vault-error"
+window = "editor"
+ui = "editor-vault-error"
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-saving"
+window = "editor"
+ui = "editor-saving"
+phase_ms = 1000
+pending_review = true
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"

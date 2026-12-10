@@ -256,6 +256,17 @@ pub(crate) fn close(surface: Surface, window: &mut Window, cx: &mut App) {
   window.remove_window();
 }
 
+/// Closes the window that shows `surface` now, as its close button does, wherever [`show`] has put it
+/// since the action that closes it began.
+pub(crate) fn close_shown(surface: Surface, cx: &mut App) {
+  let Some(handle) = cx.global::<Windows>().0.get(&surface).and_then(|shown| shown.handle) else {
+    return;
+  };
+  if handle.update(cx, |_, window, cx| close(surface, window, cx)).is_err() {
+    tracing::info!("the {surface:?} window was gone when it was to close");
+  }
+}
+
 /// Tray Quit and closing the main window without a tray: disconnect first (core caps it at 3 s).
 pub(crate) fn quit(cx: &mut App) {
   let done = store::core(cx).quit();
