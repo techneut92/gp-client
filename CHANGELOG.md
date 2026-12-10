@@ -250,6 +250,23 @@ fork).
   shows the status, connects with an identity, disconnects and quits, in the
   language of the app. A left click opens the main window. Inside the Flatpak
   the tray works under the sandbox's bus rules, as in 1.6.1.
+- **Main window of GP Client 2.0.** The main window shows every screen of
+  1.6.1 in its look: setting up and unlocking the vault, the import from
+  gpgui, the backend install, the identity card and the connection status
+  with its prompts. A connection in progress shows the step it is on, a
+  session the gateway ended shows a neutral "Session ended" instead of an
+  error, and an identity whose VPNC script was refused says so on its card.
+  The gateway picker lists "Automatic" first and shows how fast each gateway
+  answers. A connected session shows its details (tunnel, DNS, routes and
+  traffic) and can be extended from the window; it says so when the backend
+  listed fewer routes than are in use. The MFA prompt shows the gateway's
+  message in full, takes a free text answer and sends it once per prompt.
+  "Always use this gateway" cannot be ticked for "Automatic", which keeps no
+  gateway. The backend install screen lists the steps for the detected system
+  type, and Re-check reads the backend again. When the backend is newer than
+  GP Client, the window offers the app update. An install, an update, a sent
+  MFA answer and a Re-check carry on in a window that is opened again. A
+  prompt opens the main window when it is closed.
 
 ### Changed
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its
@@ -388,6 +405,24 @@ fork).
   that holds none it says "No identities yet" instead of asking to unlock the
   app, and identity names with an underscore show in full instead of
   underlining the next letter.
+- **Disconnecting no longer looks like connecting.** 1.6.1 showed
+  "Connecting" and a Cancel button while a connection closed; the main window
+  now says it is disconnecting, and its button is disabled until it is done.
+- **The status pill and the connection steps follow the app language.** In
+  1.6.1 the pill and the step lines in the footer stayed English in Dutch and
+  Frisian.
+- **"Session expires" shows the time left alone,** such as "11h 59m",
+  instead of "expires in 11h 59m".
+- **A refused connect says why.** 1.6.1 showed only "Error" in the footer and
+  dropped the message; the footer now shows the failure's detail.
+- **"Add identity" on the empty card is as wide as its label,** as the 1.6.1
+  style meant it to be, instead of the full width of the card.
+- **The connected time counts from the start of the tunnel,** not from when
+  the window first saw the connection.
+- **The smart-card chips are read again after a PIN prompt, once connected
+  and when the window opens,** so a certificate's expiry and a token that was
+  inserted meanwhile are current. 1.6.1 read them only when an identity was
+  picked, the vault unlocked or the identities changed.
 
 ### Security
 - **A second start talks only to a GP Client of the same user.** Before it

@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use super::icons::{self, Icon};
-use super::{Handler, focus_handle, focus_ring, keyboard_focused, tooltip};
+use super::{Handler, Mark as _, focus_handle, focus_ring, keyboard_focused, tooltip};
 use crate::theme::tokens::*;
 use crate::theme::{gradient, motion, shadow};
 
@@ -81,7 +81,7 @@ impl RenderOnce for Switch {
       .track_focus(&focus)
       .disabled(self.disabled)
       .accessibility_label(self.label)
-      .debug_selector(move || selector)
+      .mark(selector)
       .relative()
       .flex_none()
       .w(px(WIDTH))
@@ -263,7 +263,7 @@ impl RenderOnce for OptinRow {
       let ring = keyboard_focused(&focus, window);
       BaseButton::new(id)
         .track_focus(&focus)
-        .debug_selector(move || info_selector)
+        .mark(info_selector)
         .accessibility_label(about.clone())
         .relative()
         .size(px(16.))
@@ -290,7 +290,7 @@ impl RenderOnce for OptinRow {
       .when(on, |this| {
         this.child(div().mr(px(5.)).child(icons::icon(Icon::Check, 13., 2.6, GREEN)))
       })
-      .child(self.help);
+      .child(div().flex_1().min_w_0().child(self.help));
     div()
       .w_full()
       .flex()
@@ -346,6 +346,7 @@ fn in_faded_row(switch: Switch, row_disabled: bool) -> Switch {
 pub struct CheckRow {
   id: ElementId,
   checked: bool,
+  disabled: bool,
   label: SharedString,
   on_toggle: Option<OnToggle>,
 }
@@ -355,9 +356,16 @@ impl CheckRow {
     Self {
       id: id.into(),
       checked,
+      disabled: false,
       label: label.into(),
       on_toggle: None,
     }
+  }
+
+  /// Faded like a disabled switch, and it does not toggle.
+  pub fn disabled(mut self, disabled: bool) -> Self {
+    self.disabled = disabled;
+    self
   }
 
   pub fn on_toggle(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
@@ -369,7 +377,8 @@ impl CheckRow {
 impl RenderOnce for CheckRow {
   fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
     let focus = focus_handle(&self.id, window, cx);
-    let ring = keyboard_focused(&focus, window);
+    let disabled = self.disabled;
+    let ring = !disabled && keyboard_focused(&focus, window);
     let checked = self.checked;
     let selector = format!("check-{}", self.id);
     let box_ = div()
@@ -390,8 +399,9 @@ impl RenderOnce for CheckRow {
       });
     BaseButton::new(self.id)
       .track_focus(&focus)
+      .disabled(disabled)
       .accessibility_label(self.label.clone())
-      .debug_selector(move || selector)
+      .mark(selector)
       .relative()
       .w_full()
       .justify_start()
@@ -401,9 +411,11 @@ impl RenderOnce for CheckRow {
       .rounded(px(8.))
       .text_size(px(12.5))
       .text_color(if checked { TEXT_SOFT } else { MUTED })
-      .cursor_pointer()
-      .hover(|s| s.text_color(TEXT_SOFT))
-      .when_some(self.on_toggle, |this, on_toggle| {
+      .when(disabled, |this| this.opacity(0.5).cursor_not_allowed())
+      .when(!disabled, |this| {
+        this.cursor_pointer().hover(|s| s.text_color(TEXT_SOFT))
+      })
+      .when_some(self.on_toggle.filter(|_| !disabled), |this, on_toggle| {
         this.on_click(move |_, window, cx| on_toggle(!checked, window, cx))
       })
       .child(box_)

@@ -178,7 +178,6 @@ pub(crate) fn status(conn: &ConnSnapshot) -> &'static str {
 }
 
 /// The footer progress line (1.5, 1.18).
-#[cfg_attr(not(test), expect(dead_code, reason = "the footer of the main window (A2) calls it"))]
 pub(crate) fn progress(step: &Step) -> SharedString {
   match step {
     Step::ContactingService => progress_service().into(),
@@ -250,7 +249,6 @@ pub(crate) fn failure(kind: &FailureKind) -> SharedString {
 }
 
 /// The sub-line of a dropped connection: the attempts when it retried, else the failure, else none.
-#[cfg_attr(not(test), expect(dead_code, reason = "the status hero (A2) calls it"))]
 pub(crate) fn dropped_sub(retries: u32, failure_kind: Option<&FailureKind>) -> Option<SharedString> {
   if retries > 0 {
     Some(main_sub_dropped(retries).into())
@@ -350,10 +348,6 @@ pub(crate) fn sso_strings() -> SsoStrings {
   }
 }
 
-#[cfg_attr(
-  not(test),
-  expect(dead_code, reason = "the lock and setup screens (A2) and the editor (A3) call it")
-)]
 pub(crate) fn vault_error(error: &VaultError) -> &'static str {
   match error {
     VaultError::WrongPin => vault_err_wrong_pin(),
@@ -374,7 +368,6 @@ pub(crate) fn config_error(error: &ConfigError) -> &'static str {
   }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the import screen (A2) calls it"))]
 pub(crate) fn import_error(error: &ImportError) -> &'static str {
   match error {
     ImportError::Import { .. } => migrate_err_import(),
@@ -394,7 +387,6 @@ pub(crate) fn update_check_error(error: UpdateCheckError) -> &'static str {
 }
 
 /// A backend install outcome on the backend screen. `Failed` shows its `detail` on the next line.
-#[cfg_attr(not(test), expect(dead_code, reason = "the backend screen (A2) calls it"))]
 pub(crate) fn install_outcome_main(outcome: &InstallOutcome) -> &'static str {
   match outcome {
     InstallOutcome::Installed { reboot: false } => main_install_done(),
@@ -419,7 +411,6 @@ pub(crate) fn install_outcome_settings(outcome: &InstallOutcome, version: &str) 
   }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "settings (A4) calls it"))]
 pub(crate) fn self_update_outcome(outcome: &SelfUpdateOutcome) -> String {
   match outcome {
     SelfUpdateOutcome::Installed => settings_updated().to_owned(),
@@ -429,7 +420,6 @@ pub(crate) fn self_update_outcome(outcome: &SelfUpdateOutcome) -> String {
   }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the backend screen (A2) calls it"))]
 pub(crate) fn install_kind(kind: InstallKind) -> &'static str {
   match kind {
     InstallKind::RpmOstree => install_kind_rpm_ostree(),
@@ -441,7 +431,6 @@ pub(crate) fn install_kind(kind: InstallKind) -> &'static str {
   }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the backend screen (A2) calls it"))]
 pub(crate) fn install_step(action: StepAction) -> &'static str {
   match action {
     StepAction::Download => install_step_download(),
@@ -454,7 +443,6 @@ pub(crate) fn install_step(action: StepAction) -> &'static str {
   }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the backend screen (A2) calls it"))]
 pub(crate) fn install_note(kind: InstallKind) -> &'static str {
   match kind {
     InstallKind::RpmOstree => install_note_reboot(),

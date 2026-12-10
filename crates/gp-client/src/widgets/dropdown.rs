@@ -21,9 +21,9 @@ use gpui_kit::{
 use super::field::{self, Field, FieldState};
 use super::icons::{self, Icon};
 use super::scroll::ScrollArea;
-use super::{focus_ring, halo, keyboard_focused, menu};
+use super::{Mark as _, focus_ring, halo, keyboard_focused, menu};
 use crate::theme::tokens::*;
-use crate::theme::{gradient, motion, shadow};
+use crate::theme::{control_line_height, gradient, motion, shadow};
 
 /// One option: what it stands for, its label, an optional sub-line and, in the identity and
 /// certificate pickers, its icon.
@@ -438,7 +438,7 @@ impl RenderOnce for Dropdown {
     let trigger = BaseButton::new(self.id.clone())
       .track_focus(&trigger_focus)
       .disabled(disabled)
-      .debug_selector(move || selector)
+      .mark(selector)
       .when(!open && !disabled, |this| {
         this
           .key_context(menu::TRIGGER_CONTEXT)
@@ -549,7 +549,7 @@ impl Dropdown {
               Arc::new(self.id.clone()),
               format!("option-{index}").into(),
             ))
-            .debug_selector(move || selector)
+            .mark(selector)
             .relative()
             .flex_none()
             .w_full()
@@ -654,11 +654,19 @@ fn select_row(
           div()
             .truncate()
             .text_size(px(13.))
+            .line_height(control_line_height(13.))
             .text_color(MENU_OPTION_TEXT)
             .child(choice.label.clone()),
         )
         .when_some(choice.sub.clone(), |this, sub| {
-          this.child(div().truncate().text_size(px(11.)).text_color(TEXT_HELP).child(sub))
+          this.child(
+            div()
+              .truncate()
+              .text_size(px(11.))
+              .line_height(control_line_height(11.))
+              .text_color(TEXT_HELP)
+              .child(sub),
+          )
         }),
     )
     .when(chosen, |this| this.child(check(14.)))
@@ -701,6 +709,7 @@ fn identity_row(
           div()
             .truncate()
             .text_size(px(13.))
+            .line_height(control_line_height(13.))
             .font_weight(W560)
             .child(choice.label.clone()),
         )
@@ -710,6 +719,7 @@ fn identity_row(
               .mt(px(1.))
               .truncate()
               .text_size(px(11.))
+              .line_height(control_line_height(11.))
               .text_color(FAINT)
               .child(sub),
           )
@@ -738,6 +748,7 @@ fn certificate_row(
           div()
             .truncate()
             .text_size(px(12.5))
+            .line_height(control_line_height(12.5))
             .font_weight(W600)
             .text_color(TEXT)
             .child(choice.label.clone()),
@@ -748,6 +759,7 @@ fn certificate_row(
               .mt(px(1.))
               .truncate()
               .text_size(px(11.))
+              .line_height(control_line_height(11.))
               .text_color(MUTED)
               .child(sub),
           )

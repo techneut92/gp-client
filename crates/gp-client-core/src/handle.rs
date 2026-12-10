@@ -300,6 +300,15 @@ impl Sent {
   pub fn try_next(&mut self) -> Option<&'static str> {
     self.commands.try_recv().ok().map(|command| command.name())
   }
+
+  /// Like [`Sent::try_next`], followed by what sets two commands of one method apart and is no secret:
+  /// the kind of an answer, its gateway, and the flag of `set_details_open`.
+  pub fn try_next_detail(&mut self) -> Option<String> {
+    self.commands.try_recv().ok().map(|command| match command.detail() {
+      Some(detail) => format!("{} {detail}", command.name()),
+      None => command.name().to_owned(),
+    })
+  }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -324,6 +333,22 @@ impl CoreHandle {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Command {
+  fn detail(&self) -> Option<String> {
+    match self {
+      Command::Session(SessionCommand::Answer(answer)) => Some(match answer {
+        ChallengeAnswer::Pin { .. } => "pin".into(),
+        ChallengeAnswer::Mfa { .. } => "mfa".into(),
+        ChallengeAnswer::Gateway { address, always, .. } => format!("gateway {address} always={always}"),
+        ChallengeAnswer::GatewayAuto { .. } => "gateway_auto".into(),
+        ChallengeAnswer::GatewayPassword { .. } => "gateway_password".into(),
+        ChallengeAnswer::PastedCallback(_) => "pasted_callback".into(),
+        ChallengeAnswer::Cancel => "cancel".into(),
+      }),
+      Command::Session(SessionCommand::SetDetailsOpen(open)) => Some(open.to_string()),
+      _ => None,
+    }
+  }
+
   fn name(&self) -> &'static str {
     match self {
       Command::Store(c) => match c {
@@ -441,5 +466,24 @@ mod tests {
     }
     assert!(core.pkcs11_modules().iter().all(|m| std::path::Path::new(m).exists()));
     assert_eq!(sent.try_next(), None);
+  }
+
+  #[test]
+  fn the_detail_tells_answers_and_the_details_flag_apart() {
+    let (_, conn) = watch::channel(ConnSnapshot::default());
+    let (_, app) = watch::channel(AppSnapshot::default());
+    let (core, mut sent) = CoreHandle::unserved(conn, app);
+    core.answer(ChallengeAnswer::GatewayAuto { prompt_id: 1 });
+    core.answer(ChallengeAnswer::Gateway {
+      prompt_id: 1,
+      address: "gw".into(),
+      always: true,
+    });
+    core.set_details_open(false);
+    core.disconnect();
+    assert_eq!(sent.try_next_detail().as_deref(), Some("answer gateway_auto"));
+    assert_eq!(sent.try_next_detail().as_deref(), Some("answer gateway gw always=true"));
+    assert_eq!(sent.try_next_detail().as_deref(), Some("set_details_open false"));
+    assert_eq!(sent.try_next_detail().as_deref(), Some("disconnect"));
   }
 }

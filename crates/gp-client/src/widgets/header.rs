@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use super::icons::{self, Art, Icon};
-use super::{Handler, focus_handle, focus_ring, keyboard_focused, tooltip};
+use super::{Handler, Mark as _, focus_handle, focus_ring, keyboard_focused, tooltip};
 use crate::theme::tokens::*;
 use crate::theme::{gradient, motion, shadow};
 
@@ -264,7 +264,7 @@ impl RenderOnce for WindowButton {
     BaseButton::new(self.id)
       .track_focus(&focus)
       .accessibility_label(self.tooltip.clone())
-      .debug_selector(move || selector)
+      .mark(selector)
       .group(group.clone())
       .relative()
       .size(px(30.))

@@ -42,6 +42,52 @@ use crate::theme::tokens::{FOCUS_BORDER, RING_ACCENT};
 /// A callback without an argument: a click, a pick, a submit.
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// A `debug_selector` that the capture runner can also click when it stages a case (design 7.5):
+/// tests find the element by it, and the capture build records where the element was laid out.
+pub trait Mark: InteractiveElement + ParentElement + Sized {
+  fn mark(self, name: impl Into<String>) -> Self {
+    let name = name.into();
+    #[cfg(feature = "capture")]
+    let this = {
+      use gpui_kit::base::ElementExt as _;
+      let name = name.clone();
+      self.on_prepaint(move |bounds, _, _| marks::record(name, bounds))
+    };
+    #[cfg(not(feature = "capture"))]
+    let this = self;
+    this.debug_selector(move || name)
+  }
+}
+
+impl<E: InteractiveElement + ParentElement> Mark for E {}
+
+/// The bounds of every marked element in the last frame drawn, for the capture runner.
+#[cfg(feature = "capture")]
+pub mod marks {
+  use std::cell::RefCell;
+  use std::collections::HashMap;
+
+  use gpui_kit::{Bounds, Pixels};
+
+  thread_local! {
+    static MARKS: RefCell<HashMap<String, Bounds<Pixels>>> = RefCell::new(HashMap::new());
+  }
+
+  pub(super) fn record(name: String, bounds: Bounds<Pixels>) {
+    MARKS.with_borrow_mut(|marks| marks.insert(name, bounds));
+  }
+
+  #[expect(dead_code, reason = "the capture runner reads the marks")]
+  pub fn clear() {
+    MARKS.with_borrow_mut(HashMap::clear);
+  }
+
+  #[expect(dead_code, reason = "the capture runner reads the marks")]
+  pub fn get(name: &str) -> Option<Bounds<Pixels>> {
+    MARKS.with_borrow(|marks| marks.get(name).copied())
+  }
+}
+
 /// Binds the widgets' keys. Call once after `gpui_kit::init`, whose bindings these must follow.
 pub fn init(cx: &mut App) {
   menu::init(cx);

@@ -251,7 +251,6 @@ fn closing(surface: Surface, cx: &mut App) {
 }
 
 /// The header's close button.
-#[expect(dead_code, reason = "the window headers of A2 to A4 call it")]
 pub(crate) fn close(surface: Surface, window: &mut Window, cx: &mut App) {
   closing(surface, cx);
   window.remove_window();

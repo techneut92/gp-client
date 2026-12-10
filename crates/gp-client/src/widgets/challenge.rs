@@ -14,7 +14,7 @@ use gpui_kit::{
 
 use super::icons::{self, Icon};
 use super::scroll::ScrollArea;
-use super::{Handler, focus_handle, focus_ring, keyboard_focused, menu, rail};
+use super::{Handler, Mark as _, focus_handle, focus_ring, keyboard_focused, menu, rail};
 use crate::theme::tokens::*;
 use crate::theme::{motion, shadow};
 
@@ -25,6 +25,7 @@ pub struct ChallengeCard {
   icon: Icon,
   title: SharedString,
   sub: Option<SharedString>,
+  wrap_sub: bool,
   children: Vec<AnyElement>,
 }
 
@@ -36,12 +37,19 @@ impl ChallengeCard {
       icon,
       title: title.into(),
       sub: None,
+      wrap_sub: false,
       children: Vec::new(),
     }
   }
 
   pub fn sub(mut self, sub: impl Into<SharedString>) -> Self {
     self.sub = Some(sub.into());
+    self
+  }
+
+  /// The sub-line wraps instead of ending in an ellipsis: a gateway's MFA message (5.1).
+  pub fn wrap_sub(mut self) -> Self {
+    self.wrap_sub = true;
     self
   }
 }
@@ -59,6 +67,7 @@ pub fn fade(t: f32) -> (f32, f32) {
 
 impl RenderOnce for ChallengeCard {
   fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    let wrap = self.wrap_sub;
     let head = div()
       .flex()
       .items_center()
@@ -77,6 +86,7 @@ impl RenderOnce for ChallengeCard {
       .child(
         div()
           .min_w_0()
+          .when(wrap, |this| this.flex_1())
           .child(
             div()
               .text_size(px(14.))
@@ -88,7 +98,7 @@ impl RenderOnce for ChallengeCard {
             this.child(
               div()
                 .mt(px(2.))
-                .truncate()
+                .when(!wrap, |this| this.truncate())
                 .text_size(px(11.5))
                 .text_color(TEXT_PILL)
                 .child(sub),
@@ -192,7 +202,7 @@ impl RenderOnce for Link {
     let selector = format!("link-{}", self.id);
     BaseButton::new(self.id)
       .track_focus(&focus)
-      .debug_selector(move || selector)
+      .mark(selector)
       .relative()
       .rounded(px(4.))
       .text_size(px(12.))
@@ -352,7 +362,7 @@ impl RenderOnce for GatewayList {
           .track_focus(&focus)
           .tab_stop(tab_stop.as_ref() == Some(&row.value))
           .accessibility_label(row.name.clone())
-          .debug_selector(move || selector)
+          .mark(selector)
           .relative()
           .flex_none()
           .w_full()

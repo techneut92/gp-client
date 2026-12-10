@@ -498,6 +498,8 @@ fn capture_dir() -> PathBuf {
 fn capture_command() -> Command {
   let mut command = Command::new(env!("CARGO_BIN_EXE_capture"));
   command.env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
+  // The English cases show the system language, as the 1.6.1 reshoot did.
+  command.env("LANGUAGE", "en");
   let vulkan_chosen = std::env::var_os("VK_ICD_FILENAMES").is_some();
   for (var, path) in SOFTWARE_DRIVERS {
     let chosen = std::env::var_os(var).is_some() || (var == "VK_DRIVER_FILES" && vulkan_chosen);
