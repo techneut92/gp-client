@@ -372,6 +372,7 @@ mod fixtures {
 
   use anyhow::{Context as _, Result, bail};
   use gp_client_core::CertInfo;
+  use gp_client_core::config::ConfigError;
   use gp_client_core::identity::AuthMethod;
   use gp_client_core::protocol::{
     ConnectedInfo, DisconnectReason, Extension, Failure, FailureKind, Gateway, SessionInfo, SessionWarning, SignInUse,
@@ -381,10 +382,14 @@ mod fixtures {
     AppSnapshot, Challenge, ConnSnapshot, GatewayRow, GatewaySignInPrompt, HandlerStatus, IdentitySummary, Latency,
     Phase, SmartCardRef, Step,
   };
-  use gp_client_core::system::{BackendGate, BackendInfo, InstallKind, Release, RunningAs};
+  use gp_client_core::system::{
+    APP_VERSION, BackendGate, BackendInfo, FlatpakInstall, FlatpakOrigin, FlatpakScope, InstallKind, InstallOutcome,
+    Release, RunningAs, SelfUpdateOutcome, UpdateCheckError,
+  };
   use gp_client_core::vault::VaultError;
+  use gpui_kit::{point, px};
 
-  use crate::store::{MainRoute, UiState};
+  use crate::store::{MainRoute, SettingsTab, UiState, UpdateRun, UpdateStep};
 
   /// How long the connected fixtures have been up: `Connected · 00:12:34`.
   const UP_SECS: u64 = 754;
@@ -488,6 +493,52 @@ mod fixtures {
       skipped: Vec::new(),
       sign_in: SignInUse::Interactive,
     }
+  }
+
+  /// The re-shoot's fixture vault (reshoot.toml), in its order.
+  fn vault_1_6_1() -> Vec<IdentitySummary> {
+    [
+      ("Auto detect", AuthMethod::Auto),
+      ("Card stored", AuthMethod::SmartCard),
+      ("Card ask PIN", AuthMethod::SmartCard),
+      ("Card ask cert", AuthMethod::SmartCard),
+      ("Card ask both", AuthMethod::SmartCard),
+      ("Cert file", AuthMethod::CertFile),
+      ("SAML browser", AuthMethod::Saml),
+      ("Password", AuthMethod::Password),
+    ]
+    .into_iter()
+    .map(|(name, method)| identity(name, method))
+    .collect()
+  }
+
+  fn release(version: &str) -> Release {
+    Release {
+      version: version.into(),
+      url: format!("https://github.com/techneut92/gp-client/releases/tag/v{version}"),
+    }
+  }
+
+  /// Settings as the re-shoot saw them, on a 2.0 host: a bundle Flatpak on the GNOME 50 runtime, the
+  /// backend 1.7.0 running, both up to date.
+  fn settings(app: &mut AppSnapshot) {
+    app.identities = vault_1_6_1();
+    app.config.selected_identity = Some("Auto detect".into());
+    app.system.backend = Some(BackendInfo {
+      version: "1.7.0 (abcdef123)".into(),
+      protocol: (5, 6),
+    });
+    app.system.install_kind = Some(InstallKind::RpmOstree);
+    app.system.os_name = Some("Fedora Linux 44 (Workstation Edition)".into());
+    app.system.running_as = Some(RunningAs::Flatpak(FlatpakInstall {
+      origin: FlatpakOrigin::Bundle,
+      scope: Some(FlatpakScope::User),
+      branch: Some("stable".into()),
+      runtime: Some("GNOME Platform 50".into()),
+    }));
+    app.updates.app = Some(Ok(release(APP_VERSION)));
+    app.updates.backend = Some(Ok(release("1.7.0")));
+    app.updates.backend_known = Some(release("1.7.0"));
   }
 
   /// `now` is Unix seconds at the capture, so clocks and countdowns show fixed values.
@@ -718,6 +769,80 @@ mod fixtures {
         app.identities.clear();
       }
       "backend-missing" => app.system.gate = Some(BackendGate::Missing),
+      "settings" => settings(&mut app),
+      "settings-deleted" => {
+        settings(&mut app);
+        app.identities.remove(0);
+      }
+      "settings-renamed" => {
+        settings(&mut app);
+        let mut renamed = app.identities.remove(0);
+        renamed.name = "Auto detect EU".into();
+        app.identities.push(renamed);
+      }
+      "settings-locked" => {
+        settings(&mut app);
+        app.vault.unlocked = false;
+        app.identities.clear();
+      }
+      "settings-empty" => {
+        settings(&mut app);
+        app.identities.clear();
+      }
+      "settings-no-keyring" => {
+        settings(&mut app);
+        app.keyring_available = false;
+      }
+      "settings-config-unreadable" => {
+        settings(&mut app);
+        app.config_unreadable = true;
+      }
+      "settings-update" => {
+        settings(&mut app);
+        app.updates.app = Some(Ok(release("2.1.0")));
+        app.updates.backend = Some(Ok(release("1.7.1")));
+        app.updates.backend_known = Some(release("1.7.1"));
+      }
+      "settings-flathub" => {
+        settings(&mut app);
+        app.updates.app = Some(Ok(release("2.1.0")));
+        if let Some(RunningAs::Flatpak(install)) = &mut app.system.running_as {
+          install.origin = FlatpakOrigin::Flathub;
+        }
+      }
+      "settings-check-failed" => {
+        settings(&mut app);
+        app.updates.app = Some(Err(UpdateCheckError::Unreachable));
+        app.updates.backend = Some(Err(UpdateCheckError::Unreachable));
+      }
+      "settings-checking" => {
+        settings(&mut app);
+        app.updates.checking = true;
+      }
+      "settings-backend-missing" => {
+        settings(&mut app);
+        app.system.gate = Some(BackendGate::Missing);
+        app.system.backend = None;
+      }
+      "settings-native" => {
+        settings(&mut app);
+        app.system.running_as = Some(RunningAs::Package { from_repository: true });
+        app.system.install_kind = Some(InstallKind::Dnf);
+      }
+      "settings-native-update" => {
+        settings(&mut app);
+        app.system.running_as = Some(RunningAs::Package { from_repository: false });
+        app.system.install_kind = Some(InstallKind::Dnf);
+        app.updates.app = Some(Ok(release("2.1.0")));
+      }
+      "settings-no-installer" => {
+        settings(&mut app);
+        app.system.running_as = Some(RunningAs::Source);
+        app.system.install_kind = None;
+        app.system.os_name = Some("NixOS 26.05 (Xantusia)".into());
+        app.updates.backend = Some(Ok(release("1.7.1")));
+        app.updates.backend_known = Some(release("1.7.1"));
+      }
       _ => return main_app(name),
     }
     Ok(app)
@@ -783,6 +908,27 @@ mod fixtures {
     Ok(app)
   }
 
+  fn settings_tab(tab: SettingsTab) -> UiState {
+    UiState {
+      settings_tab: tab,
+      ..UiState::default()
+    }
+  }
+
+  /// About during or after "Update all" of backend 1.7.1 and GP Client 2.1.0 (fixture `settings-update`).
+  fn settings_run(change: impl FnOnce(&mut UpdateRun)) -> UiState {
+    let mut run = UpdateRun::start(true, true, "1.7.1".into(), "2.1.0".into());
+    change(&mut run);
+    settings_ran(run)
+  }
+
+  fn settings_ran(run: UpdateRun) -> UiState {
+    UiState {
+      settings_update: run,
+      ..settings_tab(SettingsTab::About)
+    }
+  }
+
   pub(crate) fn ui(name: &str) -> Result<UiState> {
     Ok(match name {
       "default" => UiState::default(),
@@ -801,6 +947,59 @@ mod fixtures {
         ui.vault.error = Some(VaultError::WrongPin);
         ui
       }
+      "settings-identities" => settings_tab(SettingsTab::Identities),
+      "settings-general" => settings_tab(SettingsTab::General),
+      "settings-support" => settings_tab(SettingsTab::Support),
+      "settings-about" => settings_tab(SettingsTab::About),
+      "settings-identities-end" => {
+        let mut ui = settings_tab(SettingsTab::Identities);
+        ui.settings_scroll
+          .insert(SettingsTab::Identities, point(px(0.), px(-100_000.)));
+        ui
+      }
+      "settings-about-end" => {
+        let mut ui = settings_tab(SettingsTab::About);
+        ui.settings_scroll
+          .insert(SettingsTab::About, point(px(0.), px(-100_000.)));
+        ui
+      }
+      "settings-update-backend-running" => settings_run(|run| run.backend = UpdateStep::Running(12)),
+      "settings-update-app-running" => settings_run(|run| {
+        run.backend_finished(InstallOutcome::RestartPending);
+        run.app = UpdateStep::Running(5);
+      }),
+      "settings-update-restart" => settings_run(|run| {
+        run.backend_finished(InstallOutcome::RestartPending);
+        run.app_finished(SelfUpdateOutcome::Installed);
+      }),
+      "settings-update-reboot" => settings_run(|run| {
+        run.backend_finished(InstallOutcome::Installed { reboot: true });
+        run.app_finished(SelfUpdateOutcome::Installed);
+      }),
+      "settings-update-backend-failed" => settings_run(|run| {
+        run.backend_finished(InstallOutcome::Failed {
+          detail: "Could not depsolve transaction: globalprotect-openconnect-dw-1.7.1 requires openconnect".into(),
+        });
+      }),
+      "settings-update-app-failed" => settings_run(|run| {
+        run.backend_finished(InstallOutcome::Installed { reboot: false });
+        run.app_finished(SelfUpdateOutcome::ChecksumMismatch);
+      }),
+      "settings-update-opened" => {
+        let mut run = UpdateRun::start(false, true, String::new(), "2.1.0".into());
+        run.app_finished(SelfUpdateOutcome::OpenedReleasePage);
+        settings_ran(run)
+      }
+      "settings-general-save-error" => UiState {
+        settings_save_error: Some(ConfigError::Autostart {
+          detail: "Permission denied (os error 13)".into(),
+        }),
+        ..settings_tab(SettingsTab::General)
+      },
+      "settings-general-saved" => UiState {
+        settings_saved: true,
+        ..settings_tab(SettingsTab::General)
+      },
       _ => crate::views::editor::fixtures::ui(name).with_context(|| format!("no UiState fixture {name:?}"))?,
     })
   }

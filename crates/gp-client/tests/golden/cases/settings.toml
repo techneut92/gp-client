@@ -1,0 +1,363 @@
+# The settings window (A4), 560x620. The `settings` app fixture is the re-shoot's: its fixture vault
+# of eight identities on vpn.example.com, a bundle Flatpak on GNOME Platform 50, the backend 1.7.0
+# running and both lookups up to date. The `settings-*` ui fixtures pick the tab; the
+# `settings-update-*` ones stage "Update all" of backend 1.7.1 and GP Client 2.1.0 on About.
+#
+# Cases with a `reference` compare with the 1.6.1 re-shoot (reshoot.toml). The others are 2.0
+# surfaces or states the re-shoot could not reach: each stays pending_review until the owner has
+# reviewed its capture, committed it as tests/golden/v2/settings/<name>.png and removed the flag.
+# Every tab scrolls inside the pane right of the rail, so text cut at its edges is accepted.
+
+[[case]]
+name = "settings-identities"
+window = "settings"
+app = "settings"
+ui = "settings-identities"
+reference = "settings-identities"
+
+[case.thresholds]
+pixels_percent = 3.0
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; measured on lavapipe 2026-12-10: 2.51 % of pixels, mean 1.60"
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-deleted"
+window = "settings"
+app = "settings-deleted"
+ui = "settings-identities"
+reference = "settings-deleted"
+
+[case.thresholds]
+pixels_percent = 3.0
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; measured on lavapipe 2026-12-10: 2.54 % of pixels, mean 1.61"
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-renamed"
+window = "settings"
+app = "settings-renamed"
+ui = "settings-identities-end"
+reference = "settings-renamed"
+
+[case.thresholds]
+pixels_percent = 3.2
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; measured on lavapipe 2026-12-10: 2.71 % of pixels, mean 1.56"
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-general"
+window = "settings"
+app = "settings"
+ui = "settings-general"
+reference = "settings-general"
+
+[case.thresholds]
+pixels_percent = 6.0
+mean = 4.5
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; measured on lavapipe 2026-12-10: 5.30 % of pixels, mean 4.05; the two-line rows are 1 px taller each, so the rows below them sit up to 3 px lower"
+
+[[case.mask]]
+rect = [350, 298, 140, 42]
+reason = "the capture pins the locale in the config, so the trigger reads English where the re-shoot's config had none"
+
+[[case.mask]]
+rect = [190, 236, 290, 36]
+reason = "the first line of the Start minimized description fills its 281 px box within a pixel; GPUI wraps one word earlier"
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-support"
+window = "settings"
+app = "settings"
+ui = "settings-support"
+reference = "settings-support"
+
+[case.thresholds]
+pixels_percent = 4.0
+mean = 3.5
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; measured on lavapipe 2026-12-10: 3.58 % of pixels, mean 2.96; GPUI also spreads the 135 degree card gradients differently"
+
+[[case.mask]]
+rect = [283, 416, 154, 160]
+reason = "S19: the Revolut QR code keeps its aspect; 1.6.1 stretched it into the 150 px box"
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about"
+window = "settings"
+app = "settings"
+ui = "settings-about"
+reference = "settings-about"
+
+[case.thresholds]
+pixels_percent = 3.0
+mean = 2.5
+reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; measured on lavapipe 2026-12-10: 2.75 % of pixels, mean 2.02"
+
+[[case.mask]]
+rect = [249, 180, 120, 16]
+reason = "the hero shows v2.0.0 where the re-shoot shows v1.6.1"
+
+[[case.mask]]
+rect = [251, 253, 80, 16]
+reason = "the app row shows v2.0.0 where the re-shoot shows v1.6.1"
+
+[[case.mask]]
+rect = [251, 319, 120, 16]
+reason = "the backend row shows the version 1.7.0 reports; 1.6.1 read none from 1.6.0 and showed installed"
+
+[[case.mask]]
+rect = [440, 473, 75, 18]
+reason = "the app version in the details is v2.0.0"
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-identities-locked"
+window = "settings"
+app = "settings-locked"
+ui = "settings-identities"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-identities-empty"
+window = "settings"
+app = "settings-empty"
+ui = "settings-identities"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-general-no-keyring"
+window = "settings"
+app = "settings-no-keyring"
+ui = "settings-general"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-general-config-unreadable"
+window = "settings"
+app = "settings-config-unreadable"
+ui = "settings-general"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-update"
+window = "settings"
+app = "settings-update"
+ui = "settings-about"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-checking"
+window = "settings"
+app = "settings-checking"
+ui = "settings-about"
+phase_ms = 350
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-check-failed"
+window = "settings"
+app = "settings-check-failed"
+ui = "settings-about"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-backend-missing"
+window = "settings"
+app = "settings-backend-missing"
+ui = "settings-about"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-flathub"
+window = "settings"
+app = "settings-flathub"
+ui = "settings-about"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-native"
+window = "settings"
+app = "settings-native"
+ui = "settings-about-end"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-end"
+window = "settings"
+app = "settings"
+ui = "settings-about-end"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-update-backend-running"
+window = "settings"
+app = "settings-update"
+ui = "settings-update-backend-running"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-update-app-running"
+window = "settings"
+app = "settings-update"
+ui = "settings-update-app-running"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-update-restart"
+window = "settings"
+app = "settings-update"
+ui = "settings-update-restart"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-update-reboot"
+window = "settings"
+app = "settings-update"
+ui = "settings-update-reboot"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-update-backend-failed"
+window = "settings"
+app = "settings-update"
+ui = "settings-update-backend-failed"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-update-app-failed"
+window = "settings"
+app = "settings-update"
+ui = "settings-update-app-failed"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-update-opened"
+window = "settings"
+app = "settings-native-update"
+ui = "settings-update-opened"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-about-no-installer"
+window = "settings"
+app = "settings-no-installer"
+ui = "settings-about"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-general-save-error"
+window = "settings"
+app = "settings"
+ui = "settings-general-save-error"
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-general-saved"
+window = "settings"
+app = "settings"
+ui = "settings-general-saved"
+phase_ms = 400
+pending_review = true
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"

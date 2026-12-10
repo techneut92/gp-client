@@ -6,11 +6,12 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use gp_client_core::config::ConfigError;
 use gp_client_core::identity::Identity;
 use gp_client_core::notify::Notifier;
 use gp_client_core::protocol::{DisconnectReason, Extension};
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, CoreEvent, Phase};
-use gp_client_core::system::{BackendGate, InstallKind, InstallOutcome, SelfUpdateOutcome};
+use gp_client_core::system::{BackendGate, InstallKind, InstallOutcome, RestartKind, SelfUpdateOutcome};
 use gp_client_core::vault::VaultError;
 use gp_client_core::{CoreHandle, ImportError};
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Global, Pixels, Point, Task};
@@ -23,13 +24,6 @@ use crate::{i18n, platform, windows};
 
 /// Settings sections, in rail order; General is the default (S22).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-#[cfg_attr(
-  not(all(test, feature = "capture")),
-  expect(
-    dead_code,
-    reason = "the settings rail (A4) and the tray (A5) select Support and About"
-  )
-)]
 pub(crate) enum SettingsTab {
   Identities,
   #[default]
@@ -199,6 +193,123 @@ impl fmt::Debug for Typed {
   }
 }
 
+/// One component's part in Settings' "Update all" (ui-settings 7.3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum UpdateStep {
+  #[default]
+  Idle,
+  Queued,
+  /// Running for this many seconds.
+  Running(u64),
+  Done,
+  Failed,
+  /// Not run because the backend failed first (S6).
+  Skipped,
+}
+
+impl UpdateStep {
+  pub(crate) fn active(self) -> bool {
+    matches!(self, Self::Queued | Self::Running(_))
+  }
+}
+
+/// Settings' "Update all": the backend first, then the app, each with the outcome core answered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct UpdateRun {
+  pub backend: UpdateStep,
+  pub app: UpdateStep,
+  /// The backend release the run installs.
+  pub backend_version: String,
+  /// The GP Client release the run updates to.
+  pub app_version: String,
+  pub backend_outcome: Option<InstallOutcome>,
+  pub app_outcome: Option<SelfUpdateOutcome>,
+  /// The run's result shows under the rows; "Check again" puts its own there.
+  pub reported: bool,
+}
+
+impl UpdateRun {
+  pub(crate) fn running(&self) -> bool {
+    self.backend.active() || self.app.active()
+  }
+
+  /// A new run: the backend's install runs first when `backend`, the app's update after it when `app`.
+  pub(crate) fn start(backend: bool, app: bool, backend_version: String, app_version: String) -> Self {
+    Self {
+      backend: if backend {
+        UpdateStep::Running(0)
+      } else {
+        UpdateStep::Idle
+      },
+      app: match (app, backend) {
+        (false, _) => UpdateStep::Idle,
+        (true, true) => UpdateStep::Queued,
+        (true, false) => UpdateStep::Running(0),
+      },
+      backend_version,
+      app_version,
+      backend_outcome: None,
+      app_outcome: None,
+      reported: true,
+    }
+  }
+
+  /// One second more on the running step's clock.
+  pub(crate) fn tick(&mut self) {
+    for step in [&mut self.backend, &mut self.app] {
+      if let UpdateStep::Running(secs) = step {
+        *secs += 1;
+      }
+    }
+  }
+
+  /// Keeps the backend's outcome; returns whether the app's update runs now. A backend that did not
+  /// install skips the app (S6).
+  pub(crate) fn backend_finished(&mut self, outcome: InstallOutcome) -> bool {
+    let installed = matches!(
+      outcome,
+      InstallOutcome::Installed { .. } | InstallOutcome::RestartPending
+    );
+    self.backend_outcome = Some(outcome);
+    if !installed {
+      self.backend = UpdateStep::Failed;
+      if self.app == UpdateStep::Queued {
+        self.app = UpdateStep::Skipped;
+      }
+      return false;
+    }
+    self.backend = UpdateStep::Done;
+    if self.app != UpdateStep::Queued {
+      return false;
+    }
+    self.app = UpdateStep::Running(0);
+    true
+  }
+
+  /// Keeps the app's outcome: only an app that installed itself is "Updated" (S3); one that opened
+  /// the release page is left as it was.
+  pub(crate) fn app_finished(&mut self, outcome: SelfUpdateOutcome) {
+    self.app = match outcome {
+      SelfUpdateOutcome::Installed => UpdateStep::Done,
+      SelfUpdateOutcome::OpenedReleasePage => UpdateStep::Idle,
+      SelfUpdateOutcome::ChecksumMismatch | SelfUpdateOutcome::Failed { .. } => UpdateStep::Failed,
+    };
+    self.app_outcome = Some(outcome);
+  }
+
+  /// The restart the run's outcomes need: a reboot after an image-based backend install wins over
+  /// restarting an app that installed itself (S4).
+  pub(crate) fn restart(&self) -> Option<RestartKind> {
+    if matches!(self.backend_outcome, Some(InstallOutcome::Installed { reboot: true })) {
+      Some(RestartKind::Reboot)
+    } else if self.app_outcome == Some(SelfUpdateOutcome::Installed) {
+      Some(RestartKind::App)
+    } else {
+      None
+    }
+  }
+}
+
 /// What a view needs across window re-creation (reveal on COSMIC re-creates the window); a view keeps
 /// only what it can rebuild from this and the snapshots. The calls whose reply a window shows run
 /// here, so a new window shows them running and how they ended.
@@ -208,6 +319,11 @@ pub(crate) struct UiState {
   pub settings_tab: SettingsTab,
   /// The scroll offset of each settings tab, so switching tabs keeps each one's place (S17).
   pub settings_scroll: HashMap<SettingsTab, Point<Pixels>>,
+  pub settings_update: UpdateRun,
+  /// Why the last settings save failed, until a save succeeds or settings closes (S10).
+  pub settings_save_error: Option<ConfigError>,
+  /// A save succeeded and its "Saved" toast has not shown yet.
+  pub settings_saved: bool,
   pub editor: EditorState,
   pub disclosures: HashSet<Disclosure>,
   pub prompt: PromptChoices,
@@ -791,6 +907,20 @@ pub(crate) mod headless {
       sent,
       _locale: locale,
     }
+  }
+
+  /// A store over `core`, a core that serves its commands, as `app::run` sets it up without the
+  /// notifier; the locale guard goes with it.
+  pub(crate) fn serve(core: CoreHandle, cx: &mut TestAppContext) -> (Entity<Store>, i18n::GlobalLocale) {
+    let locale = i18n::global_locale();
+    let store = cx.update(|cx| {
+      gpui_kit::init(cx);
+      windows::init(cx);
+      let (conn, app, events) = (core.conn(), core.app(), core.events());
+      cx.set_global(CoreGlobal(core));
+      super::start(conn, app, events, None, cx)
+    });
+    (store, locale)
   }
 }
 

@@ -274,7 +274,8 @@ pub fn version_cmp(a: &str, b: &str) -> Option<Ordering> {
   Some(parse_version(a)?.cmp_precedence(&parse_version(b)?))
 }
 
-#[cfg(test)]
+/// A release server on loopback for tests (design 7.2).
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod stub {
   use std::sync::Arc;
   use std::sync::atomic::{AtomicUsize, Ordering};
@@ -286,7 +287,7 @@ pub(crate) mod stub {
 
   use super::{Repo, SUMS};
 
-  pub(crate) enum Reply {
+  pub enum Reply {
     Json(u16, String),
     /// A 200 with `body`, sent at `rate` bytes per second.
     Slow {
@@ -316,6 +317,7 @@ pub(crate) mod stub {
   }
 
   /// The number in query parameter `name` of a request path.
+  #[cfg(test)]
   pub(crate) fn param(path: &str, name: &str) -> Option<usize> {
     let (_, query) = path.split_once('?')?;
     query
@@ -323,20 +325,25 @@ pub(crate) mod stub {
       .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('=')?.parse().ok())
   }
 
+  /// Whether a request path asks for the releases of `repo`.
+  pub(crate) fn asks_for(repo: &Repo, path: &str) -> bool {
+    path.starts_with(&format!("/repos/{}/releases", repo.slug))
+  }
+
   /// A release server on a loopback port; it stops when dropped.
-  pub(crate) struct Server {
+  pub struct Server {
     port: u16,
     hits: Arc<AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
   }
 
   impl Server {
-    pub(crate) fn url(&self) -> String {
+    pub fn url(&self) -> String {
       format!("http://127.0.0.1:{}", self.port)
     }
 
     /// Requests seen so far.
-    pub(crate) fn hits(&self) -> usize {
+    pub fn hits(&self) -> usize {
       self.hits.load(Ordering::SeqCst)
     }
   }
@@ -353,7 +360,8 @@ pub(crate) mod stub {
     )
   }
 
-  pub(crate) async fn serve(reply: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Server {
+  /// Answers each request by its path with `reply`; on the current tokio runtime.
+  pub async fn serve(reply: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let hits = Arc::new(AtomicUsize::new(0));

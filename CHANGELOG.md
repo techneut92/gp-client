@@ -279,6 +279,17 @@ fork).
   the identity, and Save waits until it is fixed, with the reason in the
   footer on every tab. A smart-card certificate shows its slot and expiry: an
   expired one in red, one that expires within 30 days in yellow.
+- **Settings window of GP Client 2.0.** Identities, General, Support and
+  About look and work as in 1.6.1, and Escape closes the window. The About
+  tab shows the app and backend versions, how GP Client runs, the Flatpak
+  runtime, the install type and the operating system, updates the backend
+  and the app with "Update all" and then offers the restart or reboot the
+  update needs; a backend update GP Client cannot install on the system
+  points to its release page. An update keeps running when the window is
+  closed and shows where it is when the window opens again. "Copy
+  diagnostics" under the system details copies the support report. How GP
+  Client runs and the result of every update now show in the language of the
+  app.
 
 ### Changed
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its
@@ -452,6 +463,28 @@ fork).
   second open within five seconds. A revealed row scrolls into view instead of
   the end of the form. A rename is one write, so a failed save keeps the old
   name. Certificate scans and the file dialog no longer freeze the window.
+- **A failed update check no longer reads "Up to date".** Settings says that
+  the check failed and why, and shows no state for what it could not check.
+- **A missing backend reads "not installed"** in the update box, as in the
+  details below it, without an "Up to date" pill.
+- **"Updated" and the restart follow only an app that updated itself.** When
+  the update opens the release page or fails, Settings says so and offers no
+  restart.
+- **"Update all" goes away after a backend update that needs no reboot,** and
+  after a failed backend update the app reads "Skipped" instead of staying
+  "Queued".
+- **"Saved" shows only once the settings were written.** A failed save shows
+  its error, and the message stays in view when the tab is scrolled.
+- **The identities list in Settings follows the vault.** A locked vault shows
+  that it is locked instead of "No identities yet", and Add identity waits
+  for the unlock.
+- **Remember unlock is off and disabled without a system keyring,** with a
+  line that says why.
+- **Each settings tab keeps its own scroll position,** and "Check again" waits
+  for the check that is running.
+- **The support QR codes keep their shape** instead of being stretched.
+- **Settings opens on General,** as it has since 1.6.0; the 1.6.0 notes said
+  it opens on Identities.
 
 ### Security
 - **A second start talks only to a GP Client of the same user.** Before it

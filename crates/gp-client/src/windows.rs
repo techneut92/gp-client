@@ -233,7 +233,7 @@ pub(crate) fn open_editor(identity: Option<String>, cx: &mut App) {
 
 /// What closing a window means: the main window goes to the tray while the tray is online, else
 /// closing it quits (R27). Closing the editor drops its draft, as 1.6.1 did, and closing settings its
-/// scroll offsets; a re-creation by [`show`] keeps both.
+/// scroll offsets and a failed save's error; a re-creation by [`show`] keeps them.
 fn closing(surface: Surface, cx: &mut App) {
   let store = store::entity(cx);
   match surface {
@@ -245,6 +245,7 @@ fn closing(surface: Surface, cx: &mut App) {
     }),
     Surface::Settings => store.update(cx, |store, cx| {
       store.ui.settings_scroll.clear();
+      store.ui.settings_save_error = None;
       cx.notify();
     }),
   }
