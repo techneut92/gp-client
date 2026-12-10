@@ -27,7 +27,7 @@ use crate::widgets::icons::{self, Icon};
 use crate::widgets::rail::{Entry, Rail, Tab};
 use crate::widgets::scroll::ScrollArea;
 use crate::widgets::toast::{Toast, ToastState};
-use crate::widgets::{focus_handle, keyboard_focused};
+use crate::widgets::{Mark as _, focus_handle, keyboard_focused};
 use crate::windows::{self, Surface};
 
 gpui_kit::actions!(gp_settings, [CloseSettings]);
@@ -229,7 +229,7 @@ fn pressable_id(
   let button = theme::control_text(BaseButton::new(id))
     .track_focus(&focus)
     .accessibility_label(label.into())
-    .debug_selector(move || selector)
+    .mark(selector)
     .relative()
     .cursor_pointer();
   (button, ring)

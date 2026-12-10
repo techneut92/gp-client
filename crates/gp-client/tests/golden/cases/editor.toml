@@ -6,12 +6,11 @@
 # Connection tab (ui-manager 18.2), so those regions are masked and the header, rail, footer and what
 # kept its place are compared. The other cases are 2.0 surfaces and states the re-shoot could not
 # reach: each stays pending_review until the owner has reviewed its capture, committed it as
-# tests/golden/v2/editor/<name>.png and removed the flag. Four re-shoot cases have no case here yet:
-# those with an open menu (editor-new-methods, editor-new-sso-methods, editor-new-os) wait for the
-# capture runner to stage an open menu, as a ui fixture cannot open one; editor-card-end, the end of a
-# Details tab that no longer scrolls, has none, as editor-auth-card-end shows that block's end. Every tab
-# scrolls inside the pane right of the rail, so text cut at its top or bottom is accepted; the allowed
-# rectangle is wider than the pane, so text cut at its left or right edge still fails.
+# tests/golden/v2/editor/<name>.png and removed the flag. The cases with an open menu stage the click
+# on its dropdown. editor-card-end, the end of a Details tab that no longer scrolls, has no case, as
+# editor-auth-card-end shows that block's end. Every tab scrolls inside the pane right of the rail,
+# so text cut at its top or bottom is accepted; the allowed rectangle is wider than the pane, so text
+# cut at its left or right edge still fails.
 
 [[case]]
 name = "editor-new"
@@ -20,9 +19,8 @@ ui = "editor-new"
 reference = "editor-new"
 
 [case.thresholds]
-pixels_percent = 2.0
-mean = 2.0
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 1.70 % of pixels, mean 1.61"
+pixels_percent = 1.5
+reason = "measured 1.35 % (mean 1.32): GPUI rasterizes glyphs, places their advances and has no letter-spacing unlike WebKit: the footer 1476 px (Save identity is 2 px narrower, and its 39 px box, centred on a half pixel in the 40 px row, lands a pixel higher than in WebKit; Clear is a pixel wider), the pane 1284 px (the .6px-spaced NAME and PORTAL / GATEWAY labels 765 px), the header 655 px (the .2px-spaced title) and the rail labels and icons 619 px"
 
 [[case.mask]]
 rect = [190, 100, 400, 20]
@@ -43,9 +41,8 @@ ui = "editor-new-name"
 reference = "editor-new-name"
 
 [case.thresholds]
-pixels_percent = 2.1
-mean = 2.0
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 1.76 % of pixels, mean 1.62"
+pixels_percent = 1.6
+reason = "measured 1.40 % (mean 1.31): as editor-new (footer 1476 px, pane 1284 px, rail 619 px, header 527 px)"
 
 [[case.mask]]
 rect = [190, 100, 400, 20]
@@ -70,9 +67,8 @@ ui = "editor-new-save-empty"
 reference = "editor-new-save-empty"
 
 [case.thresholds]
-pixels_percent = 2.3
-mean = 2.0
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 1.95 % of pixels, mean 1.70"
+pixels_percent = 1.8
+reason = "measured 1.62 % (mean 1.43): as editor-new, and the footer's error line in GPUI's glyphs (footer 2280 px, pane 1284 px, header 655 px, rail 619 px)"
 
 [[case.mask]]
 rect = [190, 100, 400, 20]
@@ -93,9 +89,8 @@ ui = "editor-auto"
 reference = "editor-auto"
 
 [case.thresholds]
-pixels_percent = 2.3
-mean = 2.0
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 1.90 % of pixels, mean 1.63"
+pixels_percent = 1.7
+reason = "measured 1.56 % (mean 1.34): as editor-new with the Delete button (footer 1556 px), and the name and portal fields' text (pane 1908 px, of it labels 765 px and field text 739 px), header 573 px, rail 619 px"
 
 [[case.mask]]
 rect = [190, 100, 400, 20]
@@ -116,9 +111,8 @@ ui = "editor-card"
 reference = "editor-card"
 
 [case.thresholds]
-pixels_percent = 2.7
-mean = 2.4
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.36 % of pixels, mean 2.02"
+pixels_percent = 2.1
+reason = "measured 1.94 % (mean 1.67): as editor-auto (pane 1915 px, footer 1556 px, rail 619 px, header 618 px)"
 
 [[case.mask]]
 rect = [190, 100, 400, 20]
@@ -143,9 +137,8 @@ ui = "editor-card-ask-both"
 reference = "editor-card-ask-both"
 
 [case.thresholds]
-pixels_percent = 2.8
-mean = 2.5
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.43 % of pixels, mean 2.11"
+pixels_percent = 2.2
+reason = "measured 2.01 % (mean 1.76): as editor-auto (pane 1947 px, footer 1556 px, header 761 px, rail 619 px)"
 
 [[case.mask]]
 rect = [190, 100, 400, 20]
@@ -170,9 +163,8 @@ ui = "editor-cert-file"
 reference = "editor-cert-file"
 
 [case.thresholds]
-pixels_percent = 2.6
-mean = 2.3
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.25 % of pixels, mean 1.93"
+pixels_percent = 2.0
+reason = "measured 1.83 % (mean 1.58): as editor-auto (pane 1829 px, footer 1556 px, rail 619 px, header 437 px)"
 
 [[case.mask]]
 rect = [190, 100, 400, 20]
@@ -197,9 +189,8 @@ ui = "editor-saml"
 reference = "editor-saml"
 
 [case.thresholds]
-pixels_percent = 2.9
-mean = 2.5
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.58 % of pixels, mean 2.15"
+pixels_percent = 2.4
+reason = "measured 2.17 % (mean 1.81): as editor-auto, and the re-shoot's pointer rests on Save identity after its click on the identity in Settings, so that button is drawn hovered (footer 2029 px, pane 1959 px, header 677 px, rail 619 px)"
 
 [[case.mask]]
 rect = [190, 100, 400, 20]
@@ -224,9 +215,8 @@ ui = "editor-new-password"
 reference = "editor-new-password"
 
 [case.thresholds]
-pixels_percent = 2.4
-mean = 2.3
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.08 % of pixels, mean 1.97"
+pixels_percent = 1.8
+reason = "measured 1.66 % (mean 1.62): as editor-new (footer 1476 px, pane 1284 px, header 655 px, rail 619 px)"
 
 [[case.mask]]
 rect = [190, 100, 400, 20]
@@ -251,9 +241,9 @@ ui = "editor-new-detect-saml"
 reference = "editor-new-detect-saml"
 
 [case.thresholds]
-pixels_percent = 2.8
-mean = 2.7
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.40 % of pixels, mean 2.31"
+pixels_percent = 2.2
+mean = 2.2
+reason = "measured 1.98 % (mean 1.96): as editor-new, and the title that follows the portal (header 1069 px, pane 1650 px, footer 1476 px, rail 619 px)"
 
 [[case.mask]]
 rect = [190, 100, 400, 20]
@@ -278,9 +268,9 @@ ui = "editor-new-detect-saml-browser"
 reference = "editor-new-detect-saml-browser"
 
 [case.thresholds]
-pixels_percent = 2.8
-mean = 2.7
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.40 % of pixels, mean 2.31"
+pixels_percent = 2.2
+mean = 2.2
+reason = "measured 1.98 % (mean 1.96): as editor-new-detect-saml (header 1069 px, pane 1650 px, footer 1476 px, rail 619 px)"
 
 [[case.mask]]
 rect = [190, 100, 400, 20]
@@ -305,9 +295,9 @@ ui = "editor-new-auth"
 reference = "editor-new-authentication"
 
 [case.thresholds]
-pixels_percent = 3.2
-mean = 3.3
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.90 % of pixels, mean 2.92"
+pixels_percent = 2.3
+mean = 2.5
+reason = "measured 2.06 % (mean 2.25 over the small unmasked area): as editor-new (footer 1476 px, the -.2px-spaced title and its description 891 px, rail 663 px, header 655 px)"
 
 [[case.mask]]
 rect = [168, 100, 432, 475]
@@ -324,9 +314,9 @@ ui = "editor-saml-auth"
 reference = "editor-saml-authentication"
 
 [case.thresholds]
-pixels_percent = 3.3
-mean = 3.3
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.96 % of pixels, mean 2.94"
+pixels_percent = 2.3
+mean = 2.5
+reason = "measured 2.12 % (mean 2.27 over the small unmasked area): as editor-new-auth with the Delete button (footer 1556 px, pane 891 px, header 677 px, rail 663 px)"
 
 [[case.mask]]
 rect = [168, 100, 432, 475]
@@ -343,9 +333,9 @@ ui = "editor-new-connection"
 reference = "editor-new-connection"
 
 [case.thresholds]
-pixels_percent = 3.2
-mean = 3.0
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; measured on lavapipe 2026-12-10: 2.88 % of pixels, mean 2.63"
+pixels_percent = 2.2
+mean = 2.2
+reason = "measured 1.95 % (mean 1.97): as editor-new (footer 1476 px, the title and description 971 px, header 655 px, rail 640 px)"
 
 [[case.mask]]
 rect = [168, 130, 432, 445]
@@ -362,9 +352,9 @@ ui = "editor-new-connection-end"
 reference = "editor-new-connection-end"
 
 [case.thresholds]
-pixels_percent = 4.7
-mean = 3.6
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; the toggle rows and the DNS label sit 1 to 2 px higher; measured on lavapipe 2026-12-10: 4.38 % of pixels, mean 3.29"
+pixels_percent = 4.1
+mean = 3.1
+reason = "measured 3.73 % (mean 2.83): as editor-new (footer 1476 px, header 655 px, rail 640 px), and the pane 7437 px: each switch row is 61 px in GPUI for WebKit's 60.5 (19 and 17 px lines for 18.85 and 16.675), so the rows above the DNS block sit 1 to 2 px higher in the pane scrolled to its end (2948 px), and the DNS hint and warning glyphs"
 
 [[case.mask]]
 rect = [168, 52, 432, 222]
@@ -385,9 +375,9 @@ ui = "editor-new-dns"
 reference = "editor-new-dns"
 
 [case.thresholds]
-pixels_percent = 5.5
-mean = 4.2
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; the rail rows sit 1 to 3 px higher; the toggle rows and the DNS label sit 1 to 2 px higher; measured on lavapipe 2026-12-10: 5.11 % of pixels, mean 3.88"
+pixels_percent = 4.9
+mean = 3.8
+reason = "measured 4.53 % (mean 3.47): as editor-new-connection-end, with the chips' rows above: the switch rows sit up to 2 px higher (5115 px of the pane's 11180 px), and the chips' and hint glyphs"
 
 [[case.mask]]
 rect = [168, 52, 432, 140]
@@ -396,6 +386,76 @@ reason = "1.18 adds Send HIP report and Extend sessions automatically after Disa
 [[case.mask]]
 rect = [186, 342, 324, 48]
 reason = "the DNS entry is monospace in 2.0 (M20), and the re-shoot typed into it, which keeps the focus ring"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-methods"
+window = "editor"
+ui = "editor-new-auth"
+stage = ["open:editor-method"]
+phase_ms = 300
+reference = "editor-new-methods"
+
+[case.thresholds]
+pixels_percent = 1.8
+reason = "measured 1.65 % (mean 1.69): as editor-new outside the masks (footer 1348 px, header 655 px, the Connection rail row 191 px)"
+
+[[case.mask]]
+rect = [10, 66, 148, 72]
+reason = "1.18 moves the method row to the Authentication tab (ui-manager 18.2), so the menu opens there and that tab is the active rail row"
+
+[[case.mask]]
+rect = [168, 52, 432, 523]
+reason = "the Authentication tab with its method menu open, where the re-shoot shows Details with the menu 156 px lower"
+
+[[case.mask]]
+rect = [187, 575, 296, 50]
+reason = "the re-shoot's menu runs past the pane over the Clear button"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-sso-methods"
+window = "editor"
+ui = "editor-new-auth"
+stage = ["open:editor-sso"]
+phase_ms = 300
+reference = "editor-new-sso-methods"
+
+[case.thresholds]
+pixels_percent = 2.3
+mean = 2.5
+reason = "measured 2.06 % (mean 2.26): as editor-new-auth (footer 1476 px, pane 891 px, rail 663 px, header 655 px)"
+
+[[case.mask]]
+rect = [168, 100, 432, 475]
+reason = "1.18 brings the method row, its block and Remember sign-in above SSO method (ui-manager 18.2, 18.3), so the SSO menu opens 196 px lower"
+
+[[case.clip]]
+rect = [160, 52, 448, 523]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-new-os"
+window = "editor"
+ui = "editor-new-connection"
+stage = ["open:editor-os"]
+phase_ms = 300
+reference = "editor-new-os"
+
+[case.thresholds]
+pixels_percent = 2.2
+mean = 2.2
+reason = "measured 1.95 % (mean 1.98): as editor-new-connection (footer 1476 px, pane 971 px, header 655 px, rail 640 px)"
+
+[[case.mask]]
+rect = [168, 130, 432, 445]
+reason = "1.18 adds the Gateway and Gateway address rows above the OS row, so the OS menu and every row below sit 156 px lower"
 
 [[case.clip]]
 rect = [160, 52, 448, 523]

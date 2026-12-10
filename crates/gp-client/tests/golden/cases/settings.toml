@@ -1,7 +1,8 @@
 # The settings window (A4), 560x620. The `settings` app fixture is the re-shoot's: its fixture vault
 # of eight identities on vpn.example.com, a bundle Flatpak on GNOME Platform 50, the backend 1.7.0
 # running and both lookups up to date. The `settings-*` ui fixtures pick the tab; the
-# `settings-update-*` ones stage "Update all" of backend 1.7.1 and GP Client 2.1.0 on About.
+# `settings-update-*` ones stage "Update all" of backend 1.7.1 and GP Client 2.1.0 on About. The
+# `settings-general-language*` cases open the language menu and type into its search.
 #
 # Cases with a `reference` compare with the 1.6.1 re-shoot (reshoot.toml). The others are 2.0
 # surfaces or states the re-shoot could not reach: each stays pending_review until the owner has
@@ -16,8 +17,8 @@ ui = "settings-identities"
 reference = "settings-identities"
 
 [case.thresholds]
-pixels_percent = 3.0
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; measured on lavapipe 2026-12-10: 2.51 % of pixels, mean 1.60"
+pixels_percent = 2.8
+reason = "measured 2.51 % (mean 1.60): GPUI rasterizes glyphs, places their advances and has no letter-spacing unlike WebKit: the pane 7090 px (each identity row's name, portal and method pill, about 870 px a row; Add identity 2 px wider; the -.2px-spaced title), the header 911 px and the rail 701 px; no row is out of place"
 
 [[case.clip]]
 rect = [168, 52, 392, 568]
@@ -31,8 +32,8 @@ ui = "settings-identities"
 reference = "settings-deleted"
 
 [case.thresholds]
-pixels_percent = 3.0
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; measured on lavapipe 2026-12-10: 2.54 % of pixels, mean 1.61"
+pixels_percent = 2.8
+reason = "measured 2.54 % (mean 1.61): as settings-identities (pane 7206 px, header 911 px, rail 701 px)"
 
 [[case.clip]]
 rect = [168, 52, 392, 568]
@@ -46,8 +47,8 @@ ui = "settings-identities-end"
 reference = "settings-renamed"
 
 [case.thresholds]
-pixels_percent = 3.2
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; measured on lavapipe 2026-12-10: 2.71 % of pixels, mean 1.56"
+pixels_percent = 3.0
+reason = "measured 2.71 % (mean 1.56): as settings-identities (pane 7782 px, header 911 px, rail 701 px), and the footnote's glyphs sit a pixel higher in their 18 px line boxes (1311 px)"
 
 [[case.clip]]
 rect = [168, 52, 392, 568]
@@ -63,15 +64,89 @@ reference = "settings-general"
 [case.thresholds]
 pixels_percent = 6.0
 mean = 4.5
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; measured on lavapipe 2026-12-10: 5.30 % of pixels, mean 4.05; the two-line rows are 1 px taller each, so the rows below them sit up to 3 px lower"
-
-[[case.mask]]
-rect = [350, 298, 140, 42]
-reason = "the capture pins the locale in the config, so the trigger reads English where the re-shoot's config had none"
+reason = "measured 5.52 % (mean 4.17): GPUI rounds every line box to whole pixels, so each row with a two-line description is 77 px for WebKit's 76.2 (19 and 17 px lines for 18.85 and 16.675) and the rows below Start minimized sit 1, 2 and 3 px lower: 8537 px of the pane's 17002 px; the rest is glyphs and letter-spacing as in settings-identities (header 911 px, rail 669 px)"
 
 [[case.mask]]
 rect = [190, 236, 290, 36]
 reason = "the first line of the Start minimized description fills its 281 px box within a pixel; GPUI wraps one word earlier"
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-general-language"
+window = "settings"
+app = "settings"
+ui = "settings-general"
+stage = ["open:language"]
+phase_ms = 300
+reference = "settings-general-language"
+
+[case.thresholds]
+pixels_percent = 6.0
+mean = 4.5
+reason = "measured 5.47 % (mean 4.08): as settings-general, with the open menu a pixel lower with its row (7466 px of the pane's 16448 px move by 1 to 3 px; header 911 px, rail 669 px)"
+
+[[case.mask]]
+rect = [190, 236, 290, 36]
+reason = "the first line of the Start minimized description fills its 281 px box within a pixel; GPUI wraps one word earlier"
+
+[[case.mask]]
+rect = [351, 348, 176, 41]
+reason = "the search field has the keyboard focus and draws the .dd-search:focus ring; the re-shoot's settings window drew it unfocused"
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-general-language-search"
+window = "settings"
+app = "settings"
+ui = "settings-general"
+stage = ["open:language", "type:ned"]
+phase_ms = 300
+reference = "settings-general-language-search"
+
+[case.thresholds]
+pixels_percent = 6.2
+mean = 4.7
+reason = "measured 5.66 % (mean 4.29): as settings-general-language (8627 px of the pane's 17077 px move by 1 to 3 px; header 911 px, rail 669 px)"
+
+[[case.mask]]
+rect = [190, 236, 290, 36]
+reason = "the first line of the Start minimized description fills its 281 px box within a pixel; GPUI wraps one word earlier"
+
+[[case.mask]]
+rect = [351, 348, 176, 41]
+reason = "the search field has the keyboard focus and draws the .dd-search:focus ring; the re-shoot's settings window drew it unfocused"
+
+[[case.clip]]
+rect = [168, 52, 392, 568]
+reason = "the pane scrolls"
+
+[[case]]
+name = "settings-general-language-none"
+window = "settings"
+app = "settings"
+ui = "settings-general"
+stage = ["open:language", "type:xyz"]
+phase_ms = 300
+reference = "settings-general-language-none"
+
+[case.thresholds]
+pixels_percent = 6.0
+mean = 4.6
+reason = "measured 5.52 % (mean 4.18): as settings-general-language (8393 px of the pane's 16619 px move by 1 to 3 px; header 911 px, rail 669 px)"
+
+[[case.mask]]
+rect = [190, 236, 290, 36]
+reason = "the first line of the Start minimized description fills its 281 px box within a pixel; GPUI wraps one word earlier"
+
+[[case.mask]]
+rect = [351, 348, 176, 41]
+reason = "the search field has the keyboard focus and draws the .dd-search:focus ring; the re-shoot's settings window drew it unfocused"
 
 [[case.clip]]
 rect = [168, 52, 392, 568]
@@ -85,9 +160,9 @@ ui = "settings-support"
 reference = "settings-support"
 
 [case.thresholds]
-pixels_percent = 4.0
-mean = 3.5
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; measured on lavapipe 2026-12-10: 3.58 % of pixels, mean 2.96; GPUI also spreads the 135 degree card gradients differently"
+pixels_percent = 3.9
+mean = 3.2
+reason = "measured 3.58 % (mean 2.96): the cards' two-line subs have 17 px lines for WebKit's 17.4, so what follows each card head sits a pixel higher (4206 px of the pane's 9974 px); GPUI spreads the 135 degree card gradients differently and rasterizes glyphs unlike WebKit (header 911 px, rail 673 px)"
 
 [[case.mask]]
 rect = [283, 416, 154, 160]
@@ -106,8 +181,8 @@ reference = "settings-about"
 
 [case.thresholds]
 pixels_percent = 3.0
-mean = 2.5
-reason = "GPUI draws no letter-spacing (title .2px, h2 -.2px, labels .6px), rounds every line height to whole pixels and rasterizes glyphs unlike WebKit; measured on lavapipe 2026-12-10: 2.75 % of pixels, mean 2.02"
+mean = 2.2
+reason = "measured 2.75 % (mean 2.02): the update rows are 66 px in GPUI for WebKit's 65.5 (19 and 17 px lines for 18.85 and 16.675), so the box from Check again down and the details below sit a pixel lower (2542 px of the pane's 7805 px); the rest is glyphs and letter-spacing (header 911 px, rail 665 px)"
 
 [[case.mask]]
 rect = [249, 180, 120, 16]
