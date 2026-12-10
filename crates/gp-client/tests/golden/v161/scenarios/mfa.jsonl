@@ -1,0 +1,8 @@
+// Connect, then the gateway asks for a one-time code.
+{"serve":["GPService1"]}
+{"vars":{"UP":"${nowMs}","EXPIRES":"${now+28800}"}}
+{"expect":"GPService1.Probe"}
+{"reply":{"ok":{"kind":"standard","username_label":"Username","password_label":"Password"}}}
+{"expect":"GPService1.ConnectAuth"}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"prelogin"}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"mfaChallenge","promptId":1,"portal":"vpn.example.com","message":"Enter the code from your authenticator app"}},"afterMs":50}

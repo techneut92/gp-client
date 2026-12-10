@@ -1,0 +1,8 @@
+// Connect, then the portal offers three gateways.
+{"serve":["GPService1"]}
+{"vars":{"UP":"${nowMs}","EXPIRES":"${now+28800}"}}
+{"expect":"GPService1.Probe"}
+{"reply":{"ok":{"kind":"standard","username_label":"Username","password_label":"Password"}}}
+{"expect":"GPService1.ConnectAuth"}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"prelogin"}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"gatewaySelect","promptId":1,"portal":"vpn.example.com","preferred":"gw1.example.com","gateways":[{"name":"EU-West","address":"gw1.example.com"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}]}},"afterMs":50}
