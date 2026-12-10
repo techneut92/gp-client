@@ -11,16 +11,6 @@ GUI. Sign in with a **smart card / PKCS#11** (YubiKey PIV) certificate, **SAML
 single sign-on**, or a **password**; save multiple connections in an encrypted
 vault; and manage the tunnel from a system-tray icon.
 
-GP Client is the standalone GUI successor to the `gpgui` app that shipped inside
-[GlobalProtect-openconnect-dw](https://github.com/techneut92/GlobalProtect-openconnect-dw);
-it versions independently and talks to that project's privileged `gpservice`
-backend over [`gp-protocol`](https://github.com/techneut92/gp-protocol).
-
-> ⚠️ **Early release.** 1.5.0 is a young, actively developed project. The
-> smart-card / PKCS#11 sign-in path is used daily, but several flows (portal mode,
-> interactive MFA, SAML, non-smart-card auth) are still lightly tested — expect
-> rough edges and please [report issues](https://github.com/techneut92/gp-client/issues).
-
 > **GlobalProtect** is a trademark of Palo Alto Networks. This is an independent,
 > compatible client and is not affiliated with or endorsed by Palo Alto Networks.
 
