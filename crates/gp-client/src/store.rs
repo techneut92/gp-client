@@ -478,17 +478,20 @@ pub(crate) mod headless {
   use std::cell::RefCell;
   use std::rc::Rc;
 
+  use gp_client_core::Sent;
   use gpui_kit::TestAppContext;
 
   use super::*;
 
-  /// Core's side of a headless store: the senders its bridge tasks read, and what the store emitted.
+  /// Core's side of a headless store: the senders its bridge tasks read, what the store emitted, and
+  /// the commands sent through `store::core`.
   pub(crate) struct Core {
     pub conn: watch::Sender<ConnSnapshot>,
     pub app: watch::Sender<AppSnapshot>,
     pub store: Entity<Store>,
     pub emitted: Rc<RefCell<Vec<StoreEvent>>>,
     pub events: broadcast::Sender<CoreEvent>,
+    pub sent: Sent,
     _locale: i18n::GlobalLocale,
   }
 
@@ -510,11 +513,13 @@ pub(crate) mod headless {
     let (conn, conn_rx) = watch::channel(conn);
     let (app, app_rx) = watch::channel(app);
     let (events, events_rx) = broadcast::channel(16);
+    let (handle, sent) = CoreHandle::unserved(conn_rx.clone(), app_rx.clone());
     let emitted = Rc::<RefCell<Vec<StoreEvent>>>::default();
     let record = emitted.clone();
     let store = cx.update(|cx| {
       gpui_kit::init(cx);
       windows::init(cx);
+      cx.set_global(CoreGlobal(handle));
       let store = super::start(conn_rx, app_rx, events_rx, None, cx);
       cx.subscribe(&store, move |_, event, _| record.borrow_mut().push(event.clone()))
         .detach();
@@ -526,6 +531,7 @@ pub(crate) mod headless {
       store,
       emitted,
       events,
+      sent,
       _locale: locale,
     }
   }

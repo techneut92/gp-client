@@ -10,11 +10,14 @@ use gp_client_core::single_instance::{self, Listener};
 use gpui_kit::{App, AssetSource, Global, QuitMode, SharedString};
 
 use crate::store::{self, SettingsTab};
-use crate::{theme, widgets, windows};
+use crate::{theme, tray, widgets, windows};
 
 /// Commands from outside the GPUI thread: the tray (ksni) and the single-instance listener.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(dead_code, reason = "the tray (A5) sends the other commands")]
+#[expect(
+  dead_code,
+  reason = "nothing opens settings or the editor from outside the windows yet"
+)]
 pub(crate) enum UiCmd {
   Reveal,
   OpenSettings(SettingsTab),
@@ -22,13 +25,11 @@ pub(crate) enum UiCmd {
   Quit,
 }
 
-#[expect(dead_code, reason = "read by `commands`, which the tray (A5) calls")]
 struct Commands(UnboundedSender<UiCmd>);
 
 impl Global for Commands {}
 
 /// The sender the tray holds.
-#[expect(dead_code, reason = "the tray (A5) calls it")]
 pub(crate) fn commands(cx: &App) -> UnboundedSender<UiCmd> {
   cx.global::<Commands>().0.clone()
 }
@@ -95,6 +96,7 @@ pub(crate) fn run(start: Start) {
       init(cx);
       cx.set_global(Commands(sender.clone()));
       let store = store::init(start.core.clone(), cx);
+      tray::start(start.core.clone(), cx);
       if let Some(listener) = start.listener {
         let reveal = sender.clone();
         single_instance::serve(listener, &start.core, move || {
