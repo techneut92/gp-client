@@ -495,23 +495,6 @@ mod fixtures {
     }
   }
 
-  /// The re-shoot's fixture vault (reshoot.toml), in its order.
-  fn vault_1_6_1() -> Vec<IdentitySummary> {
-    [
-      ("Auto detect", AuthMethod::Auto),
-      ("Card stored", AuthMethod::SmartCard),
-      ("Card ask PIN", AuthMethod::SmartCard),
-      ("Card ask cert", AuthMethod::SmartCard),
-      ("Card ask both", AuthMethod::SmartCard),
-      ("Cert file", AuthMethod::CertFile),
-      ("SAML browser", AuthMethod::Saml),
-      ("Password", AuthMethod::Password),
-    ]
-    .into_iter()
-    .map(|(name, method)| identity(name, method))
-    .collect()
-  }
-
   fn release(version: &str) -> Release {
     Release {
       version: version.into(),
@@ -522,7 +505,7 @@ mod fixtures {
   /// Settings as the re-shoot saw them, on a 2.0 host: a bundle Flatpak on the GNOME 50 runtime, the
   /// backend 1.7.0 running, both up to date.
   fn settings(app: &mut AppSnapshot) {
-    app.identities = vault_1_6_1();
+    app.identities = reshoot();
     app.config.selected_identity = Some("Auto detect".into());
     app.system.backend = Some(BackendInfo {
       version: "1.7.0 (abcdef123)".into(),
@@ -860,19 +843,13 @@ mod fixtures {
     app.vault.exists = true;
     app.vault.unlocked = true;
     app.config.selected_identity = Some("Auto detect".into());
-    let release = |version: &str| {
-      Some(Ok(Release {
-        version: version.into(),
-        url: format!("https://github.com/techneut92/gp-client/releases/tag/v{version}"),
-      }))
-    };
     match name {
       "reshoot" => {}
       "reshoot-card" => app.config.selected_identity = Some("Card stored".into()),
       "vpnc-rejected" => app.identities[0].vpnc_script_rejected = true,
       "update" => {
-        app.updates.app = release("2.1.0");
-        app.updates.backend = release("1.7.2");
+        app.updates.app = Some(Ok(release("2.1.0")));
+        app.updates.backend = Some(Ok(release("1.7.2")));
         app.system.backend = Some(BackendInfo {
           version: "1.7.0".into(),
           protocol: (6, 6),
