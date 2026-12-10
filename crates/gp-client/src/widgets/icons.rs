@@ -4,7 +4,9 @@
 
 use std::borrow::Cow;
 
-use gpui_kit::{Img, ObjectFit, Rgba, SharedString, Styled, StyledImage, Svg, Window, img, px, svg};
+use gpui_kit::{
+  Div, ObjectFit, ParentElement, Rgba, SharedString, Styled, StyledImage, Svg, Window, div, img, px, svg,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
@@ -535,9 +537,18 @@ impl Art {
   }
 }
 
-/// Multi-colour art (S19): the file for the window's scale, fitted into the box the caller gives it.
-pub fn art(art: Art, window: &Window) -> Img {
-  img(art.path(window.scale_factor())).object_fit(ObjectFit::Contain)
+/// Multi-colour art (S19): the file for the window's scale, drawn whole and centred in the box the
+/// caller gives the returned element, in its own aspect ratio. Out of the flow, as in it GPUI sizes an
+/// image by its aspect ratio, past a box of another shape.
+pub fn art(art: Art, window: &Window) -> Div {
+  div().relative().flex_none().child(
+    img(art.path(window.scale_factor()))
+      .absolute()
+      .top_0()
+      .left_0()
+      .size_full()
+      .object_fit(ObjectFit::Contain),
+  )
 }
 
 /// Our icons and art, for the app's asset source.
