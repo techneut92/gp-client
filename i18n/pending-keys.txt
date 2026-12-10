@@ -16,9 +16,6 @@ gw_continue
 gw_sub
 gw_sub_generic
 gw_title
-language_label
-language_no_matches
-language_search
 language_sub
 main_add_identity
 main_add_identity_first
@@ -221,10 +218,6 @@ manager_unsaved_switch
 manager_username
 manager_username_placeholder
 manager_vault_locked
-menu_copy
-menu_cut
-menu_paste
-menu_select_all
 mfa_prompt_default
 mfa_response_placeholder
 mfa_title

@@ -10,6 +10,8 @@ mod store;
 )]
 mod theme;
 mod views;
+#[allow(dead_code, reason = "the views of A2 to A4 draw the widgets")]
+mod widgets;
 mod windows;
 
 use std::process::ExitCode;
