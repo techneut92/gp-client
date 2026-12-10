@@ -4,7 +4,7 @@
 //! `pub(crate) fn view(&mut Window, &mut App) -> Option<AnyView>`, which A0 leaves as a stub returning
 //! `None` and each unit replaces.
 
-mod editor;
+pub(crate) mod editor;
 mod main;
 mod settings;
 

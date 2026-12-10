@@ -67,6 +67,9 @@ mod i18n;
 mod platform;
 #[path = "../store.rs"]
 mod store;
+#[cfg(test)]
+#[path = "../test_bus.rs"]
+mod test_bus;
 #[path = "../theme/mod.rs"]
 mod theme;
 #[path = "../tray.rs"]
@@ -367,7 +370,7 @@ fn load(dir: &Path) -> Result<Vec<Loaded>> {
 mod fixtures {
   use std::sync::Arc;
 
-  use anyhow::{Result, bail};
+  use anyhow::{Context as _, Result, bail};
   use gp_client_core::CertInfo;
   use gp_client_core::identity::AuthMethod;
   use gp_client_core::protocol::{
@@ -798,7 +801,7 @@ mod fixtures {
         ui.vault.error = Some(VaultError::WrongPin);
         ui
       }
-      _ => bail!("no UiState fixture {name:?}"),
+      _ => crate::views::editor::fixtures::ui(name).with_context(|| format!("no UiState fixture {name:?}"))?,
     })
   }
 }

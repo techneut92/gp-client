@@ -56,12 +56,13 @@ pub(crate) struct EditorState {
   /// The identity the editor shows; `None` is a new identity.
   pub identity: Option<String>,
   /// The form as edited; `None` until the editor has loaded it.
-  #[cfg_attr(not(test), expect(dead_code, reason = "the editor (A3) loads and edits it"))]
   pub draft: Option<Identity>,
   pub dirty: bool,
   /// Another identity asked for while the draft is dirty, and when: the editor shows
   /// `manager_unsaved_switch` until the same request comes again within [`DISCARD_WINDOW`].
   pub pending: Option<(Option<String>, Instant)>,
+  /// The rest of what the editor shows for this opening.
+  pub session: crate::views::editor::Session,
 }
 
 impl EditorState {
