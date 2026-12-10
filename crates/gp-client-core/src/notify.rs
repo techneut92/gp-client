@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use futures::StreamExt;
 use tokio::sync::mpsc;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use crate::session::Notice;
 use crate::{APP_ID, CoreHandle};
@@ -18,8 +18,7 @@ const EXTEND: &str = "extend";
 #[zbus::proxy(
   interface = "org.freedesktop.Notifications",
   default_service = "org.freedesktop.Notifications",
-  default_path = "/org/freedesktop/Notifications",
-  gen_blocking = false
+  default_path = "/org/freedesktop/Notifications"
 )]
 trait Notifications {
   #[allow(clippy::too_many_arguments, reason = "the method's D-Bus signature")]
@@ -31,7 +30,7 @@ trait Notifications {
     summary: &str,
     body: &str,
     actions: &[&str],
-    hints: &HashMap<&str, &Value<'_>>,
+    hints: &HashMap<&str, &Variant<'_>>,
     expire_timeout: i32,
   ) -> zbus::Result<u32>;
 
@@ -144,8 +143,8 @@ async fn connect() -> zbus::Result<NotificationsProxy<'static>> {
 }
 
 async fn show(proxy: &NotificationsProxy<'_>, replaces: u32, text: &Text, extend: Option<&str>) -> zbus::Result<u32> {
-  let desktop_entry = Value::from(APP_ID);
-  let urgency = Value::from(1u8);
+  let desktop_entry = Variant::from(APP_ID);
+  let urgency = Variant::from(1u8);
   let hints = HashMap::from([("desktop-entry", &desktop_entry), ("urgency", &urgency)]);
   let actions: Vec<&str> = extend.map(|label| vec![EXTEND, label]).unwrap_or_default();
   proxy

@@ -626,17 +626,17 @@ impl Instance {
       generation,
     };
     let mut builder = match &shared.bus {
-      Bus::Session => zbus::connection::Builder::session()?,
-      Bus::Address(address) => zbus::connection::Builder::address(address.as_str())?,
+      Bus::Session => zbus::connection::Builder::session(),
+      Bus::Address(address) => zbus::connection::Builder::address(address.as_str()),
     };
     if shared.serve.v5 {
-      builder = builder.serve_at(OBJECT_PATH, V5(link.clone()))?;
+      builder = builder.serve_at(OBJECT_PATH, V5(link.clone()));
     }
     if shared.serve.v6 {
-      builder = builder.serve_at(OBJECT_PATH, V6(link))?;
+      builder = builder.serve_at(OBJECT_PATH, V6(link));
     }
     let conn = builder
-      .name(BUS_NAME)?
+      .name(BUS_NAME)
       .allow_name_replacements(false)
       .replace_existing_names(false)
       .build()

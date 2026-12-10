@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::FutureExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   AnyElement, AppContext as _, AssetSource, Background, Bounds, Context, DevicePixels, Entity, HeadlessAppContext,
@@ -52,7 +53,7 @@ fn mount<S: 'static>(
   init: impl FnOnce(&mut Window, &mut Context<Host<S>>) -> S + 'static,
   build: impl Fn(&S, &mut Window, &mut Context<Host<S>>) -> AnyElement + 'static,
 ) -> (Entity<Host<S>>, VisualTestContext) {
-  let (window, host) = cx.update(|cx| {
+  let opening = cx.update(|cx| {
     gpui_kit::init(cx);
     super::init(cx);
     let options = WindowOptions {
@@ -68,8 +69,12 @@ fn mount<S: 'static>(
         build: Rc::new(build),
       })
     })
-    .expect("a headless window")
   });
+  cx.run_until_parked();
+  let (window, host) = opening
+    .now_or_never()
+    .expect("the window opened")
+    .expect("a headless window");
   let mut vcx = VisualTestContext::from_window(window, cx);
   draw(&mut vcx);
   (host, vcx)
@@ -1545,7 +1550,12 @@ fn the_menu_closes_when_its_trigger_goes_away_or_moves(cx: &mut TestAppContext) 
 }
 
 fn open_gallery(cx: &mut TestAppContext, page: GalleryPage) -> (VisualTestContext, Entity<Gallery>) {
-  let (window, gallery) = cx.update(|cx| Gallery::open(cx, page).expect("the gallery opens"));
+  let opening = cx.update(|cx| Gallery::open(cx, page));
+  cx.run_until_parked();
+  let (window, gallery) = opening
+    .now_or_never()
+    .expect("the window opened")
+    .expect("the gallery opens");
   let mut vcx = VisualTestContext::from_window(window, cx);
   for _ in 0..3 {
     draw(&mut vcx);

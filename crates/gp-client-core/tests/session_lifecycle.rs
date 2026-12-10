@@ -30,8 +30,8 @@ use harness::{
   user_disconnect,
 };
 use serde_json::{Value, json};
+use zbus::OwnedVariant;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::OwnedValue;
 
 fn failed(kind: FailureKind) -> impl Fn(&DisconnectReason) -> bool {
   move |reason| matches!(reason, DisconnectReason::Failed { failure } if failure.kind == kind)
@@ -378,7 +378,7 @@ impl Desktop {
     summary: String,
     _body: String,
     actions: Vec<String>,
-    hints: HashMap<String, OwnedValue>,
+    hints: HashMap<String, OwnedVariant>,
     _expire_timeout: i32,
   ) -> u32 {
     let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
@@ -428,11 +428,8 @@ fn s15_session_extension() {
   isolated("s15_session_extension", None, || async {
     let desktop = Desktop::default();
     let server = zbus::connection::Builder::session()
-      .unwrap()
       .name("org.freedesktop.Notifications")
-      .unwrap()
       .serve_at("/org/freedesktop/Notifications", desktop.clone())
-      .unwrap()
       .build()
       .await
       .unwrap();
@@ -1250,11 +1247,8 @@ fn a_state_sent_ahead_of_an_older_reply_is_read_again() {
       states: Arc::clone(&states),
     };
     let _backend = zbus::connection::Builder::session()
-      .unwrap()
       .name(BACKEND)
-      .unwrap()
       .serve_at(OBJECT_PATH, fake)
-      .unwrap()
       .build()
       .await
       .unwrap();

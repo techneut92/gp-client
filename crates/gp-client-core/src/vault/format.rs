@@ -2,9 +2,8 @@
 //! associated data, key = Argon2id (v0x13, m = 64 MiB, t = 3, p = 1) of the master PIN and the salt.
 //! The parameters are fixed: changing them makes every existing vault unreadable.
 
-use chacha20poly1305::aead::rand_core::RngCore;
-use chacha20poly1305::aead::{Aead, OsRng};
-use chacha20poly1305::{AeadCore, ChaCha20Poly1305, Key, KeyInit, Nonce};
+use chacha20poly1305::aead::{Aead, Generate};
+use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce};
 use zeroize::Zeroizing;
 
 pub const SALT_LEN: usize = 16;
@@ -20,9 +19,7 @@ pub type VaultKey = Zeroizing<[u8; KEY_LEN]>;
 pub struct WrongKey;
 
 pub fn new_salt() -> Salt {
-  let mut salt = [0u8; SALT_LEN];
-  OsRng.fill_bytes(&mut salt);
-  salt
+  Salt::generate()
 }
 
 /// The salt of a file 1.6.1 would accept as a vault (longer than the header), else `None`.
@@ -42,8 +39,8 @@ pub fn derive_key(pin: &str, salt: &Salt) -> VaultKey {
 
 /// Encrypts `plaintext` with a fresh nonce into the file layout.
 pub fn seal(key: &VaultKey, salt: &Salt, plaintext: &[u8]) -> Vec<u8> {
-  let cipher = ChaCha20Poly1305::new(Key::from_slice(key.as_ref()));
-  let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
+  let cipher = ChaCha20Poly1305::new(<&Key>::from(&**key));
+  let nonce = Nonce::generate();
   let ciphertext = cipher
     .encrypt(&nonce, plaintext)
     .expect("ChaCha20-Poly1305 encryption of an in-memory buffer cannot fail");
@@ -59,9 +56,10 @@ pub fn open(key: &VaultKey, file: &[u8]) -> Result<Zeroizing<Vec<u8>>, WrongKey>
   if file.len() <= HEADER_LEN {
     return Err(WrongKey);
   }
-  let cipher = ChaCha20Poly1305::new(Key::from_slice(key.as_ref()));
+  let cipher = ChaCha20Poly1305::new(<&Key>::from(&**key));
+  let nonce = <&Nonce>::try_from(&file[SALT_LEN..HEADER_LEN]).expect("checked length");
   cipher
-    .decrypt(Nonce::from_slice(&file[SALT_LEN..HEADER_LEN]), &file[HEADER_LEN..])
+    .decrypt(nonce, &file[HEADER_LEN..])
     .map(Zeroizing::new)
     .map_err(|_| WrongKey)
 }

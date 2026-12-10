@@ -20,7 +20,8 @@ tokio.workspace = true
 tokio-util.workspace = true
 futures.workspace = true
 reqwest.workspace = true
-keyring.workspace = true
+keyring-core.workspace = true
+dbus-secret-service-keyring-store.workspace = true
 argon2 = { workspace = true, features = ["zeroize"] }
 chacha20poly1305.workspace = true
 zeroize.workspace = true

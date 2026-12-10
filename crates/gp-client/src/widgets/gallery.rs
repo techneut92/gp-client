@@ -9,7 +9,7 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::{
   AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, InteractiveElement, IntoElement, Keystroke,
   Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels, PlatformInput, Render, ScrollHandle,
-  SharedString, Size, Styled, WeakEntity, Window, WindowBounds, WindowOptions, div, point, px, size,
+  SharedString, Size, Styled, Task, WeakEntity, Window, WindowBounds, WindowOptions, div, point, px, size,
 };
 
 use super::button::{Button, Kind};
@@ -162,9 +162,10 @@ impl Gallery {
     }
   }
 
-  /// Opens the gallery at `page` in a window of [`SIZE`], as the capture runner does. The page is
-  /// staged after the first frame, so the capture needs a second one.
-  pub fn open(cx: &mut App, page: GalleryPage) -> anyhow::Result<(gpui_kit::AnyWindowHandle, Entity<Gallery>)> {
+  /// Opens the gallery at `page` in a window of [`SIZE`], as the capture runner does. GPUI opens the
+  /// window on its next turn, when the task resolves. The page is staged after the first frame, so the
+  /// capture needs a second one.
+  pub fn open(cx: &mut App, page: GalleryPage) -> Task<anyhow::Result<(gpui_kit::AnyWindowHandle, Entity<Gallery>)>> {
     let options = WindowOptions {
       window_bounds: Some(WindowBounds::Windowed(Bounds::new(
         point(px(0.), px(0.)),

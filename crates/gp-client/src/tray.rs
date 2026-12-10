@@ -689,12 +689,11 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::mpsc::Sender;
 
+    use futures::StreamExt as _;
     use futures::channel::mpsc::{UnboundedReceiver, unbounded};
-    use zbus::MatchRule;
-    use zbus::blocking::{Connection, MessageIterator, Proxy};
     use zbus::message::Type;
     use zbus::proxy::CacheProperties;
-    use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+    use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, Proxy, Variant};
 
     use super::*;
 
@@ -828,10 +827,10 @@ mod tests {
     }
 
     fn connect(
-      build: impl FnOnce(zbus::blocking::connection::Builder<'static>) -> zbus::Result<Connection>,
+      build: impl FnOnce(zbus::connection::Builder<'static>) -> zbus::connection::Builder<'static>,
     ) -> Connection {
-      let builder = zbus::blocking::connection::Builder::address(address().as_str()).expect("the bus address");
-      build(builder).expect("on the private bus")
+      let builder = zbus::connection::Builder::address(address().as_str());
+      zbus::block_on(build(builder).build()).expect("on the private bus")
     }
 
     /// Polls `check` until it holds, for at most [`WAIT`].
@@ -880,9 +879,8 @@ mod tests {
         let (sender, registered) = channel();
         let connection = connect(|builder| {
           builder
-            .serve_at("/StatusNotifierWatcher", WatcherService(sender))?
-            .name(WATCHER)?
-            .build()
+            .serve_at("/StatusNotifierWatcher", WatcherService(sender))
+            .name(WATCHER)
         });
         Self {
           connection: Some(connection),
@@ -899,8 +897,10 @@ mod tests {
     impl Drop for Watcher {
       fn drop(&mut self) {
         if let Some(connection) = self.connection.take() {
-          let _ = connection.release_name(WATCHER);
-          let _ = connection.close();
+          zbus::block_on(async {
+            let _ = connection.release_name(WATCHER).await;
+            let _ = connection.close().await;
+          });
         }
       }
     }
@@ -917,32 +917,32 @@ mod tests {
       children: Vec<Entry>,
     }
 
-    fn plain<'a>(value: &'a Value<'a>) -> &'a Value<'a> {
+    fn plain<'a>(value: &'a Variant<'a>) -> &'a Variant<'a> {
       match value {
-        Value::Value(inner) => plain(inner),
+        Variant::Variant(inner) => plain(inner),
         value => value,
       }
     }
 
     /// A menu item `(ia{sv}av)`; its line is `-` for a separator and ends in ` [off]` when disabled.
-    fn entry(value: &Value<'_>) -> Entry {
-      let Value::Structure(item) = plain(value) else {
+    fn entry(value: &Variant<'_>) -> Entry {
+      let Variant::Structure(item) = plain(value) else {
         panic!("a menu item is a structure: {value:?}");
       };
-      let [Value::I32(id), Value::Dict(properties), Value::Array(children)] = item.fields() else {
+      let [Variant::I32(id), Variant::Dict(properties), Variant::Array(children)] = item.fields() else {
         panic!("a menu item is (ia{{sv}}av): {item:?}");
       };
       let mut text = HashMap::new();
       let mut enabled = true;
       for (key, value) in properties.iter() {
-        let (Value::Str(key), value) = (plain(key), plain(value)) else {
+        let (Variant::Str(key), value) = (plain(key), plain(value)) else {
           continue;
         };
         match value {
-          Value::Str(value) => {
+          Variant::Str(value) => {
             text.insert(key.to_string(), value.to_string());
           }
-          Value::Bool(value) if key.as_str() == "enabled" => enabled = *value,
+          Variant::Bool(value) if key.as_str() == "enabled" => enabled = *value,
           _ => {}
         }
       }
@@ -985,18 +985,19 @@ mod tests {
     impl Host {
       pub(super) fn new(item: String) -> Self {
         Self {
-          connection: connect(|builder| builder.build()),
+          connection: connect(|builder| builder),
           item,
         }
       }
 
       fn proxy(&self, path: &str, interface: &str) -> Proxy<'_> {
-        zbus::blocking::proxy::Builder::new(&self.connection)
+        let proxy = zbus::proxy::Builder::new(&self.connection)
           .destination(self.item.as_str())
-          .and_then(|b| b.path(path.to_owned()))
-          .and_then(|b| b.interface(interface.to_owned()))
-          .and_then(|b| b.cache_properties(CacheProperties::No).build())
-          .expect("a proxy")
+          .path(path.to_owned())
+          .interface(interface.to_owned())
+          .cache_properties(CacheProperties::No)
+          .build();
+        zbus::block_on(proxy).expect("a proxy")
       }
 
       fn item(&self) -> Proxy<'_> {
@@ -1010,13 +1011,9 @@ mod tests {
 
       pub(super) fn property<T>(&self, name: &str) -> T
       where
-        T: TryFrom<OwnedValue>,
-        T::Error: Into<zbus::Error>,
+        T: serde::de::DeserializeOwned + zbus::Type,
       {
-        self
-          .item()
-          .get_property(name)
-          .unwrap_or_else(|e| panic!("the item's {name}: {e}"))
+        zbus::block_on(self.item().get_property(name)).unwrap_or_else(|e| panic!("the item's {name}: {e}"))
       }
 
       /// `(icon name, pixmaps, title, description)`.
@@ -1030,23 +1027,19 @@ mod tests {
 
       /// A left click.
       pub(super) fn activate(&self) {
-        self.item().call_method("Activate", &(0i32, 0i32)).expect("Activate");
+        zbus::block_on(self.item().call_method("Activate", &(0i32, 0i32))).expect("Activate");
       }
 
       /// A middle click.
       pub(super) fn secondary_activate(&self) {
-        self
-          .item()
-          .call_method("SecondaryActivate", &(0i32, 0i32))
-          .expect("SecondaryActivate");
+        zbus::block_on(self.item().call_method("SecondaryActivate", &(0i32, 0i32))).expect("SecondaryActivate");
       }
 
       fn layout(&self) -> Vec<Entry> {
-        type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
-        let (_, (_, _, children)): (u32, Node) = self
-          .menu()
-          .call("GetLayout", &(0i32, -1i32, Vec::<String>::new()))
-          .expect("GetLayout");
+        type Node = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
+        let menu = self.menu();
+        let (_, (_, _, children)): (u32, Node) =
+          zbus::block_on(menu.call("GetLayout", &(0i32, -1i32, Vec::<String>::new()))).expect("GetLayout");
         children.iter().map(|child| entry(child)).collect()
       }
 
@@ -1060,9 +1053,8 @@ mod tests {
       /// Clicks the item whose line, without its indent, is `line`.
       pub(super) fn click(&self, line: &str) {
         let id = find(&self.layout(), line).unwrap_or_else(|| panic!("no menu item {line:?}"));
-        self
-          .menu()
-          .call_method("Event", &(id, "clicked", Value::I32(0), 0u32))
+        let menu = self.menu();
+        zbus::block_on(menu.call_method("Event", &(id, "clicked", Variant::I32(0), 0u32)))
           .unwrap_or_else(|e| panic!("clicking {line:?}: {e}"));
       }
 
@@ -1071,17 +1063,20 @@ mod tests {
         let rule = MatchRule::builder()
           .msg_type(Type::Signal)
           .interface("org.kde.StatusNotifierItem")
-          .and_then(|b| b.member("NewIcon"))
-          .expect("a match rule")
-          .build();
-        let signals = MessageIterator::for_match_rule(rule, &self.connection, None).expect("a NewIcon subscription");
+          .member("NewIcon")
+          .build()
+          .expect("a match rule");
+        let mut signals =
+          zbus::block_on(MessageStream::for_match_rule(rule, &self.connection, None)).expect("a NewIcon subscription");
         let (sender, received) = channel();
         thread::spawn(move || {
-          for signal in signals {
-            if signal.is_err() || sender.send(Instant::now()).is_err() {
-              break;
+          zbus::block_on(async move {
+            while let Some(signal) = signals.next().await {
+              if signal.is_err() || sender.send(Instant::now()).is_err() {
+                break;
+              }
             }
-          }
+          })
         });
         received
       }

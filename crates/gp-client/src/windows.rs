@@ -77,7 +77,8 @@ const FIRST_FOCUS: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy)]
 struct Shown {
-  handle: AnyWindowHandle,
+  /// `None` until GPUI has opened the window, which it does on its next turn.
+  handle: Option<AnyWindowHandle>,
   /// From opening until the window is first active, for at most [`FIRST_FOCUS`]: Wayland marks a
   /// window active only once the compositor has focused it, so a reveal in that time keeps it.
   arriving: bool,
@@ -94,26 +95,23 @@ pub(crate) fn init(cx: &mut App) {
   cx.on_window_closed(|cx, id| {
     cx.global_mut::<Windows>()
       .0
-      .retain(|_, shown| shown.handle.window_id() != id);
+      .retain(|_, shown| shown.handle.is_none_or(|handle| handle.window_id() != id));
   })
   .detach();
-}
-
-fn handle(surface: Surface, cx: &App) -> Option<AnyWindowHandle> {
-  cx.global::<Windows>().0.get(&surface).map(|shown| shown.handle)
 }
 
 /// The window `id` has arrived: a reveal from now on treats it as any other open window.
 fn settle(id: WindowId, cx: &mut App) {
   for shown in cx.global_mut::<Windows>().0.values_mut() {
-    if shown.handle.window_id() == id {
+    if shown.handle.is_some_and(|handle| handle.window_id() == id) {
       shown.arriving = false;
     }
   }
 }
 
+/// Open, or opening.
 pub(crate) fn is_open(surface: Surface, cx: &App) -> bool {
-  handle(surface, cx).is_some()
+  cx.global::<Windows>().0.contains_key(&surface)
 }
 
 /// Brings a window to the front. An open window stays when it is active or still arriving. On X11 an
@@ -122,6 +120,7 @@ pub(crate) fn is_open(surface: Surface, cx: &App) -> bool {
 /// without a token (G11). A closed window opens centred.
 pub(crate) fn show(surface: Surface, cx: &mut App) {
   if let Some(Shown { handle, arriving }) = cx.global::<Windows>().0.get(&surface).copied() {
+    let Some(handle) = handle else { return };
     let kept = handle.update(cx, |_, window, _| {
       if arriving || window.is_window_active() || platform::x11_activate(window) {
         return true;
@@ -135,7 +134,7 @@ pub(crate) fn show(surface: Surface, cx: &mut App) {
     cx.global_mut::<Windows>().0.remove(&surface);
   }
   let bounds = Bounds::centered(None, surface.size(), cx);
-  let opened = gpui_kit::open_window(options(surface, bounds), cx, |window, cx| {
+  let opened = gpui_kit::open_window(options(surface, bounds), cx, move |window, cx| {
     window.set_window_title(surface.title());
     platform::x11_hints(window, surface.size(), surface == Surface::Main);
     window.on_window_should_close(cx, move |_, cx| {
@@ -154,18 +153,37 @@ pub(crate) fn show(surface: Surface, cx: &mut App) {
     });
     view
   });
-  match opened {
-    Ok((handle, _)) => {
-      let shown = Shown { handle, arriving: true };
-      cx.global_mut::<Windows>().0.insert(surface, shown);
-      cx.spawn(async move |cx| {
-        cx.background_executor().timer(FIRST_FOCUS).await;
-        cx.update(|cx| settle(handle.window_id(), cx));
-      })
-      .detach();
+  let opening = Shown {
+    handle: None,
+    arriving: true,
+  };
+  cx.global_mut::<Windows>().0.insert(surface, opening);
+  cx.spawn(async move |cx| {
+    let opened = opened.await;
+    let handle = cx.update(|cx| {
+      let windows = &mut cx.global_mut::<Windows>().0;
+      match opened {
+        Ok((handle, _)) => {
+          let shown = Shown {
+            handle: Some(handle),
+            arriving: true,
+          };
+          windows.insert(surface, shown);
+          Some(handle)
+        }
+        Err(e) => {
+          windows.remove(&surface);
+          tracing::error!("opening the {surface:?} window failed: {e:#}");
+          None
+        }
+      }
+    });
+    if let Some(handle) = handle {
+      cx.background_executor().timer(FIRST_FOCUS).await;
+      cx.update(|cx| settle(handle.window_id(), cx));
     }
-    Err(e) => tracing::error!("opening the {surface:?} window failed: {e:#}"),
-  }
+  })
+  .detach();
 }
 
 pub(crate) fn reveal(cx: &mut App) {
@@ -251,7 +269,12 @@ pub(crate) fn quit(cx: &mut App) {
 
 /// After a locale switch: new window titles and a re-render of every window, nothing re-created.
 pub(crate) fn relocalize(cx: &mut App) {
-  let open: Vec<(Surface, AnyWindowHandle)> = cx.global::<Windows>().0.iter().map(|(s, w)| (*s, w.handle)).collect();
+  let open: Vec<(Surface, AnyWindowHandle)> = cx
+    .global::<Windows>()
+    .0
+    .iter()
+    .filter_map(|(s, w)| Some((*s, w.handle?)))
+    .collect();
   for (surface, handle) in open {
     let _ = handle.update(cx, |_, window, _| window.set_window_title(surface.title()));
   }
@@ -314,9 +337,14 @@ pub(crate) mod headless {
   use crate::store::headless::{english, start};
   use crate::store::{MainRoute, StoreEvent};
 
+  fn handle(surface: Surface, cx: &App) -> Option<AnyWindowHandle> {
+    cx.global::<Windows>().0.get(&surface).and_then(|shown| shown.handle)
+  }
+
   /// Shows `surface` and, as a window manager does with a new window, activates it.
   fn open(surface: Surface, cx: &mut TestAppContext) -> AnyWindowHandle {
     with_locale(Locale::En, || cx.update(|cx| show(surface, cx)));
+    cx.run_until_parked();
     let window = cx.update(|cx| handle(surface, cx)).expect("the window is open");
     window
       .update(cx, |_, window, _| window.activate_window())
@@ -404,15 +432,15 @@ pub(crate) mod headless {
   #[gpui_kit::test]
   fn a_window_that_was_not_focused_yet_is_kept_for_its_first_second(cx: &mut TestAppContext) {
     let _core = start(english(), cx);
-    let first = with_locale(Locale::En, || {
+    with_locale(Locale::En, || {
       cx.update(|cx| {
         show(Surface::Main, cx);
         show(Surface::Main, cx);
-        handle(Surface::Main, cx)
       })
-    })
-    .expect("the window is open");
+    });
     cx.run_until_parked();
+    let first = cx.update(|cx| handle(Surface::Main, cx)).expect("the window is open");
+    assert_eq!(cx.windows(), [first]);
     let view = root(first, cx);
     let shown = |cx: &mut TestAppContext| {
       with_locale(Locale::En, || cx.update(|cx| show(Surface::Main, cx)));
@@ -514,6 +542,7 @@ pub(crate) mod headless {
     app.tray_online = true;
     let core = start(app, cx);
     cx.update(|cx| open_editor(Some("work".into()), cx));
+    cx.run_until_parked();
     cx.update(|cx| {
       core.store.update(cx, |store, _| {
         store.ui.editor.dirty = true;
