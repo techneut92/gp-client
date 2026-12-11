@@ -1,0 +1,3 @@
+// Scenario 20: a 1.6.x backend: GPService1 only, no GPService2.
+// The GUI must refuse it before any scripted call.
+{"serve":["GPService1"]}

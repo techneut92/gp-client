@@ -1,0 +1,493 @@
+//! "Copy diagnostics" (design 1.17): plain English lines in a fixed order. Nothing that names a person,
+//! an identity, a secret, a tunnel address or a portal path beyond the host goes in.
+
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use super::{APP_VERSION, FlatpakInstall, FlatpakOrigin, RunningAs, SystemInfo};
+use crate::protocol::{DisconnectReason, Failure, TunnelTransport};
+use crate::session::snapshot::{AppSnapshot, ConnSnapshot, Phase};
+
+const UNKNOWN: &str = "unknown";
+const HELPER_WAIT: Duration = Duration::from_secs(5);
+
+/// What the sign-in helper's `--version` names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Toolkit {
+  pub webkit: Option<String>,
+  pub gtk: Option<String>,
+}
+
+pub(crate) struct Facts<'a> {
+  pub app: &'a AppSnapshot,
+  pub conn: &'a ConnSnapshot,
+  /// `XDG_SESSION_TYPE`.
+  pub session_type: Option<&'a str>,
+  pub desktop: &'a str,
+  pub toolkit: Toolkit,
+}
+
+pub(crate) fn render(facts: &Facts<'_>) -> String {
+  let (app, conn) = (facts.app, facts.conn);
+  let system = &app.system;
+  let or_unknown = |value: Option<&str>| value.filter(|v| !v.is_empty()).unwrap_or(UNKNOWN).to_owned();
+  let lines = [
+    format!("GP Client {APP_VERSION} ({})", running(system)),
+    format!("OS: {}", or_unknown(system.os_name.as_deref())),
+    format!(
+      "Session: {}, {}",
+      or_unknown(facts.session_type),
+      or_unknown(Some(facts.desktop))
+    ),
+    format!("Backend: {}", backend(system)),
+    format!("State: {}", state(conn)),
+    format!("Last failure: {}", last_failure(conn).unwrap_or_else(|| "none".into())),
+    format!(
+      "SSO graphics: {}; helper last exit: {}",
+      app.config.sso_graphics.as_str(),
+      system
+        .sso_helper_exit
+        .map_or_else(|| "none".into(), |code| code.to_string())
+    ),
+    format!(
+      "WebKitGTK: {}; GTK: {}",
+      or_unknown(facts.toolkit.webkit.as_deref()),
+      or_unknown(facts.toolkit.gtk.as_deref())
+    ),
+  ];
+  lines.map(|line| line + "\n").concat()
+}
+
+fn running(system: &SystemInfo) -> String {
+  match &system.running_as {
+    None => "detecting".into(),
+    Some(RunningAs::Flatpak(FlatpakInstall { origin, runtime, .. })) => {
+      let source = match origin {
+        FlatpakOrigin::Flathub => "Flatpak from Flathub",
+        FlatpakOrigin::Bundle => "Flatpak",
+        FlatpakOrigin::Unknown => "Flatpak of unknown origin",
+      };
+      runtime
+        .as_ref()
+        .map_or_else(|| source.to_owned(), |runtime| format!("{source}, {runtime}"))
+    }
+    Some(RunningAs::Package { .. }) => system.install_kind.map_or_else(
+      || "native package".into(),
+      |kind| format!("native package, {}", kind.as_str()),
+    ),
+    Some(RunningAs::Source) => "source build".into(),
+    Some(RunningAs::Other) => "unknown install".into(),
+  }
+}
+
+fn backend(system: &SystemInfo) -> String {
+  let Some(gate) = system.gate else {
+    return "not checked".into();
+  };
+  let mut parts = Vec::new();
+  if let Some(backend) = &system.backend {
+    parts.push(backend.version.clone());
+    parts.push(format!("protocol {}-{}", backend.protocol.0, backend.protocol.1));
+  }
+  parts.push(format!("gate {}", gate.as_str()));
+  parts.join(", ")
+}
+
+fn state(conn: &ConnSnapshot) -> String {
+  let phase = match conn.phase {
+    Phase::Idle => "idle",
+    Phase::Preparing => "preparing",
+    Phase::Authenticating => "authenticating",
+    Phase::Connecting => "connecting",
+    Phase::Connected => "connected",
+    Phase::Reconnecting { .. } => "reconnecting",
+    Phase::Disconnecting { .. } => "disconnecting",
+  };
+  let retries = match (&conn.phase, &conn.ended) {
+    (Phase::Reconnecting { retry, .. }, _) => *retry,
+    (_, Some(DisconnectReason::Dropped { retries, .. })) => *retries,
+    _ => 0,
+  };
+  match conn.connected.as_deref().map(|connected| connected.transport) {
+    Some(transport) => {
+      let transport = match transport {
+        TunnelTransport::Negotiating => "negotiating",
+        TunnelTransport::Esp => "esp",
+        TunnelTransport::Tls => "tls",
+      };
+      format!("{phase}, transport {transport}, retries {retries}")
+    }
+    None => format!("{phase}, retries {retries}"),
+  }
+}
+
+/// The failure code with its certificate reason or rejected field, and the host; never its detail.
+fn last_failure(conn: &ConnSnapshot) -> Option<String> {
+  let failure: &Failure = match conn.ended.as_ref()? {
+    DisconnectReason::Failed { failure } => failure,
+    DisconnectReason::Dropped {
+      failure: Some(failure), ..
+    } => failure,
+    _ => return None,
+  };
+  let kind = serde_json::to_value(&failure.kind).ok()?;
+  let code = kind.get("code")?.as_str()?;
+  let qualifier = ["reason", "field"]
+    .iter()
+    .find_map(|key| kind.get(*key)?.as_str())
+    .map(|value| format!("({value})"))
+    .unwrap_or_default();
+  let at = failure
+    .server
+    .as_deref()
+    .map(host)
+    .filter(|host| !host.is_empty())
+    .map(|host| format!(" at {host}"))
+    .unwrap_or_default();
+  Some(format!("{code}{qualifier}{at}"))
+}
+
+/// `host[:port]` of `server`, without a scheme, credentials, path, query or fragment.
+fn host(server: &str) -> &str {
+  let rest = server.split_once("://").map_or(server, |(_, rest)| rest);
+  let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+  authority.rsplit('@').next().unwrap_or("")
+}
+
+/// Runs the helper's `--version` for at most 5 s.
+pub(crate) async fn toolkit(helper: &Path) -> Toolkit {
+  let run = tokio::process::Command::new(helper)
+    .arg("--version")
+    .stdin(Stdio::null())
+    .stderr(Stdio::null())
+    .kill_on_drop(true)
+    .output();
+  match tokio::time::timeout(HELPER_WAIT, run).await {
+    Ok(Ok(output)) if output.status.success() => parse_toolkit(&String::from_utf8_lossy(&output.stdout)),
+    Ok(Ok(output)) => {
+      tracing::info!("helper --version ended with {}", output.status);
+      Toolkit::default()
+    }
+    Ok(Err(e)) => {
+      tracing::info!("helper --version not run: {e}");
+      Toolkit::default()
+    }
+    Err(_) => {
+      tracing::info!("helper --version did not answer");
+      Toolkit::default()
+    }
+  }
+}
+
+/// The version after the words `WebKitGTK` and `GTK`, with or without a colon.
+fn parse_toolkit(text: &str) -> Toolkit {
+  let words: Vec<&str> = text
+    .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | ':' | '='))
+    .filter(|word| !word.is_empty())
+    .collect();
+  let after = |name: &str| {
+    words
+      .windows(2)
+      .find(|pair| pair[0].eq_ignore_ascii_case(name) && pair[1].starts_with(|c: char| c.is_ascii_digit()))
+      .map(|pair| pair[1].to_owned())
+  };
+  Toolkit {
+    webkit: after("WebKitGTK"),
+    gtk: after("GTK"),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::sync::Arc;
+
+  use super::*;
+  use crate::identity::AuthMethod;
+  use crate::protocol::{
+    CertificateReason, ConnectedInfo, FailureKind, Gateway, SignInUse, TunnelAddress, TunnelConfiguration,
+  };
+  use crate::session::snapshot::{Challenge, IdentitySummary};
+  use crate::system::{BackendGate, BackendInfo, FlatpakScope, InstallKind};
+
+  const CANARIES: [&str; 9] = [
+    "Canary-Identity",
+    "canary.user",
+    "hunter2-pw",
+    "cookie-ABCDEF",
+    "S3cr3t-PIN-4711",
+    "10.99.88.77",
+    "fd00:99::77",
+    "portal-canary-path",
+    "SAMLResponse",
+  ];
+
+  fn connected() -> ConnectedInfo {
+    ConnectedInfo {
+      portal: "vpn.example.com/portal-canary-path".into(),
+      gateway: Gateway {
+        name: "Canary-Identity gateway".into(),
+        address: "gw.example.com".into(),
+      },
+      gateways: Vec::new(),
+      established_at: 0,
+      session: None,
+      tunnel: TunnelConfiguration {
+        interface: "tun0".into(),
+        ipv4: Some(TunnelAddress {
+          address: "10.99.88.77".into(),
+          prefix_length: 32,
+        }),
+        ipv6: Some(TunnelAddress {
+          address: "fd00:99::77".into(),
+          prefix_length: 128,
+        }),
+        gateway_ip: "198.51.100.7".into(),
+        dns: vec!["10.99.88.1".into()],
+        search_domains: Vec::new(),
+        split_dns: Vec::new(),
+        included_routes: vec!["10.99.0.0/16".into()],
+        excluded_routes: Vec::new(),
+        mtu: 1400,
+        truncated: false,
+      },
+      transport: TunnelTransport::Esp,
+      skipped: Vec::new(),
+      sign_in: SignInUse::Saved,
+    }
+  }
+
+  fn failure(kind: FailureKind, server: &str) -> Failure {
+    Failure {
+      kind,
+      detail: "hunter2-pw cookie-ABCDEF S3cr3t-PIN-4711 SAMLResponse=PHNhbWw".into(),
+      server: Some(server.into()),
+    }
+  }
+
+  fn app() -> AppSnapshot {
+    let mut app = AppSnapshot::default();
+    app.identities.push(IdentitySummary {
+      name: "Canary-Identity".into(),
+      portal: "vpn.example.com/portal-canary-path".into(),
+      auth_method: AuthMethod::Saml,
+      as_gateway: false,
+      username: "canary.user".into(),
+      cert_file_name: None,
+      smart_card: None,
+      vpnc_script_rejected: false,
+    });
+    app.system.running_as = Some(RunningAs::Flatpak(FlatpakInstall {
+      origin: FlatpakOrigin::Bundle,
+      scope: Some(FlatpakScope::User),
+      branch: Some("master".into()),
+      runtime: Some("GNOME Platform 51".into()),
+    }));
+    app.system.install_kind = Some(InstallKind::RpmOstree);
+    app.system.os_name = Some("Fedora Linux 44 (Atomic)".into());
+    app.system.gate = Some(BackendGate::Ok);
+    app.system.backend = Some(BackendInfo {
+      version: "1.7.0 (abcdef123)".into(),
+      protocol: (5, 6),
+    });
+    app.system.sso_helper_exit = Some(0);
+    app
+  }
+
+  fn conn() -> ConnSnapshot {
+    ConnSnapshot {
+      identity: Some("Canary-Identity".into()),
+      phase: Phase::Connected,
+      challenge: Some(Challenge::Mfa {
+        prompt_id: 1,
+        message: "S3cr3t-PIN-4711".into(),
+      }),
+      connected: Some(Arc::new(connected())),
+      ended: Some(DisconnectReason::Failed {
+        failure: failure(
+          FailureKind::TlsHandshake,
+          "canary.user:hunter2-pw@vpn.example.com/portal-canary-path?SAMLResponse=1",
+        ),
+      }),
+      ..ConnSnapshot::default()
+    }
+  }
+
+  fn report(app: &AppSnapshot, conn: &ConnSnapshot) -> String {
+    render(&Facts {
+      app,
+      conn,
+      session_type: Some("wayland"),
+      desktop: "COSMIC",
+      toolkit: Toolkit {
+        webkit: Some("2.54.1".into()),
+        gtk: Some("4.24.1".into()),
+      },
+    })
+  }
+
+  #[test]
+  fn the_report_has_the_fixed_lines_and_no_private_data() {
+    let report = report(&app(), &conn());
+    assert_eq!(
+      report,
+      format!(
+        "GP Client {APP_VERSION} (Flatpak, GNOME Platform 51)\n\
+         OS: Fedora Linux 44 (Atomic)\n\
+         Session: wayland, COSMIC\n\
+         Backend: 1.7.0 (abcdef123), protocol 5-6, gate ok\n\
+         State: connected, transport esp, retries 0\n\
+         Last failure: tlsHandshake at vpn.example.com\n\
+         SSO graphics: default; helper last exit: 0\n\
+         WebKitGTK: 2.54.1; GTK: 4.24.1\n"
+      )
+    );
+    for canary in CANARIES {
+      assert!(!report.contains(canary), "{canary} leaked:\n{report}");
+    }
+  }
+
+  #[test]
+  fn unknown_and_failed_states_read_plainly() {
+    let mut app = AppSnapshot::default();
+    let conn = ConnSnapshot {
+      phase: Phase::Reconnecting {
+        retry: 2,
+        gives_up_at: 0,
+      },
+      ended: Some(DisconnectReason::Dropped {
+        retries: 9,
+        failure: Some(failure(
+          FailureKind::ServerCertificate {
+            reason: CertificateReason::Expired,
+          },
+          "[2001:db8::1]:443",
+        )),
+      }),
+      ..ConnSnapshot::default()
+    };
+    let lines = |app: &AppSnapshot, conn: &ConnSnapshot| {
+      render(&Facts {
+        app,
+        conn,
+        session_type: None,
+        desktop: "",
+        toolkit: Toolkit::default(),
+      })
+    };
+    let report = lines(&app, &conn);
+    assert!(report.starts_with(&format!(
+      "GP Client {APP_VERSION} (detecting)\nOS: unknown\nSession: unknown, unknown\n"
+    )));
+    assert!(report.contains("\nBackend: not checked\n"), "{report}");
+    assert!(report.contains("\nState: reconnecting, retries 2\n"), "{report}");
+    assert!(
+      report.contains("\nLast failure: serverCertificate(expired) at [2001:db8::1]:443\n"),
+      "{report}"
+    );
+    assert!(
+      report.contains("helper last exit: none\nWebKitGTK: unknown; GTK: unknown\n"),
+      "{report}"
+    );
+
+    for (origin, source) in [
+      (FlatpakOrigin::Flathub, "Flatpak from Flathub"),
+      (FlatpakOrigin::Unknown, "Flatpak of unknown origin"),
+    ] {
+      app.system.running_as = Some(RunningAs::Flatpak(FlatpakInstall {
+        origin,
+        scope: None,
+        branch: None,
+        runtime: None,
+      }));
+      let report = lines(&app, &ConnSnapshot::default());
+      assert!(
+        report.starts_with(&format!("GP Client {APP_VERSION} ({source})\n")),
+        "{report}"
+      );
+    }
+
+    app.system.gate = Some(BackendGate::Missing);
+    app.system.running_as = Some(RunningAs::Package { from_repository: true });
+    app.system.install_kind = Some(InstallKind::Dnf);
+    let idle = ConnSnapshot {
+      ended: Some(DisconnectReason::Failed {
+        failure: Failure {
+          kind: FailureKind::RequestRejected {
+            field: crate::protocol::RejectedField::VpncScript,
+          },
+          detail: String::new(),
+          server: None,
+        },
+      }),
+      ..ConnSnapshot::default()
+    };
+    let report = lines(&app, &idle);
+    assert!(
+      report.starts_with(&format!("GP Client {APP_VERSION} (native package, dnf)\n")),
+      "{report}"
+    );
+    assert!(report.contains("\nBackend: gate missing\n"), "{report}");
+    assert!(report.contains("\nState: idle, retries 0\n"), "{report}");
+    assert!(
+      report.contains("\nLast failure: requestRejected(vpncScript)\n"),
+      "{report}"
+    );
+    let user = ConnSnapshot {
+      ended: Some(DisconnectReason::SessionEnded {
+        message: Some("Canary-Identity was signed out".into()),
+      }),
+      ..ConnSnapshot::default()
+    };
+    assert!(lines(&app, &user).contains("\nLast failure: none\n"));
+  }
+
+  #[test]
+  fn hosts_keep_only_the_authority() {
+    for (server, expected) in [
+      ("vpn.example.com", "vpn.example.com"),
+      ("vpn.example.com:4443", "vpn.example.com:4443"),
+      ("https://u:p@vpn.example.com/global-protect?x=1#y", "vpn.example.com"),
+      ("u@[2001:db8::1]:443/path", "[2001:db8::1]:443"),
+      ("", ""),
+    ] {
+      assert_eq!(host(server), expected, "{server}");
+    }
+  }
+
+  #[test]
+  fn toolkit_versions_come_from_the_helper_line() {
+    let both = Toolkit {
+      webkit: Some("2.54.1".into()),
+      gtk: Some("4.24.1".into()),
+    };
+    for text in [
+      "gp-client-sso 2.0.0 (GTK 4.24.1, WebKitGTK 2.54.1)\n",
+      "gp-client-sso 2.0.0\nGTK: 4.24.1\nWebKitGTK: 2.54.1\n",
+      "WebKitGTK=2.54.1 GTK=4.24.1",
+    ] {
+      assert_eq!(parse_toolkit(text), both, "{text}");
+    }
+    assert_eq!(parse_toolkit("gp-client-sso 2.0.0\n"), Toolkit::default());
+    assert_eq!(
+      parse_toolkit("GTK unknown WebKitGTK 2.54.1"),
+      Toolkit {
+        webkit: Some("2.54.1".into()),
+        gtk: None,
+      }
+    );
+  }
+
+  #[tokio::test]
+  async fn a_missing_or_failing_helper_reads_as_unknown() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(toolkit(&dir.path().join("absent")).await, Toolkit::default());
+    let failing = dir.path().join("failing");
+    std::fs::write(&failing, "#!/bin/sh\necho 'GTK 4.24.1'\nexit 1\n").unwrap();
+    {
+      use std::os::unix::fs::PermissionsExt;
+      std::fs::set_permissions(&failing, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert_eq!(toolkit(&failing).await, Toolkit::default());
+  }
+}

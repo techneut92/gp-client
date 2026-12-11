@@ -1,0 +1,33 @@
+// Scenario 7: gateway select with "Always use this gateway", then a fixed connect.
+// The test passes all three gateways: GW1 and GW2 are its local TCP listeners, GW3 a Blackhole, a local
+// address that never answers, so its ping times out after 3 s on any network. The defaults are loopback
+// ports nobody listens on.
+{"vars":{"GW1":"127.0.0.1:10441","GW2":"127.0.0.1:10442","GW3":"127.0.0.1:10443"}}
+{"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com"}}}}
+{"reply":{"ok":{"kind":"prompt","prompt":{"kind":"password","usernameLabel":"Username","passwordLabel":"Password"}}}}
+{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"},"gateway":{"mode":"ask"}}}}
+{"reply":{"ok":1}}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"prelogin"}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"portalConfig"}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"gatewaySelect","promptId":1,"portal":"vpn.example.com","preferred":"${GW1}","gateways":[{"name":"EU-West","address":"${GW1}"},{"name":"US-East","address":"${GW2}"},{"name":"AP-South","address":"${GW3}"}]}},"afterMs":50}
+{"expect":"GPService2.Answer","args":{"promptId":1,"answer":{"kind":"gateway","address":"${GW2}"}}}
+{"reply":{"ok":null}}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"gatewayLogin","gateway":{"name":"US-East","address":"${GW2}"}}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"US-East","address":"${GW2}"}}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"US-East","address":"${GW2}"},"gateways":[{"name":"EU-West","address":"${GW1}"},{"name":"US-East","address":"${GW2}"},{"name":"AP-South","address":"${GW3}"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[],"signIn":"interactive"}}},"afterMs":50}
+{"expect":"GPService2.Disconnect"}
+{"emit":{"attempt":1,"state":{"kind":"disconnecting","cancelling":false}}}
+{"emit":{"attempt":1,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}
+// gateway_fixed is written: the next connect names the gateway.
+{"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com"}}}}
+{"reply":{"ok":{"kind":"prompt","prompt":{"kind":"password","usernameLabel":"Username","passwordLabel":"Password"}}}}
+{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"},"gateway":{"mode":"fixed","address":"${GW2}"}}}}
+{"reply":{"ok":2}}
+{"emit":{"attempt":2,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"prelogin"}},"afterMs":50}
+{"emit":{"attempt":2,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"portalConfig"}},"afterMs":50}
+{"emit":{"attempt":2,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"gatewayLogin","gateway":{"name":"US-East","address":"${GW2}"}}},"afterMs":50}
+{"emit":{"attempt":2,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"US-East","address":"${GW2}"}}},"afterMs":50}
+{"emit":{"attempt":2,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"US-East","address":"${GW2}"},"gateways":[{"name":"EU-West","address":"${GW1}"},{"name":"US-East","address":"${GW2}"},{"name":"AP-South","address":"${GW3}"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[],"signIn":"interactive"}}},"afterMs":50}
+{"expect":"GPService2.Disconnect"}
+{"emit":{"attempt":2,"state":{"kind":"disconnecting","cancelling":false}}}
+{"emit":{"attempt":2,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}

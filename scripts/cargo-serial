@@ -1,0 +1,22 @@
+#!/bin/sh
+# Runs cargo under a per-user lock, so only one cargo process builds on the workstation at a time.
+# The lock is held until cargo exits; processes cargo starts do not inherit it.
+# `run` and its alias `r` are refused: the lock would stay held for as long as the program runs.
+set -eu
+value=false
+for arg do
+  if $value; then
+    value=false
+    continue
+  fi
+  case $arg in
+    --config | --color | --explain | -C | -Z) value=true ;;
+    +* | -?*) ;;
+    run | r)
+      echo "cargo-serial: build with cargo-serial, then start the binary from target/ directly" >&2
+      exit 2
+      ;;
+    *) break ;;
+  esac
+done
+exec flock -o "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/gp-cargo.lock" cargo "$@"

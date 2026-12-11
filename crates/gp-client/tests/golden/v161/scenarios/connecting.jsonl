@@ -1,0 +1,8 @@
+// Connect: the portal asks for a password, the GUI sends the stored one, and the tunnel is still coming up.
+{"serve":["GPService1"]}
+{"vars":{"UP":"${nowMs}","EXPIRES":"${now+28800}"}}
+{"expect":"GPService1.Probe"}
+{"reply":{"ok":{"kind":"standard","username_label":"Username","password_label":"Password"}}}
+{"expect":"GPService1.ConnectAuth"}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"prelogin"}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}

@@ -1,23 +1,14 @@
-# Flatpak manifest for GP Client — the GUI only. The privileged backend
-# (gpservice: openconnect + tun) can't be sandboxed; it ships as a host .deb/.rpm
-# and is reached over D-Bus (--system-talk-name below). The in-app "backend not
-# installed" screen guides the host install.
+# GP Client and its sign-in helper, built from one Cargo workspace. The privileged backend (gpservice:
+# openconnect and the tun device) cannot run in a sandbox; it is a host package, reached over the system
+# bus, and the app's backend screen installs it.
 #
-# Smart-card / YubiKey:
-#   * --socket=pcsc bridges the host pcscd into the sandbox (no USB passthrough),
-#     which is what makes PKCS#11 work.
-#   * The runtime has no opensc, so pcsc-lite (client lib) + opensc are bundled;
-#     the module lands at /app/lib/pkcs11/opensc-pkcs11.so and pkcs11-tool at
-#     /app/bin — both of which gp-client's pkcs11.rs probes for.
-#
-# Build with packaging/flatpak/flatpak-build.sh, which installs the runtime/SDK,
-# vendors the cargo registry (cargo-sources.json), and runs flatpak-builder.
+# This file is the Flathub manifest: the source is the release tag, and cargo-sources.json (generated
+# from that tag's Cargo.lock, see docs/packaging.md) vendors every crate for the offline build. The
+# release workflow builds the bundle from the checked-out commit through the same file.
 app-id: io.github.techneut92.GPClient
 runtime: org.gnome.Platform
-runtime-version: '50'
+runtime-version: '51'
 sdk: org.gnome.Sdk
-sdk-extensions:
-  - org.freedesktop.Sdk.Extension.rust-stable
 command: gp-client
 
 finish-args:
@@ -25,121 +16,144 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
-  # Update check hits the GitHub Releases API.
+  # Update checks, the identity provider's pages in the sign-in window, and the loopback address that
+  # browser sign-in returns to.
   - --share=network
-  # Smart card: talk to the host pcscd (YubiKey PIV).
+  # Smart cards (YubiKey PIV and other PKCS#11 tokens) through the host's pcscd.
   - --socket=pcsc
-  # The root backend, over the system bus.
+  # The VPN backend, a host service on the system bus.
   - --system-talk-name=io.github.techneut92.GPService
-  # "Remember unlock" — store the master PIN in the desktop secret store.
+  # Remember unlock: the master PIN in the desktop's Secret Service, in the item GP Client 1.x created.
   - --talk-name=org.freedesktop.secrets
-  # Desktop integration: notifications + system-tray (SNI).
+  # Desktop notifications and the tray icon.
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
-  # Portals: file chooser (cert-file auth) + OpenURI (system-browser SSO).
-  - --talk-name=org.freedesktop.portal.Desktop
-  # Run host commands (flatpak update / pkexec backend install / xdg-open) via
-  # flatpak-spawn --host.
+  # Host commands through flatpak-spawn --host. The backend cannot be sandboxed, so GP Client installs
+  # and updates it on the host: it reads the host's os-release to pick the package manager and runs the
+  # install through pkexec, after checking the download against SHA256SUMS, then restarts the service.
+  # It also registers itself with the host's xdg-mime as the handler of the sign-in callback scheme for
+  # browser sign-in, reads with flatpak info where this app was installed from so that a Flathub install
+  # never updates itself, restarts itself with flatpak run after updating a GitHub bundle install,
+  # reboots after a backend update on an image-based system, and removes the predecessor app gpgui
+  # after importing its identities, only when the user asks.
   - --talk-name=org.freedesktop.Flatpak
-  # Write the host autostart entry and the Pop Shell float-rule (best-effort).
+  # Run at startup: GP Client writes and removes only its own entry, gp-client.desktop, the file name
+  # GP Client 1.x used, so an existing entry is updated in place.
   - --filesystem=xdg-config/autostart:create
+  # Tiling desktops: the windows have a fixed size and must float. GP Client adds only its own float
+  # rule, only when Pop Shell or COSMIC is in use, re-reading the file right before an atomic rename.
   - --filesystem=xdg-config/pop-shell:create
-  # One-time, read-only: import settings from the predecessor gpgui on first run.
+  - --filesystem=xdg-config/cosmic/com.system76.CosmicSettings.WindowRules:create
+  # Read only: the one-time import of identities and settings from the predecessor app gpgui.
   - --filesystem=~/.var/app/io.github.techneut92.gpgui:ro
-  # Read-only host /etc, for the host CA trust bundle at
-  # /run/host/etc/pki/ca-trust/extracted/pem/. The SSO webview falls back to it
-  # for TLS validation when the runtime's p11-kit trust bridge is broken (an
-  # empty sandbox trust store blocks sign-in — GH #23), and it carries any
-  # private/corporate CA anchors that a public bundle lacks.
+  # Read only: the host's CA bundles, which the sign-in window falls back to when the runtime's trust
+  # store cannot verify a corporate identity provider (GH #23).
   - --filesystem=host-etc:ro
 
 modules:
-  # libpcsclite client (to reach host pcscd via --socket=pcsc). The client/socket
-  # protocol is MAJOR 4 with backward-compat to MINOR 4 (pcsc-lite ~1.9+), so
-  # this bundled client interoperates with any modern host pcscd, older or newer.
+  # The pcsc-lite client library, to reach the host's pcscd through --socket=pcsc.
   - name: pcsc-lite
     buildsystem: meson
     config-opts:
-      # Force /app/lib: the fdo SDK's meson defaults libdir to lib64, but the
-      # flatpak loader path is /app/lib — libpcsclite.so.1 in lib64 is never
-      # found, so opensc falls back to a runtime lib that can't reach pcscd and
-      # the in-app smart-card cert scan dies with CKR_GENERAL_ERROR.
+      # The loader path is /app/lib; the SDK's meson default lib64 would leave opensc on the runtime's
+      # library, which cannot reach pcscd.
       - --libdir=lib
       - -Dlibsystemd=false
       - -Dlibudev=false
       - -Dpolkit=false
-    # Ship the BSD-3-Clause license text with the bundled binary. meson builds
-    # out-of-tree in _flatpak_build/, so COPYING is one directory up.
     post-install:
       - install -Dm644 ../COPYING /app/share/licenses/pcsc-lite/COPYING
     sources:
-      # Git tag rather than the apdu.fr tarball: that server keeps only the
-      # latest two releases, so a pinned tarball 404s on the next release. pcsc-lite
-      # uses meson since 2.x, which builds straight from a git checkout — and tags
-      # don't disappear.
       - type: git
         url: https://salsa.debian.org/rousseau/PCSC.git
-        tag: '2.5.1'
-        commit: 5b93c58217f3633800264f68054f58c211090b45
+        tag: 2.5.5
+        commit: ef322f6dd1483e4596fc8fc994a06ade55e7fb8b
 
-  # opensc — provides /app/lib/pkcs11/opensc-pkcs11.so and /app/bin/pkcs11-tool
+  # OpenSC: /app/lib/pkcs11/opensc-pkcs11.so and /app/bin/pkcs11-tool, which GP Client looks for.
   - name: opensc
     config-opts:
       - --disable-static
-    # GCC 14 (fdo 25.08 SDK) promotes several legacy-C warnings to errors; opensc
-    # 0.26.0 still trips them, so don't treat warnings as errors.
+      # No p11-kit module file: the SDK's p11-kit points it at the read-only /usr, and GP Client loads
+      # /app/lib/pkcs11/opensc-pkcs11.so directly.
+      - --enable-p11_system_config_modules=
     build-options:
       cflags: -Wno-error
-      # Point opensc straight at the pcsc-lite we built above, instead of relying
-      # on pkg-config auto-detection (which intermittently failed to find
-      # winscard.h on x86_64 CI runners).
       env:
         PCSC_CFLAGS: -I/app/include/PCSC
         PCSC_LIBS: -L/app/lib -lpcsclite
-    # bash-completion's pkg-config dir resolves to the read-only /usr; redirect it
-    # into the app prefix.
     make-install-args:
       - completiondir=/app/share/bash-completion/completions
-    # Ship the LGPL-2.1+ license text with the bundled module.
     post-install:
       - install -Dm644 COPYING /app/share/licenses/opensc/COPYING
     sources:
       - type: archive
-        url: https://github.com/OpenSC/OpenSC/releases/download/0.26.0/opensc-0.26.0.tar.gz
-        sha256: 837baead45e1505260d868871056150ede6e73d35460a470f2595a9e5e75f82b
+        url: https://github.com/OpenSC/OpenSC/releases/download/0.27.1/opensc-0.27.1.tar.gz
+        sha256: 976f4a23eaf3397a1a2c3a7aac80bf971a8c3d829c9a79f06145bfaeeae5eca7
+
+  # Rust 1.100, the workspace's rust-version, for the build only: Flathub's rust-stable extension for
+  # 26.08 ships 1.98. The official standalone installer, rustc, cargo and rust-std only; cleanup takes
+  # it out of the app. Back to the rust-stable extension once it ships 1.100 (docs/packaging.md).
+  # No module after it extracts debuginfo, which would strip the toolchain and break rustc.
+  - name: rust
+    buildsystem: simple
+    build-options:
+      no-debuginfo: true
+    build-commands:
+      - ./install.sh --prefix=/app/rust --disable-ldconfig --components=rustc,cargo,rust-std-$FLATPAK_ARCH-unknown-linux-gnu
+    cleanup:
+      - /rust
+    sources:
+      - type: archive
+        only-arches: [x86_64]
+        url: https://static.rust-lang.org/dist/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
+      - type: archive
+        only-arches: [aarch64]
+        url: https://static.rust-lang.org/dist/rust-1.100.1-aarch64-unknown-linux-gnu.tar.xz
+        sha256: 480fe52727ce7372f0b2597c24e462bb3f25d1dc534a05c3e003cf7254e69153
+
+  # The sign-in helper: GTK 4 and WebKitGTK 6 from the runtime, one short-lived process per sign-in.
+  - name: gp-client-sso
+    buildsystem: simple
+    build-options:
+      append-path: /app/rust/bin
+      no-debuginfo: true
+      env:
+        CARGO_HOME: /run/build/gp-client-sso/cargo
+    build-commands:
+      - cargo --offline build --release --locked -p gp-client-sso
+      - install -Dm755 target/release/gp-client-sso -t /app/libexec/gp-client/
+    sources:
+      - type: git
+        url: https://github.com/techneut92/gp-client.git
+        tag: v2.0.0
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
+      - cargo-sources.json
 
   - name: gp-client
     buildsystem: simple
     build-options:
-      append-path: /usr/lib/sdk/rust-stable/bin
+      append-path: /app/rust/bin
+      no-debuginfo: true
       env:
         CARGO_HOME: /run/build/gp-client/cargo
-        # Baked into the binary so About shows the build kind unambiguously.
-        GP_BUILD_KIND: flatpak
     build-commands:
-      # --features custom-protocol: embed the frontend (production mode). Without
-      # it the app runs in dev mode and tries to load the UI from localhost:5173.
-      - cargo build --release --offline --features custom-protocol --manifest-path src-tauri/Cargo.toml
-      - install -Dm755 src-tauri/target/release/gp-client /app/bin/gp-client
-      - install -Dm644 packaging/flatpak/io.github.techneut92.GPClient.desktop /app/share/applications/io.github.techneut92.GPClient.desktop
-      # Single source of truth for appstream metadata: the flathub metainfo
-      # (richer + translated, and the only copy that gets release entries).
-      # A trimmed duplicate here previously drifted — 1.5.1 bundles reported
-      # "Version: 1.5.0" because only the flathub copy was bumped.
-      - install -Dm644 packaging/flathub/io.github.techneut92.GPClient.metainfo.xml /app/share/metainfo/io.github.techneut92.GPClient.metainfo.xml
-      - install -Dm644 src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/io.github.techneut92.GPClient.png
-      - install -Dm644 LICENSE /app/share/licenses/io.github.techneut92.GPClient/LICENSE
+      - cargo --offline build --release --locked -p gp-client
+      - install -Dm755 target/release/gp-client -t /app/bin/
+      - install -Dm644 packaging/linux/io.github.techneut92.GPClient.desktop -t /app/share/applications/
+      - install -Dm644 packaging/linux/io.github.techneut92.GPClient.metainfo.xml -t /app/share/metainfo/
+      - install -Dm644 assets/icons/io.github.techneut92.GPClient.svg -t /app/share/icons/hicolor/scalable/apps/
+      - install -Dm644 assets/icons/32x32/io.github.techneut92.GPClient.png -t /app/share/icons/hicolor/32x32/apps/
+      - install -Dm644 assets/icons/128x128/io.github.techneut92.GPClient.png -t /app/share/icons/hicolor/128x128/apps/
+      - install -Dm644 assets/icons/256x256/io.github.techneut92.GPClient.png -t /app/share/icons/hicolor/256x256/apps/
+      - install -Dm644 LICENSE assets/fonts/OFL.txt -t /app/share/licenses/io.github.techneut92.GPClient/
     sources:
-      - type: dir
-        # Repo root (three levels up from this manifest). Skip heavy/irrelevant
-        # trees so the sandbox copy stays small. dist/ (the prebuilt frontend)
-        # is kept — tauri-build embeds it at compile time.
-        path: ../../
-        skip:
-          - src-tauri/target
-          - .git
-          - ui/node_modules
-          - .flatpak-builder
-          - build-flatpak
-      # Vendored crate registry for the offline build (generated; see header).
+      - type: git
+        url: https://github.com/techneut92/gp-client.git
+        tag: v2.0.0
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
       - cargo-sources.json

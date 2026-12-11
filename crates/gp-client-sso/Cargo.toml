@@ -1,0 +1,30 @@
+[package]
+name = "gp-client-sso"
+description = "Sign-in helper of GP Client: a short-lived GTK4 and WebKitGTK window for SAML sign-in."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+gp-sso.workspace = true
+gp-protocol.workspace = true
+gtk4.workspace = true
+webkit6.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+tokio-rustls.workspace = true
+rcgen.workspace = true
+x11rb = { workspace = true, features = ["xtest"] }
+
+[lints]
+workspace = true

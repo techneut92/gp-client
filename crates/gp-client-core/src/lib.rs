@@ -1,0 +1,33 @@
+//! UI-independent core of GP Client: config, vault, identities, backend client and session.
+
+pub mod config;
+pub mod identity;
+pub mod notify;
+pub mod paths;
+pub mod ping;
+pub mod session;
+pub mod single_instance;
+pub mod sso;
+pub mod system;
+pub mod vault;
+
+mod autostart;
+mod backend;
+mod handle;
+mod import;
+mod keyring;
+mod pkcs11;
+mod runtime;
+mod tiling;
+
+pub use gp_protocol as protocol;
+pub use handle::CoreHandle;
+#[cfg(any(test, feature = "test-support"))]
+pub use handle::{Held, Sent};
+pub use import::ImportError;
+pub use pkcs11::CertInfo;
+pub use runtime::{Bus, Core, CoreOptions};
+pub use zeroize::Zeroizing;
+
+/// The app id: desktop file, Flatpak, Wayland app id, keyring service and single-instance socket.
+pub const APP_ID: &str = "io.github.techneut92.GPClient";

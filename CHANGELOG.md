@@ -11,6 +11,598 @@ versions **independently** of the backend (which the GUI updates from the
 [GlobalProtect-openconnect-dw](https://github.com/techneut92/GlobalProtect-openconnect-dw)
 fork).
 
+## [Unreleased]
+
+### Added
+- **One parser for sign-in data.** The `gp-sso` crate holds the contract
+  between GP Client and its sign-in helper and the parsers for the sign-in
+  callback, the sign-in page and its response headers, so the sign-in window
+  and the browser sign-in accept exactly the same data. Beyond what 1.6.1
+  read, it accepts the CAS callback form, plain or URL-encoded, base64
+  callbacks in the URL-safe alphabet or without padding, a `/` after the
+  callback scheme, and completion found in the page or in its response
+  headers. The CAS form is read as a web form, so a `+` in it is a space; the
+  1.6.1 query form is read as before, with raw values and the last pair of a
+  key winning. A `saml-auth-status` other than 1 is reported as a rejected
+  sign-in instead of being ignored. A callback over 1 MiB, a username or
+  cookie over 8 KiB, a CAS token over 64 KiB, and a value with a control
+  character are refused; the error names the part and, for a size, its
+  length. Parsed values are never shown in errors or debug output, only their
+  lengths.
+- **Core of GP Client 2.0.** The `gp-client-core` crate reads and writes the
+  1.6.1 `config.json`, the identity vault and the remembered unlock PIN as they
+  are, so an upgrade keeps every identity and setting and a downgrade to 1.6.1
+  reads what 2.0 wrote. Settings 1.6.1 does not know are written only when set
+  and are ignored by 1.6.1. It also holds the app state the windows and the
+  tray show, the single-instance guard, the autostart entry and the float
+  rules for tiling desktops.
+- **COSMIC float rule.** On COSMIC, GP Client adds a tiling exception for its
+  window, so it opens floating at its fixed size.
+- **Mock backend for tests and development.** The `gp-mock-service` crate
+  serves both backend interfaces, protocol 5 as the 1.6.x backend does and
+  protocol 6, on a session bus from scenario files, decodes every request with
+  the real protocol types and records every call and signal. A scenario whose
+  data the protocol types would silently drop does not load, nor one with a
+  request pattern that could never match or an override of a variable it does
+  not declare, and a timestamp the backend sends again keeps one value for the
+  whole run. It ships a scenario for each sign-in, gateway, cancel, session
+  and compatibility case of the 2.0 test plan, including a cancel while a
+  saved sign-in is in use and a fresh SAML request for every helper relaunch,
+  and `gp-fake-sso`, a scripted stand-in for the sign-in helper. Tests can stop
+  one mock and start the next on the same bus at once; a mock never takes the
+  bus name from another owner, and the service exits when it loses the bus,
+  also when a restart cannot claim the name again. A reader that stops
+  reading its records no longer stalls the service, the gateway that never
+  answers is a local address, so its timeout does not depend on the network,
+  a scripted helper that ignores the end of its input still ends with the
+  test that started it, and a GUI that leaves the bus while its sign-in
+  request waits for a delayed answer is still reported as a lost controller.
+  The scenario format is described in its README.
+- **App shell of GP Client 2.0.** The new app opens its three windows at the
+  1.6.1 sizes, colours, gradients, shadows and motion, and bundles Adwaita Sans
+  and Adwaita Mono, so text looks the same on every desktop, Frisian letters
+  included. Closing the main window keeps GP Client in the tray while the tray
+  runs and quits otherwise. Showing a window that is minimized or behind
+  another one opens it in front, also on COSMIC; on X11 it comes forward where
+  it was left, also past KDE Plasma's focus-stealing prevention. Starting GP
+  Client again, or clicking the tray twice, while its window is still
+  appearing no longer opens the window a second time. On X11 every window
+  keeps its fixed size, as in 1.6.1, so it cannot be maximized and tiling
+  window managers float it, and the main window is a dialog; window managers
+  such as i3 and Openbox add no title bar or border of their own, and task
+  lists and window switchers show the GP Client icon. Hovered support buttons
+  brighten as in 1.6.1. A language change re-renders the open windows in
+  place, so nothing typed or selected is lost. A window that is opened again
+  keeps what was typed, selected or scrolled, including the chosen
+  certificate, gateway, gateway username and system type; typed codes, PINs
+  and pasted sign-in links are wiped once their prompt or screen is done. When
+  a gateway refuses the password, the sign-in is asked again with the username
+  that was typed, and only the password is wiped. A
+  sign-in prompt or a failed connect opens the main window when it is closed.
+  Started hidden without a tray, GP Client opens its window after a few
+  seconds instead of staying invisible. Opening another identity while the
+  editor has unsaved changes warns first; opening it again within 5 seconds
+  discards them. As in 1.6.1, only http and https links open in the browser;
+  a link of any other kind is ignored.
+- **Sign-in window of GP Client 2.0.** The `gp-client-sso` helper shows the
+  identity provider's page in a process of its own: it reads one request,
+  answers with one result and ends at once when GP Client closes its input or
+  quits. A sign-in that completes by itself, through the callback, the
+  response headers or the page, never shows a window; a page that waits for
+  the user appears one second after it settles, and after 10 seconds at the
+  latest; one that asks for a password or shows a dialog appears at once. Once
+  shown, it comes to the front again only when the sign-in needs a decision.
+  Sign-in data in the page counts when the response headers announce a sign-in
+  without usable data. A rejected sign-in, a page that cannot be loaded and a
+  certificate problem are shown in a status row above the page with Cancel,
+  and Try again where it helps; an expired, not yet valid, untrusted or
+  mismatched certificate is named as such. A temporarily unavailable or
+  unreachable page is tried once more with a fresh request before the window
+  shows it; a first page that is slow to answer is waited for. The second try
+  shows the failure when its first page has not answered within 30 seconds,
+  also for a sign-in that starts with a posted form, and that page then stops
+  loading, so a late answer cannot change the page or the address behind the
+  failure. A page that asks for a password has answered, so that limit never
+  ends a sign-in while its password prompt is open, and Try again after a
+  failed secure connection on the second try gets the same 30 seconds instead
+  of loading without end. Try again after a rejected sign-in reports the sites
+  of that sign-in, so GP Client can start it over; after a page that could not
+  be loaded it reports none, as the identity provider rejected nothing. While
+  the status row blocks the page, the page can no longer open another page or
+  ask for a password or a client certificate. A sign-in that ignores
+  certificate errors keeps no cookies, cache or other website data, so nothing
+  it loaded can reach a later sign-in that checks certificates; it signs in
+  afresh each time, and forgetting a sign-in still clears what earlier
+  sign-ins kept. A certificate signed by a CA in the listed CA files is accepted after one
+  check; the sign-in request is then loaded again, so a form the identity
+  provider posts is posted again instead of being lost. Pop-ups open in the
+  same window, and a form posted to a new window is posted there with its
+  fields. Okta FastPass links open Okta Verify, links to other apps such as
+  `mailto:` and `tel:` do nothing instead of ending the sign-in, a page that
+  asks for a client certificate ends the sign-in with that reason, and
+  downloads, full screen and permission requests are refused. The address bar
+  shows the server apart from the path, so a long path never hides the end of
+  the server name, and it names the page shown, never one still loading, so a
+  link that opens a new window cannot put another server's name over the
+  current page; while a certificate problem or a failed load blocks the page,
+  it names the server that failed. Pages always run in WebKit's sandbox and
+  without a remote inspector, also when
+  `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS`,
+  `WEBKIT_INSPECTOR_SERVER` or `WEBKIT_INSPECTOR_HTTP_SERVER` is set. Cookies
+  that outlast the browser session stay in the cookie file 1.6.1 used, so an
+  identity provider session kept in one signs in silently after the upgrade,
+  and the folder that holds them, the one 1.6.1 left included, is made private
+  to the user on every start. Forgetting a sign-in removes the website data of
+  its own sites only, and a sign-in that passes through very many sites still
+  ends with its result. `--version` prints the GTK and WebKitGTK versions.
+- **Backend install and updates in GP Client 2.0.** The backend screen lists
+  the install steps for rpm-ostree, dnf, apt, pacman, zypper and apk systems,
+  and its install button runs the same commands for the chosen system through
+  pkexec. The last step restarts the VPN service, so a 1.6.x process that is
+  still running after an upgrade makes way for the installed backend; when it
+  still holds a connection, the install reports that a restart is pending
+  instead of success. Update checks for GP Client and the backend run in the
+  background and are reused for 15 minutes; a failed check is reported as a
+  failure, never as up to date. The backend offered is the newest 1.x release
+  from 1.7.0 on, also when newer releases of another major or release
+  candidates came out after it. A release counts once its packages and
+  `SHA256SUMS` are uploaded, so an update is never offered before its
+  download exists. After an install that put the backend in place, GP Client
+  checks the backend again on its own.
+- **Copy diagnostics.** A plain-text report for support: the GP Client
+  version and how it is installed, the OS, the desktop session, the backend
+  version, protocol and compatibility, the connection state, the code and
+  server of the last failure, the sign-in graphics mode and the WebKitGTK and
+  GTK versions. It never holds identity names, usernames, portal paths,
+  passwords, cookies, PINs, sign-in data, tunnel addresses or logs.
+- **Connection session of GP Client 2.0.** `gp-client-core` now runs the whole
+  connection: it checks that the backend speaks protocol 6 before anything
+  else and says whether the backend is missing, too old or too new; it asks
+  for the smart-card PIN, reads certificate files, checks the portal, signs in
+  through the sign-in window or the browser and follows the backend through
+  MFA, gateway choice, a gateway's own sign-in, reconnects and the session
+  timer. A cancel stops whatever runs at that moment, also the sign-in window
+  and a request already on its way to the backend, and ends quietly. The
+  gateway list shows each gateway's response time as it arrives, "Always use
+  this gateway" is remembered, a remembered sign-in that connects through
+  another gateway remembers that gateway, and one the gateway refuses is
+  forgotten and replaced by a single new sign-in. A sign-in window that crashes
+  on the graphics driver is restarted once with safer graphics, which are then
+  kept. Browser sign-in serves the sign-in page from a private local address
+  that answers one request, which also makes POST-binding portals work in the
+  browser. The session reports connects, ends, the session-expiry warning and
+  extension results once per connection, and shows them as desktop
+  notifications with the app's icon and an Extend button. One D-Bus connection
+  serves the whole session, and no password, PIN, cookie, MFA code or SAML
+  request reaches a log, a state broadcast, the debug output or the app's own
+  output. The backend check runs again when a backend appears, without
+  starting one, on Connect, and on Re-check, which after installing or updating
+  the backend leaves the "Backend missing" and "Backend update required"
+  screens without a restart of the app; a backend that leaves or crashes is
+  never started again because it left. The backend's version and protocol
+  range and the sign-in window's last exit code are part of the app state for
+  the diagnostics and the backend update check, and the tunnel statistics are
+  part of the connection state.
+  A slow system authentication dialog is waited for however long it stays
+  open. A cancel given while a request to the backend fails still ends the
+  connection quietly as cancelled, a cancel while a certificate file hangs
+  ends at once, and Detect gives up on such a file after 10 seconds. A
+  connection another program starts right after a failed one shows neither
+  the identity nor the failure of the one before. A disconnect the backend
+  refuses leaves the connection as it was, says so and can be tried again. The session-expiry warning keeps
+  time across suspend, and quitting waits at most 3 seconds, also while a
+  request to the backend still waits for its answer and while the system bus
+  does not answer yet. A connection another
+  program started is shown but never answered, extended, announced or stopped
+  on quit; only Disconnect stops it. A backend that stops during a connection
+  ends it as stopped, and GP Client does not start it again on its own. State
+  messages from anyone but the backend are ignored, and only the system bus
+  itself can report that the backend left or changed. Forget sign-in now also
+  holds when the sign-in window crashes, a sign-in result counts while a
+  process the window left behind still runs, and a step that fails after a
+  cancel ends quietly. A connection another program starts while GP Client
+  prepares its own is shown once that one ends, also when the backend refuses
+  it as busy, and the state the backend reports when it appears is not undone
+  by older messages. Losing the connection to the system bus ends the
+  connection as stopped instead of showing it as connected. The tunnel
+  statistics skip the reads they missed instead of catching up in a burst. A
+  sign-in issued while the identity's sign-in method or certificate was
+  changed is not remembered, and requests that carry secrets leave fewer
+  copies of them in memory. A cancel given while GP Client reads what a
+  gateway's own sign-in asks for sends no saved password and opens no sign-in
+  window. A new sign-in window waits until the one before it has closed, so two
+  never share the sign-in data. Messages the sign-in window writes in another
+  encoding than UTF-8 no longer stop GP Client from reading the ones after
+  them, so a graphics crash is still recognised. A state the backend reports
+  just before an older answer to a state request is no longer lost.
+- **Controls of GP Client 2.0.** Buttons, text fields, dropdowns, switches,
+  tooltips, cards, the settings tab rail and the gateway list are drawn by the
+  app itself in the 1.6.1 look. Every control works from the keyboard: Tab
+  moves the focus and shows a focus ring, and Enter and Space press. Up or
+  Down opens a dropdown. In its list and in a text field's menu, Up, Down,
+  Home, End, Page Up and Page Down move, Enter picks (Space too, in a list
+  without a search field), and Escape or Tab closes the list without a change.
+  In the settings tab rail and the gateway list, Up, Down, Home and End select
+  the previous, next, first or last entry. A dropdown opens above its field
+  when there is no room below, stays open while its own list scrolls, and
+  closes on any other scroll or when its field moves or goes away; a disabled
+  dropdown does not open. The language list can be searched and shows each
+  language in its own name. Delete asks for a second click within three
+  seconds, and files are picked through the desktop's file dialog, also in the
+  Flatpak.
+- **Screenshot and contrast tests for GP Client 2.0.** The `capture` tool
+  (built with the `capture` feature) draws each 2.0 window without a display,
+  from fixed app states, and the golden test compares every capture with GP
+  Client 1.6.1 or with a reviewed 2.0 capture and writes
+  `target/capture/report.html` with both side by side. A case with neither
+  fails, unless it is marked as waiting for the owner's review: the report
+  lists it under "Pending owner review", and a release check fails while any
+  case waits. The 1.6.1 references are re-shot at the real window sizes by
+  `scripts/reshoot-1.6.1.sh`, which drives the installed 1.6.1 on a headless
+  compositor and stops if anything in its real app data changes. Every
+  case is also drawn in Dutch and Frisian, and text cut off by its box fails
+  the test unless the case accepts that cut with a reason. A contrast test
+  checks every text colour against its background by WCAG; the pairs that keep
+  the 1.6.1 look are listed with their ratio and may not get lower.
+- **Tray of GP Client 2.0.** The tray icon shows the connection state in the
+  chosen shield or ring art, animates while connecting, disconnecting or
+  reconnecting, and its tooltip names the state. Its menu opens GP Client,
+  shows the status, connects with an identity, disconnects and quits, in the
+  language of the app. A left click opens the main window. Inside the Flatpak
+  the tray works under the sandbox's bus rules, as in 1.6.1.
+- **Main window of GP Client 2.0.** The main window shows every screen of
+  1.6.1 in its look: setting up and unlocking the vault, the import from
+  gpgui, the backend install, the identity card and the connection status
+  with its prompts. A connection in progress shows the step it is on, a
+  session the gateway ended shows a neutral "Session ended" instead of an
+  error, and an identity whose VPNC script was refused says so on its card.
+  The gateway picker lists "Automatic" first and shows how fast each gateway
+  answers. A connected session shows its details (tunnel, DNS, routes and
+  traffic) and can be extended from the window; it says so when the backend
+  listed fewer routes than are in use. The MFA prompt shows the gateway's
+  message in full, takes a free text answer and sends it once per prompt.
+  "Always use this gateway" cannot be ticked for "Automatic", which keeps no
+  gateway. The backend install screen lists the steps for the detected system
+  type, and Re-check reads the backend again. When the backend is newer than
+  GP Client, the window offers the app update. An install, an update, a sent
+  MFA answer and a Re-check carry on in a window that is opened again. A
+  prompt opens the main window when it is closed.
+- **Identity editor of GP Client 2.0.** The editor opens on Details with the
+  name, the portal and "Connect directly as gateway". Detect sends the whole
+  form, so the identity's TLS and client settings apply to the probe, shows
+  that it is busy, and asks for a portal first when there is none. New per
+  identity: Remember sign-in with Forget sign-in, the gateway to use, the
+  gateway address family, Send HIP report and Extend sessions automatically.
+  MTU, reconnect and DPD take digits only within their ranges, and a VPNC
+  script must be one the backend allows, which Save checks with the backend
+  again; a stored value outside these rules is shown from the first look at
+  the identity, and Save waits until it is fixed, with the reason in the
+  footer on every tab. A smart-card certificate shows its slot and expiry: an
+  expired one in red, one that expires within 30 days in yellow.
+- **Settings window of GP Client 2.0.** Identities, General, Support and
+  About look and work as in 1.6.1, and Escape closes the window. The About
+  tab shows the app and backend versions, how GP Client runs, the Flatpak
+  runtime, the install type and the operating system, updates the backend
+  and the app with "Update all" and then offers the restart or reboot the
+  update needs; a backend update GP Client cannot install on the system
+  points to its release page. An update keeps running when the window is
+  closed and shows where it is when the window opens again. "Copy
+  diagnostics" under the system details copies the support report. How GP
+  Client runs and the result of every update now show in the language of the
+  app.
+- **Packages of GP Client 2.0.** Every release carries a Flatpak bundle per
+  architecture, `io.github.techneut92.GPClient-x86_64.flatpak` and
+  `-aarch64.flatpak`, on the GNOME 51 runtime, and the x86_64 bundle once more
+  as `io.github.techneut92.GPClient.flatpak`, the file a GP Client 1.6.1
+  bundle install updates itself from; a deb for Debian 13 and Ubuntu 24.04 or
+  newer; an rpm; an Arch Linux package; and `SHA256SUMS`. COPR builds for
+  Fedora, and Alpine 3.25 gets a package once the musl build passes every
+  test. Each package installs the sign-in helper beside the app, at
+  `/usr/libexec/gp-client/gp-client-sso` (`/app/libexec/gp-client/` in the
+  Flatpak), and native packages now also install the software center entry.
+  Every package and the Flatpak carry the licence of the embedded Adwaita
+  fonts, `OFL.txt`, beside the GPL. A release candidate has its rc in every
+  package version, such as `2.0.0~rc.1` (`2.0.0rc1` for Arch, `2.0.0_rc1` for
+  Alpine), so the release that follows replaces it. It is published as a
+  pre-release on the release page, so neither GP Client 1.6.1 nor 2.0 offers
+  it as an update.
+- **`gp-client --version`** prints the version and exits, without reaching a
+  GP Client that is already running.
+
+### Changed
+- **The repository is now a Cargo workspace for GP Client 2.0.** The app, its
+  core library, the sign-in helper, the sign-in contract crate shared by both,
+  and a mock backend service for tests each get their own crate under
+  `crates/`. A lint workflow checks formatting,
+  clippy, `cargo deny` and the dependency rules of the new stack, a CI
+  workflow runs the workspace tests and the headless captures, and
+  `scripts/cargo-serial` runs one cargo build at a time on a workstation.
+- **Single instance.** A second start still hands its window request or
+  browser sign-in callback to the running GP Client, and 1.6.1 starts still
+  work. The running app now answers whether it accepted the message; a browser
+  sign-in callback counts as accepted only when a sign-in waits for it and can
+  read it. The app reads at most 1 MiB within 5 seconds and accepts only
+  `globalprotectcallback:` URLs.
+- **The import from gpgui stays.** The screen that imports identities and
+  settings from the predecessor app is kept; its expired removal note is gone.
+- **The 2.0 message catalogs live in `i18n/`** and are compiled into the app;
+  `i18n/project.inlang` points inlang's editors at them.
+  The build fails when a language lacks a key or a placeholder of another, a
+  text has an unbalanced brace, or a catalog is not sorted by key or repeats
+  one, and warns about texts still in English or
+  far longer than the English. It also fails when no code calls a key that
+  `i18n/pending-keys.txt` does not list, or when code calls a key it lists,
+  so every unused text is named. Texts new in 2.0 are English in Dutch and
+  Frisian until they are translated, and texts of removed 1.6.1 screens are
+  gone.
+- **The sign-in options of an identity are on the Authentication tab.** The
+  method, Detect, each method's fields and the single sign-on note moved there
+  from Details, above the SSO method; existing identities load as before.
+- **Every text of 2.0 is in Dutch and Frisian.** The new screens, errors,
+  connection steps, sign-in window, tray menu and notifications follow the
+  chosen language instead of showing English, and the 1.6.1 texts that 2.0
+  rewords follow too. Texts that stay English on purpose, such as product,
+  protocol and distribution names, are listed with their reason in
+  `i18n/same-as-english.txt`; the build warns only about texts still in
+  English that are not listed, and fails when a listed text has since been
+  translated.
+- **GP Client 2.0 needs backend 1.7.0 or a newer 1.x release.** With an older
+  backend it opens on the backend screen, whose button installs the update.
+- **The language follows the system again after the upgrade,** until you
+  choose one in Settings, and a smart-card certificate picked when
+  connecting is asked for once more.
+- **The deb and rpm from the release page use the desktop entry
+  `io.github.techneut92.GPClient.desktop`,** as the Flatpak and the COPR and
+  Arch packages already did, instead of `gp-client.desktop`. A dock favourite
+  pinned under the old entry must be pinned again.
+- **VPNC scripts are accepted only from the backend's trusted folders:**
+  `/etc/vpnc`, `/usr/share/vpnc-scripts`, `/usr/libexec/vpnc-scripts`,
+  `/etc/gpservice/scripts` and `/usr/libexec/gpclient`, with the script and
+  every folder above it owned by root and not writable by group or others.
+  An identity with another script shows "Not allowed" after unlocking and in
+  the editor, and its connects fail until the script is moved or the field
+  is cleared.
+- **MTU, reconnect timeout and DPD interval have ranges.** A stored value
+  outside them is shown as invalid in the editor and is still sent as before
+  until it is changed, but other changes to that identity can be saved only
+  after it is fixed.
+- **Downgrading the deb or rpm from the release page to 1.6.1** needs the
+  browser sign-in handler registered again, because the default handler then
+  names the 2.0 desktop entry, which those 1.6.1 packages do not install:
+  `xdg-mime default gp-client.desktop x-scheme-handler/globalprotectcallback`.
+  The COPR and Arch packages of 1.6.1 install
+  `io.github.techneut92.GPClient.desktop` and need nothing.
+- **The deb and rpm have new names,** `gp-client_<version>-1_<arch>.deb` and
+  `gp-client-<version>-1.<arch>.rpm`, instead of the `GP.Client` names of 1.x.
+
+### Removed
+- **The Tauri and Svelte app of 1.x.** `src-tauri/` and `ui/` are gone, and
+  with them Node, pnpm and the web frontend build.
+- **The AppImage.** GP Client 2.0 ships none; use the Flatpak bundle or a
+  native package instead.
+
+### Fixed
+- **A damaged `config.json` no longer resets every setting.** GP Client runs
+  on the defaults and leaves the file alone until a setting is changed; that
+  save keeps the old file as `config.json.invalid`, also when it belongs to
+  another user, and a failed save leaves the old file in place. The identity
+  picked in the main window still changes meanwhile and is saved with that
+  first setting. A damaged file no longer makes a later unlock
+  overwrite the connection settings of every identity with defaults, as it
+  did in 1.6.1.
+- **A vault that opens but cannot be read is no longer shown as empty.** 1.6.1
+  showed no identities and its next save erased them all; now the vault is
+  reported unreadable, never written, and only a reset removes it.
+- **The Pop Shell float rule matches the window.** The `gp-client` entry, which
+  never matched, is replaced by one for `io.github.techneut92.GPClient`.
+- **Float rules are written only for a tiling desktop in use.** The 1.6.1
+  Flatpak created a Pop Shell config file on every desktop, because its file
+  access creates the folder. GP Client now adds the Pop Shell rule only to a
+  config file Pop Shell made itself, and the COSMIC rule only in a COSMIC
+  session. A rule file that is a symlink, as dotfiles managers make, gets the
+  rule at its target and stays a link.
+- **The autostart entry shows the app icon.** It now names
+  `io.github.techneut92.GPClient` instead of `gp-client`. An entry that is a
+  symlink, as dotfiles managers make, is updated at its target and stays a
+  link, as in 1.6.1, also when the target file is missing. A settings save
+  changes the entry only when Run at startup or Start minimized changed.
+- **A leftover temporary file can no longer widen file permissions.** The
+  vault and config are written through a newly created private temporary
+  file every time.
+- **Checking for a system keyring no longer opens it.** 1.6.1 read the stored
+  unlock PIN to see whether a keyring was there, which could ask to unlock a
+  locked keyring. GP Client now only asks the session bus whether a Secret
+  Service runs, and asks again after a vault reset.
+- **The app starts as fast without a network.** Nothing on the way to the
+  first screen waits for the update check, which gives up after 5 seconds
+  without a connection and 10 seconds in all; until it answers, the install
+  steps name backend 1.7.0.
+- **A backend update is offered only when it is newer than the running
+  service.** 1.6.1 also offered one whenever it could not read the installed
+  version, which reinstalled an up-to-date backend; GP Client 2.0 does that
+  only for a 1.6.x service, which reports no version. A backend that GP
+  Client has just installed is not offered again while the old service still
+  runs.
+- **The backend install waits for a busy package manager.** apt-get and
+  zypper wait up to two minutes for a lock that another program holds, such
+  as automatic updates after login, instead of failing at once; the manual
+  steps use the same commands.
+- **A failed update check no longer makes the install name an older
+  backend.** 1.6.1 then installed 1.4.0. GP Client keeps the release an
+  earlier check found, asks once more when the install starts without one,
+  and only then names 1.7.0. When a newer backend is already installed, the
+  install keeps it and only restarts the VPN service, so apt no longer
+  refuses the install and pacman and apk no longer downgrade the backend.
+- **Updating a layered backend on an image-based system takes one step.**
+  The new package replaces the old layer in one rpm-ostree transaction, so a
+  failed update leaves the old backend in place; 1.6.1 removed it first and
+  could leave the next boot without one. The manual steps use the same
+  command, which 1.6.1's steps lacked while an older backend was layered.
+- **The install button works on openSUSE.** zypper now takes the unsigned
+  release RPM, whose download is checked against `SHA256SUMS`, instead of
+  aborting without a prompt, and a repository it could not refresh no longer
+  turns a finished install into a failure.
+- **The backend install brings curl where it is missing,** as on a stock
+  Alpine or a minimal Debian system, in the install button and the manual
+  steps alike, and so does the command to update the Flatpak bundle by hand.
+  The Flatpak self-update, which cannot install it, says that curl is missing
+  instead of failing with a shell error.
+- **The backend install downloads through the proxy the app uses.** pkexec
+  dropped the proxy, so behind a mandatory proxy the update check worked and
+  the download failed. The Flatpak self-update passes it to the host as well.
+- **A stalled download fails instead of hanging.** The install and the
+  self-update give up on a server that does not connect within 10 seconds or
+  sends less than 1 KiB/s for 30 seconds.
+- **The Flatpak self-update installs the bundle for this machine's
+  architecture into the installation the app runs from,** the user or the
+  system one, instead of adding a user install beside a system one. Only an
+  install from the GitHub bundle updates itself: a Flathub install, or one
+  whose origin cannot be read, never does, and GP Client points to
+  `flatpak update` or the software center instead. Flathub is recognized by
+  the `flathub` remote the app came from, also when that remote points at a
+  mirror, and by Flathub's address under another name, so an install from
+  Flathub's website that kept no `flathub` remote never gets the bundle
+  beside it either. A restart after the update starts the same installation.
+  The command to update by hand downloads the same release as the update
+  button, not the one GitHub marks as latest. The origin is read again right
+  before each update, so an app that was reinstalled from Flathub while it
+  ran no longer puts the bundle back.
+- **"Update GP Client" no longer shows a package manager command that finds
+  nothing.** Only COPR carries GP Client, so dnf and rpm-ostree show their
+  upgrade command only when the package manager says GP Client came from a
+  repository. A package installed from a release asset, the rpm included, is
+  updated from the release page instead, as on apt, pacman, zypper and apk
+  systems; on an image-based system `rpm-ostree upgrade` updated the system
+  and left GP Client as it was.
+- **The system type is detected the same way in the Flatpak and natively.**
+  Both now read the host's os-release, so an Ubuntu host with dnf installed
+  is no longer taken for a dnf system inside the Flatpak.
+- **A release candidate counts as older than its release** when versions are
+  compared for updates.
+- **The tray appears when the panel starts after GP Client.** 1.6.1 showed no
+  tray for the rest of the session when no panel was there at its start; now
+  the tray also starts then and shows once the panel or the GNOME
+  AppIndicator extension comes up.
+- **Closing the main window follows the tray as it comes and goes.** 1.6.1
+  decided once at start whether closing hides the window, so after the panel
+  or the AppIndicator extension stopped, closing left GP Client running with
+  no window and no tray icon.
+- **The tray menu says why it lists no identities.** With an unlocked vault
+  that holds none it says "No identities yet" instead of asking to unlock the
+  app, and identity names with an underscore show in full instead of
+  underlining the next letter.
+- **Disconnecting no longer looks like connecting.** 1.6.1 showed
+  "Connecting" and a Cancel button while a connection closed; the main window
+  now says it is disconnecting, and its button is disabled until it is done.
+- **The status pill and the connection steps follow the app language.** In
+  1.6.1 the pill and the step lines in the footer stayed English in Dutch and
+  Frisian.
+- **"Session expires" shows the time left alone,** such as "11h 59m",
+  instead of "expires in 11h 59m".
+- **A refused connect says why.** 1.6.1 showed only "Error" in the footer and
+  dropped the message; the footer now shows the failure's detail.
+- **"Add identity" on the empty card is as wide as its label,** as the 1.6.1
+  style meant it to be, instead of the full width of the card.
+- **The connected time counts from the start of the tunnel,** not from when
+  the window first saw the connection.
+- **The smart-card chips are read again after a PIN prompt, once connected
+  and when the window opens,** so a certificate's expiry and a token that was
+  inserted meanwhile are current. 1.6.1 read them only when an identity was
+  picked, the vault unlocked or the identities changed.
+- **The identity editor keeps what it shows.** A saved certificate the card
+  does not list stays saved and shows as "Not present". A name already in use
+  is refused under the name field. Delete asks for a second click. Clear on a
+  new identity resets the whole form, the PKCS#11 module included, and a
+  detection or certificate scan still running no longer fills it afterwards.
+  Choosing the PKCS#11 module that is already selected keeps the saved
+  certificate. Only the chosen method's credentials are saved. A portal that
+  asks for a certificate selects the certificate file when the identity has
+  one, else the smart card with its certificate list shown. An empty
+  User-Agent shows the default. The title follows the portal while there is
+  no name. Opening another identity with unsaved edits warns first and takes a
+  second open within five seconds. A revealed row scrolls into view instead of
+  the end of the form. A rename is one write, so a failed save keeps the old
+  name. Certificate scans and the file dialog no longer freeze the window.
+- **A failed update check no longer reads "Up to date".** Settings says that
+  the check failed and why, and shows no state for what it could not check.
+- **A missing backend reads "not installed"** in the update box, as in the
+  details below it, without an "Up to date" pill.
+- **"Updated" and the restart follow only an app that updated itself.** When
+  the update opens the release page or fails, Settings says so and offers no
+  restart.
+- **"Update all" goes away after a backend update that needs no reboot,** and
+  after a failed backend update the app reads "Skipped" instead of staying
+  "Queued".
+- **"Saved" shows only once the settings were written.** A failed save shows
+  its error, and the message stays in view when the tab is scrolled.
+- **The identities list in Settings follows the vault.** A locked vault shows
+  that it is locked instead of "No identities yet", and Add identity waits
+  for the unlock.
+- **Remember unlock is off and disabled without a system keyring,** with a
+  line that says why.
+- **Each settings tab keeps its own scroll position,** and "Check again" waits
+  for the check that is running.
+- **The support QR codes keep their shape** instead of being stretched.
+- **Settings opens on General,** as it has since 1.6.0; the 1.6.0 notes said
+  it opens on Identities.
+- **A sign-in window that stays blank on the graphics driver recovers.** When
+  WebKit cannot create its GBM buffers, as with some NVIDIA drivers, the
+  window stayed blank and the safer graphics never applied, because only a
+  crash of the window counted. GP Client now reads WebKit's message about it,
+  closes the blank window itself and opens it once more with shared-memory
+  rendering, also when the window crashed or was closed first; after a
+  sign-in that works, the setting is kept. A window closed without that
+  message still ends the sign-in as cancelled.
+
+### Security
+- **A second start talks only to a GP Client of the same user.** Before it
+  hands over a window request or a browser sign-in callback, a second start
+  checks that the running instance belongs to the same user. When another
+  user holds the name, or its holder takes no connection within 5 seconds, a
+  plain start opens on its own instead of exiting or waiting forever. A start
+  that carries a browser sign-in callback never opens the app: when no GP
+  Client of the same user takes the callback, also when none runs, it exits,
+  so the callback never stays in the command line of a running app.
+- **Saving the vault no longer leaves copies of saved passwords in freed
+  memory.** The identities are encoded into one buffer of the exact size,
+  which is wiped after the save, and the key derivation from the master PIN
+  wipes its intermediate values, from which the vault key could be computed.
+  Unlocking still leaves such a copy of a saved secret that contains a quote,
+  a backslash or a control character, as 1.6.1 did: the JSON decoder
+  unescapes it in a buffer it does not wipe.
+- **The remembered unlock PIN is removed whenever Remember unlock is off.**
+  Every settings save with it off removes the PIN again, so a removal that
+  failed on a locked keyring is retried. A new vault stores the PIN only when
+  Remember unlock is on and saved, and otherwise removes a PIN left by an
+  older vault. While `config.json` is damaged the PIN stays, because its
+  setting is unknown; the first change of any setting, the language included,
+  writes a new file, and when that file has Remember unlock off the PIN is
+  removed too.
+- **The log never shows vault content.** A vault that opens but cannot be
+  read is logged with the kind and position of the error only.
+- **Downloads are checked before they are installed.** The backend install
+  and the Flatpak self-update download the release's `SHA256SUMS` and stop
+  before installing anything when the package is not listed there or does
+  not match. Both download over HTTPS only, also when a server redirects, and
+  no other user can change the downloaded file between the check and the
+  install. The download reads no curlrc, so an `insecure` line in the user's
+  own can no longer turn off the certificate check, the one proof that the
+  package and `SHA256SUMS` come from GitHub. The update check follows no
+  redirect to plain HTTP either.
+- **The backend install starts pkexec and its shell by their paths,** so a
+  program named `pkexec` or `sh` earlier on the user's `PATH` can no longer
+  run as root or show its own password dialog. The password dialog's details
+  show the install commands, while proxy credentials reach the shell on its
+  input and never show in the process list.
+- **The backend install on Alpine accepts no unsigned repository index.** apk
+  turns its signature checks off for everything in the transaction that
+  installs the unsigned release package. In 1.6.1 a stale repository index
+  refreshed during that install was therefore taken unsigned too, so a
+  hostile mirror or anyone on the network path could add a dependency that
+  ran as root. The package's dependencies now go in first with the checks
+  on, and the package itself installs with the network off, in the install
+  button and the manual steps alike.
+
 ## [1.6.1] - 2026-10-01
 
 ### Fixed

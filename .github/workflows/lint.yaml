@@ -1,0 +1,107 @@
+name: Lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    name: fmt, clippy and dependency rules
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test scripts/cargo-serial
+        run: scripts/test-cargo-serial.sh
+
+      - name: Test scripts/build-budget.sh
+        run: scripts/test-build-budget.sh
+
+      - name: Test scripts/check-version.sh and scripts/release-assets-check.sh
+        run: scripts/test-release-scripts.sh
+
+      - name: Install build packages
+        run: sudo scripts/ci-packages.sh app helper
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: rustfmt
+        run: cargo fmt --all --check
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      - name: gpui-fast is not in the build
+        run: |
+          if ! tree=$(cargo tree --locked --workspace --all-features -i gpui-fast 2>"$RUNNER_TEMP/tree.err"); then
+            grep -q 'did not match any packages' "$RUNNER_TEMP/tree.err" || { cat "$RUNNER_TEMP/tree.err"; exit 1; }
+          fi
+          if [ -n "$tree" ]; then
+            printf '%s\n' "$tree"
+            exit 1
+          fi
+
+      - name: GPUI test-support only under the capture feature
+        run: |
+          tree=$(cargo tree --locked --workspace --features gp-client/soak -e features -i gpui-kit -i gpui-pre -i gpui-pre-platform)
+          if printf '%s\n' "$tree" | grep -F 'feature "test-support"'; then
+            exit 1
+          fi
+
+      - name: No implicit features from optional dependencies
+        run: |
+          metadata=$(cargo metadata --locked --no-deps --format-version 1)
+          implicit=$(printf '%s' "$metadata" |
+            jq -r '.packages[] | .name as $package | .features | to_entries[] | select(.value == ["dep:\(.key)"]) | "\($package): \(.key)"')
+          if [ -n "$implicit" ]; then
+            printf '%s\n' "$implicit"
+            exit 1
+          fi
+
+      - name: zbus runs without its tokio feature
+        run: |
+          tree=$(cargo tree --locked --workspace --all-features -e features -i zbus@5 -i zbus@6)
+          if printf '%s\n' "$tree" | grep -F 'feature "tokio"'; then
+            exit 1
+          fi
+
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
+  build-budget:
+    name: release build memory
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build packages
+        run: sudo scripts/ci-packages.sh app helper
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Memory of the app and helper release builds
+        env:
+          XDG_RUNTIME_DIR: ${{ runner.temp }}
+        run: scripts/build-budget.sh

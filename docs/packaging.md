@@ -1,76 +1,254 @@
-# Packaging & distribution
+# Packaging and release
 
-## What CI builds
+Every package installs the same two programs in the same layout:
 
-`.github/workflows/release.yaml` builds every format on a `v*` tag (or manual
-`workflow_dispatch`) and attaches them to the GitHub Release:
+| | native | Flatpak |
+|---|---|---|
+| app | `/usr/bin/gp-client` | `/app/bin/gp-client` |
+| sign-in helper | `/usr/libexec/gp-client/gp-client-sso` | `/app/libexec/gp-client/gp-client-sso` |
+| desktop entry | `/usr/share/applications/io.github.techneut92.GPClient.desktop` | `/app/share/applications/...` |
+| metainfo | `/usr/share/metainfo/io.github.techneut92.GPClient.metainfo.xml` | `/app/share/metainfo/...` |
 
-| Format | x86_64 | aarch64 | How |
-| --- | --- | --- | --- |
-| `.deb` / `.rpm` / AppImage | ✓ | ✓ | `tauri build` (rustup toolchain) |
-| `.flatpak` | ✓ | ✓ | `flatpak-builder`, manifest in `packaging/flatpak/` |
-| Arch `.pkg.tar.zst` | ✓ | ✓ | `makepkg`, `packaging/arch/PKGBUILD` |
-| Alpine `.apk` | ✓ | ✓ | `abuild`, `packaging/alpine/APKBUILD` |
+The app finds the helper at `../libexec/gp-client/gp-client-sso` relative to
+its own binary, else next to it. The desktop entry and metainfo live in
+`packaging/linux/`, the icons in `assets/icons/`. The desktop entry also
+declares `x-scheme-handler/globalprotectcallback` for the browser sign-in.
+`gp-client.desktop`, which only the 1.x deb and rpm release assets installed,
+is gone; the COPR and Arch packages of 1.x already used the app id.
 
-All native builds pass `--features custom-protocol` so the frontend is embedded
-(production mode); without it the app loads the UI from the Vite dev server at
-`localhost:5173`.
+The app embeds the Adwaita fonts, so every package and the Flatpak install
+`assets/fonts/OFL.txt` beside the GPL text (`/usr/share/doc/gp-client/` in
+the deb, `/usr/share/licenses/gp-client/` elsewhere,
+`/app/share/licenses/io.github.techneut92.GPClient/` in the Flatpak), and the
+licence fields name `GPL-3.0-or-later AND OFL-1.1`.
 
-Hard-won per-distro notes:
-- **Arch**: `options=('!lto')` — Arch's global LTO drops `ring`'s asm objects
-  (`undefined symbol: ring_core_*`). ARM also needs `DisableSandbox` in
-  `pacman.conf` (pacman 7's Landlock sandbox can't init in the container).
-- **Flatpak**: opensc's `PCSC_CFLAGS`/`PCSC_LIBS` are pinned so `winscard.h` is
-  always found (pkg-config autodetection flaked on x86 runners).
-- **Alpine**: enable the community repo + trust the generated abuild key; the
-  arm leg checks out on the host and builds via `docker run` (JS actions can't
-  run in an Alpine/musl container on arm64).
+## What the release builds
 
-## COPR (`.rpm`)
+`.github/workflows/release.yaml` runs on a `v*` tag, on a pull request to
+`main` and by hand. Only a tag publishes.
 
-`.github/workflows/copr.yaml` (manual) builds and validates the source RPM
-(`packaging/rpm/gp-client.spec`). It **only submits to COPR when a
-`COPR_CONFIG` secret is present** — otherwise it's a dry run.
+| Asset | Architectures | Built by | Checked by |
+|---|---|---|---|
+| `io.github.techneut92.GPClient-<arch>.flatpak`, and the x86_64 one as `io.github.techneut92.GPClient.flatpak` | x86_64, aarch64 | flatpak-builder in `ghcr.io/flathub-infra/flatpak-github-actions:gnome-51`, from `packaging/flatpak/` | `flatpak run --version`, the helper's `--version` and case 14, desktop-file-validate, appstreamcli; the helper flow cases 1, 8, 10, 12 and 16 in the sandbox and a sub-sandbox |
+| `gp-client_<version>-1_<amd64,arm64>.deb` | x86_64, aarch64 | cargo-deb on Ubuntu 24.04 | installed in `debian:13`, `ubuntu:24.04` and `ubuntu:26.04` |
+| `gp-client-<version>-1.<arch>.rpm` | x86_64, aarch64 | cargo-generate-rpm from the same binaries | installed in `fedora:44`, `rpm -V` |
+| `gp-client-<version>-1-x86_64.pkg.tar.zst` | x86_64 | `packaging/arch/PKGBUILD` in `archlinux:base-devel` | namcap, installed |
+| `gp-client-<version>-r0-<arch>.apk` | x86_64, aarch64 | `packaging/alpine/APKBUILD` in `alpine:3.25` | allowed to fail; attached only when the musl build also passes the capture tests |
+| `SHA256SUMS` | | the publish job | `scripts/release-assets-check.sh` |
 
-To go live: add `COPR_CONFIG` (your `~/.config/copr` token block) as a repo
-secret and set `COPR_PROJECT`. COPR build roots have network, so the spec's
-`pnpm install` + `cargo` fetches work — but they need **rust ≥ 1.89** (edition
-2024), so target **Fedora 41+/rawhide** chroots, not EL/older Fedora.
+Every installed package goes through `packaging/smoke/installed.sh`: both
+binaries load every library, `gp-client --version` prints exactly
+`gp-client <version>` (a build with a test feature prints more), the helper
+answers a request of another contract version with `internal` and exit 3,
+the desktop entry and metainfo are in place and valid, and `OFL.txt` is
+installed. The smoke jobs also check the installed package version. The rpm
+installed in `fedora:44` also starts under a headless weston with the mock
+backend (`packaging/smoke/headless.sh`, weston 15 or newer) and must map its
+window and keep running for 10 seconds.
 
-## OBS / Debian / Ubuntu — the rust MSRV wall
+The update flow inside the app downloads
+`io.github.techneut92.GPClient-<arch>.flatpak` and `SHA256SUMS`; a native
+install is updated through its package manager or the release page. A GP
+Client 1.6.1 bundle install updates itself from
+`io.github.techneut92.GPClient.flatpak` without an architecture, so the
+publish job adds the x86_64 bundle under that name too. There is no AppImage.
 
-gp-client requires **rustc 1.89** (`edition = "2024"`, `rust-version = "1.89"`).
-Stock distro rust is older:
+A release candidate (`vX.Y.Z-rc.N`) carries its rc in every package version,
+so the release that follows replaces it: `X.Y.Z~rc.N` for the deb, the rpm
+and COPR, `X.Y.ZrcN` for Arch, `X.Y.Z_rcN` for Alpine, and in the Flatpak a
+metainfo release `X.Y.Z~rc.N` of type `development`.
+`scripts/check-version.sh --versions TAG` prints these versions for the
+workflow. GitHub turns a `~` in an asset name into a dot, so the deb and rpm
+files of an rc have a `-` there instead, such as
+`gp-client_2.0.0-rc.1-1_amd64.deb`. The binaries print `X.Y.Z` either way.
 
-| Distro | stock rustc | edition 2024 (≥1.85)? | ≥1.89? |
-| --- | --- | --- | --- |
-| Debian 12 bookworm | 1.63 | ✗ | ✗ |
-| Debian 13 trixie | 1.85 | ✓ (barely) | ✗ |
-| Ubuntu 22.04 / 24.04 | 1.75 | ✗ | ✗ |
-| Ubuntu 25.04 plucky | 1.84 | ✗ | ✗ |
+The deb and the rpm are built on Ubuntu 24.04 with stable Rust, so they need
+glibc 2.39 and GTK 4.14 or newer. Their package metadata, dependencies
+included, is in `[package.metadata.deb]` and
+`[package.metadata.generate-rpm]` of `crates/gp-client/Cargo.toml`.
 
-OBS builds are also **hermetic (no network)**, so every cargo crate and npm
-package would have to be vendored into the source package.
+## Before a release
 
-**Conclusion:** an OBS source build using stock distro rust is not viable —
-Debian 13 is the only target whose rust even reaches edition 2024, and it's still
-below our 1.89 floor. This is the "rust MSRV distro wall".
+- `scripts/check-version.sh vX.Y.Z` must pass. It checks that `Cargo.toml`,
+  `Cargo.lock`, the spec's `Version` and newest `%changelog` entry, the
+  PKGBUILD and APKBUILD `pkgver`, the Flatpak manifest's `tag` and the newest
+  metainfo `<release>` all name the workspace version, that `CHANGELOG.md`
+  starts with `## [X.Y.Z] - <date>`, and that the metainfo release has that
+  date and no `type="development"`.
+- A release builds only from crates.io: publish the gp-protocol release and
+  replace its git dependency in `Cargo.toml` first. `check-version.sh`
+  refuses a `git+` source in `Cargo.lock` for a release tag.
+- Release candidates are tagged `vX.Y.Z-rc.N`. They build the same assets
+  with the rc in their versions and may still start the changelog with
+  `[Unreleased]`. They publish a GitHub pre-release with every asset and
+  `SHA256SUMS`, its notes taken from `[Unreleased]` (or from the version's
+  entry once it is dated), that is never marked latest: neither GP Client
+  1.6.1, which asks for the latest release, nor 2.0, which skips pre-releases,
+  offers it as an update. An rc does not go to COPR on its own (see COPR).
+- `scripts/test-release-scripts.sh` tests `check-version.sh` and
+  `release-assets-check.sh`; the lint workflow runs it.
+- `packaging/flatpak/cargo-sources.sh --check` must pass, which the release
+  checks run too.
+- The release checks also run the tests marked `at_release`: no text waits for
+  a translation or a caller (`i18n/pending-keys.txt` is empty) and no
+  screenshot waits for review. They gate a release tag only; on a pull
+  request, a manual run and an rc tag the job passes and writes what is still
+  pending to its summary.
 
-### Recommended path for Debian/Ubuntu
+## Flatpak
 
-The CI `.deb` is built with a **rustup** toolchain (current stable), not distro
-rust, so the MSRV wall doesn't apply. It targets the runner's glibc
-(ubuntu-24.04 → glibc 2.39), which means the **existing release `.deb` already
-installs on Debian 13 (glibc 2.41) and Ubuntu 24.04 / 25.04**.
+`packaging/flatpak/io.github.techneut92.GPClient.yml` is the Flathub manifest:
+GNOME 51, Rust 1.100 for the build (see below), pcsc-lite and OpenSC built
+in, and two modules from the same git source, the helper and the app.
+`cargo-sources.json` vendors every crate for the offline build:
 
-Two ways forward, in order of effort:
+```bash
+packaging/flatpak/cargo-sources.sh           # after every Cargo.lock change
+packaging/flatpak/cargo-sources.sh --check   # regenerated equals committed
+```
 
-1. **Host an apt repo of the CI `.deb`s** (GitHub Pages `apt` repo, Cloudsmith,
-   or packagecloud). Covers Debian 13 + Ubuntu 24.04+ immediately, no OBS.
-2. **Wider glibc coverage**: add older base images to the `tauri-bundles` matrix
-   (e.g. a Debian 12 / Ubuntu 22.04 container) still using a rustup toolchain,
-   so the MSRV wall is bypassed and only the glibc baseline drops. Requires
-   webkit2gtk-4.1 on that base (available on trixie; needs backports on older).
-3. **OBS anyway**: only feasible by adding a newer rust to the OBS project
-   (e.g. path to `devel:languages:rust`) *and* vendoring cargo+npm for the
-   hermetic build. High effort; revisit only if an apt repo isn't enough.
+It needs Python with aiohttp, PyYAML and exactly tomlkit 0.13.3, the version
+Ubuntu 26.04 ships and the release checks use: tomlkit writes the vendored
+`Cargo.toml` of the gp-protocol git dependency, and other versions lay it out
+differently, so `--check` would fail. Where the system has another version, a
+virtual environment outside the checkout does:
+
+```bash
+python3 -m venv ~/.cache/gp-cargo-sources
+~/.cache/gp-cargo-sources/bin/pip install aiohttp PyYAML tomlkit==0.13.3
+PYTHON=~/.cache/gp-cargo-sources/bin/python packaging/flatpak/cargo-sources.sh
+```
+
+`flatpak-cargo-generator.py` is a copy of the one in
+[flatpak-builder-tools](https://github.com/flatpak/flatpak-builder-tools).
+
+The manifest names the release tag. `manifest-for-commit.sh` writes a copy
+that builds a given commit of a local checkout instead; the release workflow
+and `flatpak-build.sh` use it:
+
+```bash
+packaging/flatpak/flatpak-build.sh    # builds HEAD into target/flatpak/
+```
+
+The build needs at least the workspace's `rust-version`, 1.100. That is the
+measured minimum: `gpui-pre-macros` 0.3.16 calls `str::trim_prefix`, stable
+since Rust 1.100, and fails to build on 1.99 although it declares no
+`rust-version`; the gtk-rs crates declare 1.92. On 2026-12-11 Flathub's
+`org.freedesktop.Sdk.Extension.rust-stable//26.08` (also on flathub-beta)
+still ships Rust 1.98.0, with the update to 1.100.1 open as a pull request.
+
+Until it lands, the module `rust`, right before the two gp-client modules,
+installs the official standalone Rust 1.100.1 installer from
+static.rust-lang.org under `/app/rust`: rustc, cargo and the target's
+rust-std only, from archives pinned by sha256 for x86_64 and aarch64
+(`only-arches`). Both gp-client modules put `/app/rust/bin` on their path,
+and the module's `cleanup` removes `/app/rust` from the finished app, so the
+bundle ships no toolchain. The modules from `rust` on set `no-debuginfo`:
+flatpak-builder's debuginfo extraction would also strip the toolchain, and
+the stripped `libLLVM` no longer loads. Cargo strips the app and the helper
+anyway. A newer 1.100 patch release changes the URLs and both sha256 sums,
+taken from `https://static.rust-lang.org/dist/channel-rust-1.100.toml`.
+
+Once Flathub's `rust-stable//26.08` ships 1.100 or newer, and before any
+Flathub submission, the manifest goes back to the extension: the `rust`
+module goes, `sdk-extensions` lists `org.freedesktop.Sdk.Extension.rust-stable`
+again, and both gp-client modules append `/usr/lib/sdk/rust-stable/bin` to
+their path instead of `/app/rust/bin` and may drop `no-debuginfo`.
+
+### Flathub
+
+The Flathub repository `io.github.techneut92.GPClient` gets this manifest and
+`cargo-sources.json` at each release, with the tag's `commit:` added next to
+`tag:` in both gp-client modules. The `x-checker-data` entries let Flathub's
+external data checker propose new tags.
+
+The permissions, as the submission explains them:
+
+- `--share=network`: update checks, the identity provider's pages in the
+  sign-in window, and the loopback address the browser sign-in returns to.
+- `--socket=pcsc`: smart cards through the host's pcscd.
+- `--system-talk-name=io.github.techneut92.GPService`: the VPN backend. A
+  tunnel cannot be created from a sandbox, so `gpservice` is a host package on
+  the system bus, protected by polkit.
+- `--talk-name=org.freedesktop.secrets`: Remember unlock keeps the vault PIN
+  in the Secret Service item GP Client 1.x created.
+- `--talk-name=org.freedesktop.Notifications` and
+  `--talk-name=org.kde.StatusNotifierWatcher`: notifications and the tray icon.
+- `--talk-name=org.freedesktop.Flatpak`: host commands through
+  `flatpak-spawn --host`. The backend cannot be sandboxed, so the app installs
+  and updates it on the host: it reads the host's os-release to choose the
+  package manager, runs the install through pkexec after checking the download
+  against `SHA256SUMS`, and restarts the service. It also registers the app
+  with the host's `xdg-mime` as the handler of the sign-in callback scheme for
+  the browser sign-in, reads with `flatpak info` where the app was installed
+  from so that a Flathub install never updates itself, restarts itself after
+  updating a GitHub bundle install, reboots after a backend update on an
+  image-based system when the user asks, and removes the predecessor app
+  `gpgui` after importing its identities when the user asks.
+- `--filesystem=xdg-config/autostart:create`: Run at startup. The app writes
+  and removes only its own entry, `gp-client.desktop`, the name 1.x used.
+- `--filesystem=xdg-config/pop-shell:create` and
+  `--filesystem=xdg-config/cosmic/com.system76.CosmicSettings.WindowRules:create`:
+  the windows have a fixed size and must float on tiling desktops. The app
+  adds only its own rule, only when Pop Shell or COSMIC is in use, and re-reads
+  the file right before an atomic rename.
+- `--filesystem=~/.var/app/io.github.techneut92.gpgui:ro`: the one-time import
+  from the predecessor app.
+- `--filesystem=host-etc:ro`: the host's CA bundles, which the sign-in window
+  falls back to when the runtime's trust store cannot verify a corporate
+  identity provider.
+
+The document portal (`org.freedesktop.portal.Desktop`) needs no `--talk-name`:
+Flathub's linter refuses one for portals, and the sandbox reaches portals
+without it.
+
+## COPR
+
+`.github/workflows/copr.yaml` builds the source RPM with
+`packaging/rpm/srpm.sh`, rebuilds it with the distribution's Rust in
+`fedora:44` and `fedora:rawhide`, installs and smoke-tests it, and on a tag
+submits it to COPR. Without the `COPR_CONFIG` secret (the token block of
+`~/.config/copr`) the submission is a dry run.
+
+A tag reaches COPR only after the release gates. release.yaml calls
+copr.yaml once it has published a release tag. A release candidate goes to
+COPR only when copr.yaml is started by hand on its tag, and every COPR user
+then upgrades to it, as `X.Y.Z~rc.N` sorts above the previous release. On a
+tag, copr.yaml first runs `check-version.sh` with the tag and checks that the
+tag's GitHub release exists, which release.yaml publishes only when every
+gate passed, and `srpm.sh` refuses a tag that is not the spec's version.
+
+```bash
+packaging/rpm/srpm.sh                # the committed HEAD as X.Y.Z
+packaging/rpm/srpm.sh vX.Y.Z-rc.N    # the same as X.Y.Z~rc.N
+```
+
+The spec builds with Fedora's own Rust (`BuildRequires: rust >= 1.100`), so
+the chroots must ship at least that: Fedora 44 and rawhide do. The COPR
+project builds 2.0 for Fedora only: no Enterprise Linux release ships Rust
+1.100 and WebKitGTK 6 yet, so its EL chroots are switched off in the project
+settings before 2.0 is submitted.
+COPR build roots have network access, so cargo fetches the crates during the
+build.
+
+## Arch Linux
+
+`packaging/arch/PKGBUILD` builds the checkout it sits in with Arch's Rust.
+`options=('!lto')`: makepkg's LTO drops the assembly objects of `ring`, and the
+link fails with undefined `ring_core_*` symbols. The helper stays in
+`/usr/libexec/gp-client/`, the one path the app looks in, although Arch
+prefers `/usr/lib`; namcap may mention it.
+
+## Alpine Linux
+
+`packaging/alpine/APKBUILD` needs Alpine 3.25, the first release with Rust
+1.100. The job is allowed to fail: GPUI on musl is not covered by the other
+tests, so the package is attached only when the musl build also passes the
+capture tests. The build runs through `docker run` on both architectures,
+because JavaScript actions cannot run in a musl container on arm64.
+
+## Debian and Ubuntu sources
+
+Debian 13 and Ubuntu 24.04 ship Rust older than 1.100, so there is no source
+package for them; the deb asset is built with stable Rust in CI and installs
+on Debian 13 and Ubuntu 24.04 or newer.

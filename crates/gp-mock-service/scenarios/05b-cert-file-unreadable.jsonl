@@ -1,0 +1,2 @@
+// Scenario 5: an unreadable certificate file ends with fileUnreadable before any
+// D-Bus call, so this scenario has no steps: any scripted call is recorded as a violation.
