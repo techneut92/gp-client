@@ -297,7 +297,8 @@ fork).
   and a mock backend service for tests each get their own crate under
   `crates/`. The 1.6.1 sources stay in `src-tauri/` and `ui/`, outside the
   workspace, until 2.0 replaces them. A lint workflow checks formatting,
-  clippy, `cargo deny` and the dependency rules of the new stack, and
+  clippy, `cargo deny` and the dependency rules of the new stack, a CI
+  workflow runs the workspace tests and the headless captures, and
   `scripts/cargo-serial` runs one cargo build at a time on a workstation.
 - **Single instance.** A second start still hands its window request or
   browser sign-in callback to the running GP Client, and 1.6.1 starts still

@@ -16,17 +16,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Ubuntu 24.04 ships GTK 4.14, the oldest GTK the sign-in helper supports (gtk4 feature v4_10).
-  BUILD_PACKAGES: >-
-    pkg-config
-    libgtk-4-dev
-    libwebkitgtk-6.0-dev
-    libxkbcommon-dev
-    libxkbcommon-x11-dev
-    libxcb1-dev
-    libfontconfig-dev
-    libfreetype-dev
-    libdbus-1-dev
 
 jobs:
   lint:
@@ -35,6 +24,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: gp-protocol beside the checkout
+        run: scripts/ci-gp-protocol.sh
+
       - name: Test scripts/cargo-serial
         run: scripts/test-cargo-serial.sh
 
@@ -42,9 +34,7 @@ jobs:
         run: scripts/test-build-budget.sh
 
       - name: Install build packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends $BUILD_PACKAGES
+        run: sudo scripts/ci-packages.sh app helper
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -96,8 +86,17 @@ jobs:
     name: cargo deny
     runs-on: ubuntu-26.04
     steps:
+      # cargo-deny runs in a container that sees only the workspace, so gp-protocol has to sit inside it.
       - uses: actions/checkout@v7
+        with:
+          path: gp-client
+
+      - name: gp-protocol beside the checkout
+        run: gp-client/scripts/ci-gp-protocol.sh
+
       - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: gp-client/Cargo.toml
 
   build-budget:
     name: release build memory
@@ -105,10 +104,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: gp-protocol beside the checkout
+        run: scripts/ci-gp-protocol.sh
+
       - name: Install build packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends $BUILD_PACKAGES
+        run: sudo scripts/ci-packages.sh app helper
 
       - uses: dtolnay/rust-toolchain@stable
 
