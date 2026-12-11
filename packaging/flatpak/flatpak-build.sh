@@ -3,8 +3,7 @@
 # manifest with its source pointed at this clone. Uncommitted changes are not in the build.
 #
 # Needs flatpak-builder (or the org.flatpak.Builder app) and the manifest's runtime and SDK:
-#   flatpak install --user flathub org.gnome.Platform//51 org.gnome.Sdk//51 \
-#     org.freedesktop.Sdk.Extension.rust-stable//26.08
+#   flatpak install --user flathub org.gnome.Platform//51 org.gnome.Sdk//51
 #
 # Usage: packaging/flatpak/flatpak-build.sh [OUT_DIR]   (default: target/flatpak)
 set -eu
