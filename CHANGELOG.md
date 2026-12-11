@@ -11,7 +11,7 @@ versions **independently** of the backend (which the GUI updates from the
 [GlobalProtect-openconnect-dw](https://github.com/techneut92/GlobalProtect-openconnect-dw)
 fork).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-11
 
 ### Added
 - **One parser for sign-in data.** The `gp-sso` crate holds the contract

@@ -128,7 +128,7 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
-    <release version="2.0.0" date="2026-12-11" type="development">
+    <release version="2.0.0" date="2026-12-11">
       <description>
         <p>GP Client 2.0 is rebuilt in Rust on GPUI with the look of 1.6.1. Sign-in pages open in a separate sign-in window, so a graphics driver problem in a web page can no longer freeze the app. New: remember sign-in per identity, the gateway to use with its response time, connection details with session extension, and every text in Dutch and Frisian. Requires backend 1.7.0, which GP Client installs or updates when asked.</p>
       </description>
