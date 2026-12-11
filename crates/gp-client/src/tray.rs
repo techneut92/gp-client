@@ -1155,10 +1155,14 @@ mod tests {
       let watcher = Watcher::start();
       assert_eq!(watcher.registered(), item);
       until("the tray reported online again", || core.online() == Some(true));
-      assert_eq!(
-        core.take(),
-        [Call::Online(true), Call::Online(false), Call::Online(true)]
-      );
+      // The start reports offline twice, from the registration and from the report after it; the second
+      // can come after the first take.
+      let calls: Vec<_> = core
+        .take()
+        .into_iter()
+        .skip_while(|call| *call == Call::Online(false))
+        .collect();
+      assert_eq!(calls, [Call::Online(true), Call::Online(false), Call::Online(true)]);
       assert_eq!(Host::new(item).property::<String>("Id"), "gp-client");
     }
 
