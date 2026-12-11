@@ -13,10 +13,11 @@ use gpui_kit::{
   relative,
 };
 
-use super::{DASH, IconLink, MainView, elapsed, expires_soon, or_dash, unix_now_ms};
+use super::{DASH, IconLink, MainView, elapsed, expires_soon, or_dash};
 use crate::store::{self, MainRoute, SettingsTab};
 use crate::theme::gradient;
 use crate::theme::tokens::*;
+use crate::views::unix_now_ms;
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card::{self, DetailCard, DetailRow};
 use crate::widgets::details::{DetailsView, Section};

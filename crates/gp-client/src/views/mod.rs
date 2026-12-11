@@ -8,6 +8,9 @@ pub(crate) mod editor;
 mod main;
 mod settings;
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gp_client_core::system::APP_VERSION;
 use gpui_kit::{
   AnyView, App, AppContext, Context, Entity, IntoElement, ObjectFit, ParentElement, Render, Styled, StyledImage,
   Window, div, img,
@@ -55,4 +58,34 @@ impl Render for SurfaceView {
       )
       .children(self.content.clone())
   }
+}
+
+/// What the capture runner pins, so a frame does not depend on when or by which build it is drawn.
+#[cfg(feature = "capture")]
+pub(crate) mod pinned {
+  use std::sync::OnceLock;
+
+  /// The wall clock, in Unix ms.
+  pub(crate) static NOW_MS: OnceLock<u64> = OnceLock::new();
+  pub(crate) static VERSION: OnceLock<&'static str> = OnceLock::new();
+}
+
+/// The wall clock, in Unix ms.
+pub(crate) fn unix_now_ms() -> u64 {
+  #[cfg(feature = "capture")]
+  if let Some(&now) = pinned::NOW_MS.get() {
+    return now;
+  }
+  SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// This app's version as the windows show it: `v2.0.0`.
+pub(crate) fn app_version() -> String {
+  #[cfg(feature = "capture")]
+  if let Some(version) = pinned::VERSION.get() {
+    return format!("v{version}");
+  }
+  format!("v{APP_VERSION}")
 }

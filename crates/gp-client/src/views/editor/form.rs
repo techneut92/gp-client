@@ -2,14 +2,13 @@
 //! M5), the header texts, the numeric, script and DNS checks (G10, 1.18, ui-manager 9.1) and the
 //! certificate lines.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use gp_client_core::CertInfo;
 use gp_client_core::identity::{AuthMethod, Identity, NumericField};
 use gp_client_core::protocol::Secret;
 use gpui_kit::SharedString;
 
 use crate::i18n;
+use crate::views::unix_now_ms;
 
 pub(crate) const DEFAULT_OS: &str = "Windows";
 pub(crate) const OSES: [&str; 3] = ["Linux", "Windows", "Mac"];
@@ -255,8 +254,7 @@ fn parse_date(date: &str) -> Option<i64> {
 }
 
 pub(crate) fn today() -> i64 {
-  let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-  i64::try_from(secs / 86_400).unwrap_or(0)
+  i64::try_from(unix_now_ms() / 86_400_000).unwrap_or(0)
 }
 
 /// A `YYYY-MM-DD` expiry against `today` in days since the epoch (M15: expired is its own state).

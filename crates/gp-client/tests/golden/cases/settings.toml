@@ -1,20 +1,19 @@
 # The settings window (A4), 640x720. The `settings` app fixture is the re-shoot's: its fixture vault
 # of eight identities on vpn.example.com, a bundle Flatpak on GNOME Platform 50, the backend 1.7.0
 # running and both lookups up to date. The `settings-*` ui fixtures pick the tab; the
-# `settings-update-*` ones stage "Update all" of backend 1.7.1 and GP Client 2.1.0 on About. The
+# `settings-update-*` ones stage "Update all" of backend 1.7.1 and GP Client 99.0.0 on About. The
 # `settings-general-language*` cases open the language menu and type into its search.
 #
 # The window is larger than 1.6.1's 560x620 (design 1.8), so no case compares with the 1.6.1
-# re-shoot: each stays pending_review until the owner has reviewed its capture, committed it as
-# tests/golden/v2/settings/<name>.png and removed the flag. Every tab scrolls inside the pane right
-# of the rail, so text cut at its edges is accepted.
+# re-shoot: each compares with its reviewed 2.0 golden, tests/golden/v2/settings/<name>.png. A new
+# case stays pending_review until the owner has reviewed its capture. Every tab scrolls inside the
+# pane right of the rail, so text cut at its edges is accepted.
 
 [[case]]
 name = "settings-identities"
 window = "settings"
 app = "settings"
 ui = "settings-identities"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -25,7 +24,6 @@ name = "settings-deleted"
 window = "settings"
 app = "settings-deleted"
 ui = "settings-identities"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -36,7 +34,6 @@ name = "settings-renamed"
 window = "settings"
 app = "settings-renamed"
 ui = "settings-identities-end"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -47,7 +44,6 @@ name = "settings-general"
 window = "settings"
 app = "settings"
 ui = "settings-general"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -60,7 +56,6 @@ app = "settings"
 ui = "settings-general"
 stage = ["open:language"]
 phase_ms = 300
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -73,7 +68,6 @@ app = "settings"
 ui = "settings-general"
 stage = ["open:language", "type:ned"]
 phase_ms = 300
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -86,7 +80,6 @@ app = "settings"
 ui = "settings-general"
 stage = ["open:language", "type:xyz"]
 phase_ms = 300
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -97,7 +90,6 @@ name = "settings-support"
 window = "settings"
 app = "settings"
 ui = "settings-support"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -108,7 +100,6 @@ name = "settings-about"
 window = "settings"
 app = "settings"
 ui = "settings-about"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -119,7 +110,6 @@ name = "settings-identities-locked"
 window = "settings"
 app = "settings-locked"
 ui = "settings-identities"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -130,7 +120,6 @@ name = "settings-identities-empty"
 window = "settings"
 app = "settings-empty"
 ui = "settings-identities"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -141,7 +130,6 @@ name = "settings-general-no-keyring"
 window = "settings"
 app = "settings-no-keyring"
 ui = "settings-general"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -152,7 +140,6 @@ name = "settings-general-config-unreadable"
 window = "settings"
 app = "settings-config-unreadable"
 ui = "settings-general"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -163,7 +150,6 @@ name = "settings-about-update"
 window = "settings"
 app = "settings-update"
 ui = "settings-about"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -175,7 +161,6 @@ window = "settings"
 app = "settings-checking"
 ui = "settings-about"
 phase_ms = 350
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -186,7 +171,6 @@ name = "settings-about-check-failed"
 window = "settings"
 app = "settings-check-failed"
 ui = "settings-about"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -197,7 +181,6 @@ name = "settings-about-backend-missing"
 window = "settings"
 app = "settings-backend-missing"
 ui = "settings-about"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -208,7 +191,6 @@ name = "settings-about-flathub"
 window = "settings"
 app = "settings-flathub"
 ui = "settings-about"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -219,7 +201,6 @@ name = "settings-about-native"
 window = "settings"
 app = "settings-native"
 ui = "settings-about-end"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -230,7 +211,6 @@ name = "settings-about-end"
 window = "settings"
 app = "settings"
 ui = "settings-about-end"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -241,7 +221,6 @@ name = "settings-about-update-backend-running"
 window = "settings"
 app = "settings-update"
 ui = "settings-update-backend-running"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -252,7 +231,6 @@ name = "settings-about-update-app-running"
 window = "settings"
 app = "settings-update"
 ui = "settings-update-app-running"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -263,7 +241,6 @@ name = "settings-about-update-restart"
 window = "settings"
 app = "settings-update"
 ui = "settings-update-restart"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -274,7 +251,6 @@ name = "settings-about-update-reboot"
 window = "settings"
 app = "settings-update"
 ui = "settings-update-reboot"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -285,7 +261,6 @@ name = "settings-about-update-backend-failed"
 window = "settings"
 app = "settings-update"
 ui = "settings-update-backend-failed"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -296,7 +271,6 @@ name = "settings-about-update-app-failed"
 window = "settings"
 app = "settings-update"
 ui = "settings-update-app-failed"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -307,7 +281,6 @@ name = "settings-about-update-opened"
 window = "settings"
 app = "settings-native-update"
 ui = "settings-update-opened"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -318,7 +291,6 @@ name = "settings-about-no-installer"
 window = "settings"
 app = "settings-no-installer"
 ui = "settings-about"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -329,7 +301,6 @@ name = "settings-general-save-error"
 window = "settings"
 app = "settings"
 ui = "settings-general-save-error"
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]
@@ -341,7 +312,6 @@ window = "settings"
 app = "settings"
 ui = "settings-general-saved"
 phase_ms = 400
-pending_review = true
 
 [[case.clip]]
 rect = [168, 52, 472, 668]

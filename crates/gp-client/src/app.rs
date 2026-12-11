@@ -9,19 +9,12 @@ use gp_client_core::CoreHandle;
 use gp_client_core::single_instance::{self, Listener};
 use gpui_kit::{App, AssetSource, Global, QuitMode, SharedString};
 
-use crate::store::{self, SettingsTab};
-use crate::{theme, tray, widgets, windows};
+use crate::{store, theme, tray, widgets, windows};
 
 /// Commands from outside the GPUI thread: the tray (ksni) and the single-instance listener.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(
-  dead_code,
-  reason = "nothing opens settings or the editor from outside the windows yet"
-)]
 pub(crate) enum UiCmd {
   Reveal,
-  OpenSettings(SettingsTab),
-  OpenEditor(Option<String>),
   Quit,
 }
 
@@ -63,8 +56,6 @@ pub(crate) struct Start {
 fn handle(command: UiCmd, cx: &mut App) {
   match command {
     UiCmd::Reveal => windows::reveal(cx),
-    UiCmd::OpenSettings(tab) => windows::open_settings(tab, cx),
-    UiCmd::OpenEditor(identity) => windows::open_editor(identity, cx),
     UiCmd::Quit => windows::quit(cx),
   }
 }

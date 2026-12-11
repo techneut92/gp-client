@@ -89,11 +89,13 @@ included, is in `[package.metadata.deb]` and
   `release-assets-check.sh`; the lint workflow runs it.
 - `packaging/flatpak/cargo-sources.sh --check` must pass, which the release
   checks run too.
-- The release checks also run the tests marked `at_release`: no text waits for
-  a translation or a caller (`i18n/pending-keys.txt` is empty) and no
-  screenshot waits for review. They gate a release tag only; on a pull
-  request, a manual run and an rc tag the job passes and writes what is still
-  pending to its summary.
+- The release checks also run the tests marked `at_release`. No text waits for
+  a caller (`i18n/pending-keys.txt` is empty), no item in
+  `crates/gp-client/src` expects to be dead code (`expect(dead_code)`), every
+  text is translated or `i18n/same-as-english.txt` says why it stays in
+  English, and no capture case waits for review (`pending_review`). They gate
+  a release tag only; on a pull request, a manual run and an rc tag the job
+  passes and writes what is still pending to its summary.
 
 ## Flatpak
 

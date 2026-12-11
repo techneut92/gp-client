@@ -13,8 +13,6 @@ mod vault;
 #[cfg(all(test, feature = "capture"))]
 mod tests;
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use gp_client_core::CertInfo;
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, IdentitySummary};
@@ -595,12 +593,6 @@ impl RenderOnce for IconLink {
 fn set_value(field: &Entity<FieldState>, value: &str, window: &mut Window, cx: &mut App) {
   let value = value.to_owned();
   field.update(cx, |field, cx| field.set_value(value, window, cx));
-}
-
-fn unix_now_ms() -> u64 {
-  SystemTime::now()
-    .duration_since(UNIX_EPOCH)
-    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// A value, or [`DASH`] when it is empty.

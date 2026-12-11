@@ -12,7 +12,8 @@ use gp_client_core::{CertInfo, Held};
 use gpui_kit::{AnyWindowHandle, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 
 use super::session::{Hint, Log, Tab};
-use super::{Pick, Text, actions, fixtures, form};
+use super::{Pick, Text, actions, form};
+use crate::editor_fixtures;
 use crate::i18n::{self, Locale, with_locale};
 use crate::store::headless::{Core, english, start};
 use crate::store::{EditorState, Store};
@@ -54,7 +55,7 @@ fn open(identity: Option<&str>, fixture: Option<&str>, cx: &mut TestAppContext) 
   with_locale(Locale::En, || {
     cx.update(|cx| match fixture {
       Some(name) => {
-        let ui = fixtures::ui(name).unwrap_or_else(|| panic!("no fixture {name}"));
+        let ui = editor_fixtures::ui(name).unwrap_or_else(|| panic!("no fixture {name}"));
         core.store.update(cx, |store, _| store.ui = ui);
         windows::show(Surface::Editor, cx);
       }
@@ -725,7 +726,7 @@ fn delete_takes_a_second_click_and_the_window_closes_once_it_is_gone(cx: &mut Te
 #[gpui_kit::test]
 fn clear_empties_a_new_form(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-new-password"), cx);
-  h.type_into(Text::Name, "Acme");
+  h.type_into(Text::Username, "jdoe");
   h.update(|e| e.session.tab = Tab::Connection);
   h.click("button-editor-clear");
   let (draft, tab, hint, dirty, scripts) = h.editor(|e| {
@@ -741,7 +742,7 @@ fn clear_empties_a_new_form(cx: &mut TestAppContext) {
   assert_eq!((tab, hint, dirty), (Tab::Details, Hint::Detect, false));
   assert!(scripts.is_some(), "the backend's scripts stay read");
   assert!(h.sent().is_empty());
-  assert_eq!(h.shown(Text::Name), "");
+  assert_eq!(h.shown(Text::Username), "");
 }
 
 #[gpui_kit::test]
@@ -968,8 +969,8 @@ fn every_fixture_of_the_cases_exists() {
   let cases = include_str!("../../../tests/golden/cases/editor.toml");
   for line in cases.lines() {
     if let Some(name) = line.strip_prefix("ui = \"").and_then(|l| l.strip_suffix('"')) {
-      assert!(fixtures::ui(name).is_some(), "{name}");
+      assert!(editor_fixtures::ui(name).is_some(), "{name}");
     }
   }
-  assert!(fixtures::ui("default").is_none());
+  assert!(editor_fixtures::ui("default").is_none());
 }

@@ -1,6 +1,3 @@
 # Catalog keys no code calls yet, one per line, sorted (design 1.12). Their functions expect to be
 # dead code, so the build fails when code calls a listed key: take it off this list then. A key that
 # nothing calls and that is not listed fails the build as dead code. The list is empty at release.
-manager_error
-settings_auth_desc
-settings_eth_select_copy

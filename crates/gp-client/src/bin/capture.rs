@@ -20,7 +20,8 @@
 //! reference = "main-idle"     # a case of reshoot.toml; without it tests/golden/v2/<file>/<name>.png
 //! pending_review = true       # no reference and no golden yet: the capture waits for the owner's review
 //!
-//! [case.thresholds]           # overrides the compare thresholds; a value left out keeps its default
+//! [case.thresholds]           # overrides the compare thresholds; a value left out keeps its default:
+//!                             # `REFERENCE_LIMITS` or, without a reference, `GOLDEN_LIMITS` of golden.rs
 //! channel = 16                # a pixel fails when a channel differs by more than this (of 255)
 //! pixels_percent = 0.5        # the case fails above this share of failing pixels
 //! mean = 2.0                  # or above this mean difference (of 255)
@@ -61,6 +62,8 @@
 
 #[path = "../app.rs"]
 mod app;
+#[path = "../views/editor/fixtures.rs"]
+mod editor_fixtures;
 #[path = "../i18n.rs"]
 mod i18n;
 #[path = "../platform/mod.rs"]
@@ -82,12 +85,12 @@ mod widgets;
 mod windows;
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use futures::FutureExt as _;
@@ -383,14 +386,21 @@ mod fixtures {
     Phase, SmartCardRef, Step,
   };
   use gp_client_core::system::{
-    APP_VERSION, BackendGate, BackendInfo, FlatpakInstall, FlatpakOrigin, FlatpakScope, InstallKind, InstallOutcome,
-    Release, RunningAs, SelfUpdateOutcome, UpdateCheckError,
+    BackendGate, BackendInfo, FlatpakInstall, FlatpakOrigin, FlatpakScope, InstallKind, InstallOutcome, Release,
+    RunningAs, SelfUpdateOutcome, UpdateCheckError,
   };
   use gp_client_core::vault::VaultError;
   use gpui_kit::{point, px};
 
   use crate::store::{MainRoute, SettingsTab, UiState, UpdateRun, UpdateStep};
 
+  /// The time every capture is drawn at, in Unix seconds: 2026-12-01 00:00 UTC.
+  pub(crate) const NOW: u64 = 1_796_083_200;
+  /// The app version every capture shows.
+  pub(crate) const VERSION: &str = "2.0.0";
+  /// The release the update cases offer. Core compares it with the app's own version, not with
+  /// [`VERSION`], so it is one no release reaches.
+  const UPDATE: &str = "99.0.0";
   /// How long the connected fixtures have been up: `Connected · 00:12:34`.
   const UP_SECS: u64 = 754;
 
@@ -452,7 +462,7 @@ mod fixtures {
     }
   }
 
-  fn connected_info(now: u64) -> ConnectedInfo {
+  fn connected_info() -> ConnectedInfo {
     ConnectedInfo {
       portal: "vpn.example.com".into(),
       gateway: gateway("EU-West", "gw1.example.com"),
@@ -461,9 +471,9 @@ mod fixtures {
         gateway("US-East", "gw2.example.com"),
         gateway("AP-South", "gw3.example.com"),
       ],
-      established_at: (now - UP_SECS) * 1000,
+      established_at: (NOW - UP_SECS) * 1000,
       session: Some(SessionInfo {
-        expires_at: Some(now + 8 * 3600),
+        expires_at: Some(NOW + 8 * 3600),
         lifetime_warning: Some(SessionWarning {
           prior_secs: 600,
           message: String::new(),
@@ -519,13 +529,12 @@ mod fixtures {
       branch: Some("stable".into()),
       runtime: Some("GNOME Platform 50".into()),
     }));
-    app.updates.app = Some(Ok(release(APP_VERSION)));
+    app.updates.app = Some(Ok(release(VERSION)));
     app.updates.backend = Some(Ok(release("1.7.0")));
     app.updates.backend_known = Some(release("1.7.0"));
   }
 
-  /// `now` is Unix seconds at the capture, so clocks and countdowns show fixed values.
-  pub(crate) fn conn(name: &str, now: u64) -> Result<ConnSnapshot> {
+  pub(crate) fn conn(name: &str) -> Result<ConnSnapshot> {
     let work = Some("Work".to_owned());
     Ok(match name {
       "idle" => ConnSnapshot::default(),
@@ -540,7 +549,7 @@ mod fixtures {
         seq: 1,
         identity: work,
         phase: Phase::Connected,
-        connected: Some(Arc::new(connected_info(now))),
+        connected: Some(Arc::new(connected_info())),
         ..ConnSnapshot::default()
       },
       "failed" => ConnSnapshot {
@@ -555,13 +564,13 @@ mod fixtures {
         }),
         ..ConnSnapshot::default()
       },
-      _ => return main_conn(name, now),
+      _ => return main_conn(name),
     })
   }
 
   /// The main window's states (ui-main 6.3, 1.18), for the identity "Auto detect" of the reshoot
   /// vault.
-  fn main_conn(name: &str, now: u64) -> Result<ConnSnapshot> {
+  fn main_conn(name: &str) -> Result<ConnSnapshot> {
     let auto = Some("Auto detect".to_owned());
     let busy = |challenge: Challenge| ConnSnapshot {
       seq: 2,
@@ -584,7 +593,7 @@ mod fixtures {
       ..ConnSnapshot::default()
     };
     let rows = |latencies: [Latency; 3]| {
-      connected_info(now)
+      connected_info()
         .gateways
         .into_iter()
         .zip(latencies)
@@ -626,25 +635,25 @@ mod fixtures {
       },
       "disconnecting" => ConnSnapshot {
         phase: Phase::Disconnecting { cancelling: false },
-        ..up(Phase::Connected, connected_info(now))
+        ..up(Phase::Connected, connected_info())
       },
       "reconnecting" => up(
         Phase::Reconnecting {
           retry: 2,
-          gives_up_at: (now + 600) * 1000,
+          gives_up_at: (NOW + 600) * 1000,
         },
-        connected_info(now),
+        connected_info(),
       ),
       "extend" => {
-        let mut info = connected_info(now);
+        let mut info = connected_info();
         if let Some(session) = info.session.as_mut() {
-          session.expires_at = Some(now + 9 * 60);
+          session.expires_at = Some(NOW + 9 * 60);
           session.can_extend = true;
         }
         up(Phase::Connected, info)
       }
       "details" => {
-        let mut info = connected_info(now);
+        let mut info = connected_info();
         info.tunnel.ipv6 = Some(TunnelAddress {
           address: "fd00:10:8::12".into(),
           prefix_length: 64,
@@ -782,13 +791,13 @@ mod fixtures {
       }
       "settings-update" => {
         settings(&mut app);
-        app.updates.app = Some(Ok(release("2.1.0")));
+        app.updates.app = Some(Ok(release(UPDATE)));
         app.updates.backend = Some(Ok(release("1.7.1")));
         app.updates.backend_known = Some(release("1.7.1"));
       }
       "settings-flathub" => {
         settings(&mut app);
-        app.updates.app = Some(Ok(release("2.1.0")));
+        app.updates.app = Some(Ok(release(UPDATE)));
         if let Some(RunningAs::Flatpak(install)) = &mut app.system.running_as {
           install.origin = FlatpakOrigin::Flathub;
         }
@@ -816,7 +825,7 @@ mod fixtures {
         settings(&mut app);
         app.system.running_as = Some(RunningAs::Package { from_repository: false });
         app.system.install_kind = Some(InstallKind::Dnf);
-        app.updates.app = Some(Ok(release("2.1.0")));
+        app.updates.app = Some(Ok(release(UPDATE)));
       }
       "settings-no-installer" => {
         settings(&mut app);
@@ -848,7 +857,7 @@ mod fixtures {
       "reshoot-card" => app.config.selected_identity = Some("Card stored".into()),
       "vpnc-rejected" => app.identities[0].vpnc_script_rejected = true,
       "update" => {
-        app.updates.app = Some(Ok(release("2.1.0")));
+        app.updates.app = Some(Ok(release(UPDATE)));
         app.updates.backend = Some(Ok(release("1.7.2")));
         app.system.backend = Some(BackendInfo {
           version: "1.7.0".into(),
@@ -882,6 +891,15 @@ mod fixtures {
       }
       _ => bail!("no AppSnapshot fixture {name:?}"),
     }
+    // The install commands name the machine's architecture; the goldens show x86_64.
+    for step in app
+      .system
+      .install_options
+      .iter_mut()
+      .flat_map(|option| &mut option.steps)
+    {
+      step.command = step.command.replace(std::env::consts::ARCH, "x86_64");
+    }
     Ok(app)
   }
 
@@ -892,9 +910,9 @@ mod fixtures {
     }
   }
 
-  /// About during or after "Update all" of backend 1.7.1 and GP Client 2.1.0 (fixture `settings-update`).
+  /// About during or after "Update all" of backend 1.7.1 and GP Client [`UPDATE`] (fixture `settings-update`).
   fn settings_run(change: impl FnOnce(&mut UpdateRun)) -> UiState {
-    let mut run = UpdateRun::start(true, true, "1.7.1".into(), "2.1.0".into());
+    let mut run = UpdateRun::start(true, true, "1.7.1".into(), UPDATE.into());
     change(&mut run);
     settings_ran(run)
   }
@@ -963,7 +981,7 @@ mod fixtures {
         run.app_finished(SelfUpdateOutcome::ChecksumMismatch);
       }),
       "settings-update-opened" => {
-        let mut run = UpdateRun::start(false, true, String::new(), "2.1.0".into());
+        let mut run = UpdateRun::start(false, true, String::new(), UPDATE.into());
         run.app_finished(SelfUpdateOutcome::OpenedReleasePage);
         settings_ran(run)
       }
@@ -977,7 +995,7 @@ mod fixtures {
         settings_saved: true,
         ..settings_tab(SettingsTab::General)
       },
-      _ => crate::views::editor::fixtures::ui(name).with_context(|| format!("no UiState fixture {name:?}"))?,
+      _ => crate::editor_fixtures::ui(name).with_context(|| format!("no UiState fixture {name:?}"))?,
     })
   }
 }
@@ -1365,10 +1383,6 @@ struct Feeds {
   _events: broadcast::Sender<gp_client_core::session::snapshot::CoreEvent>,
 }
 
-fn unix_now() -> u64 {
-  SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
 /// Sets up the app as `app::run` does, with the case's snapshots in the store and no core, and opens
 /// the case's window at scale 1.
 fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWindowHandle, Option<Feeds>)> {
@@ -1376,7 +1390,7 @@ fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWi
   let Some(surface) = case.window.surface() else {
     return open_gallery(cx, case, locale).map(|window| (window, None));
   };
-  let conn = fixtures::conn(&case.conn, unix_now())?;
+  let conn = fixtures::conn(&case.conn)?;
   let mut app = fixtures::app(&case.app)?;
   if locale == LOCALE {
     ensure!(
@@ -1460,11 +1474,12 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
     let parsed = Step::parse(step)?;
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| -> Result<()> {
-      widgets::marks::clear();
+      widgets::marks::MARKS.with_borrow_mut(HashMap::clear);
       window.draw(cx).clear(cx);
       match parsed {
         Step::Click(mark) => {
-          let at = widgets::marks::get(&mark)
+          let at = widgets::marks::MARKS
+            .with_borrow(|marks| marks.get(&mark).copied())
             .with_context(|| format!("{}: {step:?} finds nothing marked {mark:?}", case.name))?
             .center();
           for input in 0..3 {
@@ -1700,6 +1715,8 @@ fn args() -> Result<Args> {
 
 fn run() -> Result<bool> {
   let args = args()?;
+  views::pinned::NOW_MS.get_or_init(|| fixtures::NOW * 1000);
+  views::pinned::VERSION.get_or_init(|| fixtures::VERSION);
   let text = gpui_kit::platform::current_platform(true).text_system();
   if args.self_test {
     for clip in self_test(&text)? {

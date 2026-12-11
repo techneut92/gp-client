@@ -1,6 +1,9 @@
 //! GP Client 2.0: a GlobalProtect-compatible VPN client on GPUI.
 
 mod app;
+#[cfg(all(test, feature = "capture"))]
+#[path = "views/editor/fixtures.rs"]
+mod editor_fixtures;
 mod i18n;
 mod platform;
 mod store;

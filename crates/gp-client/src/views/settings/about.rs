@@ -12,8 +12,8 @@ use futures::future::{Either, select};
 use gp_client_core::CoreHandle;
 use gp_client_core::session::snapshot::AppSnapshot;
 use gp_client_core::system::{
-  APP_VERSION, BackendGate, FlatpakInstall, FlatpakOrigin, InstallKind, InstallOutcome, RestartKind, RunningAs,
-  SelfUpdateOutcome, UpdateCheckError, UpdateState,
+  BackendGate, FlatpakInstall, FlatpakOrigin, InstallKind, InstallOutcome, RestartKind, RunningAs, SelfUpdateOutcome,
+  UpdateCheckError, UpdateState,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -28,6 +28,7 @@ use crate::platform;
 use crate::store::{self, Store, UpdateRun, UpdateStep};
 use crate::theme::tokens::*;
 use crate::theme::{gradient, motion, shadow};
+use crate::views::app_version;
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card::{self, DetailCard, DetailRow, Pill, Status, UpdateRow};
 use crate::widgets::focus_ring;
@@ -142,10 +143,6 @@ pub(super) enum Cell {
   CheckFailed(UpdateCheckError),
   /// The backend is not installed (S2).
   Missing,
-}
-
-fn app_version() -> String {
-  format!("v{APP_VERSION}")
 }
 
 pub(super) fn app_cell(app: &AppSnapshot) -> Cell {
@@ -717,7 +714,7 @@ fn footer(window: &mut Window, cx: &mut Context<SettingsView>) -> impl IntoEleme
 
 #[cfg(test)]
 mod tests {
-  use gp_client_core::system::{BackendInfo, Release};
+  use gp_client_core::system::{APP_VERSION, BackendInfo, Release};
 
   use super::*;
 
@@ -998,7 +995,7 @@ mod tests {
 
   #[test]
   fn flathub_updates_in_the_software_center() {
-    let mut app = snapshot("2.1.0", "1.7.0");
+    let mut app = snapshot("99.0.0", "1.7.0");
     app.system.running_as = Some(RunningAs::Flatpak(FlatpakInstall {
       origin: FlatpakOrigin::Flathub,
       scope: None,
