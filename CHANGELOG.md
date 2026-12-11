@@ -37,7 +37,10 @@ fork).
   tray show, the single-instance guard, the autostart entry and the float
   rules for tiling desktops.
 - **COSMIC float rule.** On COSMIC, GP Client adds a tiling exception for its
-  window, so it opens floating at its fixed size.
+  window, so it opens floating at its fixed size. The rule has the layout of
+  COSMIC's own list of exceptions; a list GP Client cannot read is left as it
+  is, and the unreadable rule the release candidates 2.0.0-rc.1 and rc.2 wrote
+  is replaced, which makes COSMIC read the list again.
 - **Mock backend for tests and development.** The `gp-mock-service` crate
   serves both backend interfaces, protocol 5 as the 1.6.x backend does and
   protocol 6, on a session bus from scenario files, decodes every request with
