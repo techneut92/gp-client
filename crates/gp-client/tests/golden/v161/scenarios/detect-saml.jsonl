@@ -1,0 +1,4 @@
+// Detect: the portal's prelogin asks for SAML, without the system browser.
+{"serve":["GPService1"]}
+{"expect":"GPService1.Probe"}
+{"reply":{"ok":{"kind":"saml","saml_request":"https://idp.example.com/sso?SAMLRequest=reshoot","supports_browser":false}}}

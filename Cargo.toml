@@ -1,0 +1,89 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/gp-sso",
+  "crates/gp-client-core",
+  "crates/gp-client",
+  "crates/gp-client-sso",
+  "crates/gp-mock-service",
+]
+exclude = ["spikes"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+authors = ["Dylan Westra <dylanwestra@gmail.com>"]
+repository = "https://github.com/techneut92/gp-client"
+
+[workspace.dependencies]
+gp-client-core = { path = "crates/gp-client-core", version = "2" }
+gp-sso = { path = "crates/gp-sso", version = "2" }
+# The pushed commit of gp-protocol 1.7.0, pinned by rev until 1.7.0 is on crates.io.
+gp-protocol = { git = "https://github.com/techneut92/gp-protocol", rev = "0c00fa4b0545e2b84f058012e6c9fded44a41dec", version = "=1.7.0" }
+
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "x11", "assets"] }
+gpui-pre = "=0.3.16"
+gpui-pre-platform = "=0.3.16"
+ksni = { version = "=0.3.8", default-features = false, features = ["blocking", "async-io"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "file_chooser", "raw_handle"] }
+sys-locale = "0.3"
+x11rb = "0.14"
+raw-window-handle = "0.6"
+png = "0.18"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+gtk4 = { version = "0.11", features = ["v4_10"] }
+webkit6 = "0.6"
+
+zbus = "6"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "net", "io-util"] }
+tokio-util = "0.7"
+futures = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset", "system-proxy", "json"] }
+keyring-core = "1"
+dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+argon2 = "0.6"
+chacha20poly1305 = "0.11"
+zeroize = "1"
+semver = "1"
+ron = "0.12"
+libc = "0.2"
+uuid = { version = "1", features = ["v4"] }
+directories = "6"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "1"
+base64 = "0.23"
+percent-encoding = "2"
+html-escape = "0.3"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+tempfile = "3"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio-rustls = "0.26"
+rcgen = "0.14"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+mem_forget = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+codegen-units = 16
+lto = false
+strip = true

@@ -6,262 +6,266 @@
 [![Downloads](https://img.shields.io/github/downloads/techneut92/gp-client/total?label=downloads&color=blue&cacheSeconds=300)](https://github.com/techneut92/gp-client/releases)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/techneut92)
 
-A GlobalProtect-compatible VPN client for Linux, with a modern **Svelte + Tauri**
-GUI. Sign in with a **smart card / PKCS#11** (YubiKey PIV) certificate, **SAML
-single sign-on**, or a **password**; save multiple connections in an encrypted
-vault; and manage the tunnel from a system-tray icon.
+A GlobalProtect-compatible VPN client for Linux. Sign in with a **smart card**
+(PKCS#11, such as a YubiKey PIV), **single sign-on** (SAML, in a sign-in window
+or your browser), a **certificate file** or a **password**; keep your
+connections in an encrypted vault; and run the tunnel from the tray.
+
+GP Client 2.0 is a native Rust app drawn with [GPUI](https://www.gpui.rs/). It
+keeps the look, the settings and the vault of 1.6, so an upgrade keeps every
+identity. The tunnel itself runs in the separate `gpservice` backend of
+[GlobalProtect-openconnect-dw](https://github.com/techneut92/GlobalProtect-openconnect-dw).
 
 > **GlobalProtect** is a trademark of Palo Alto Networks. This is an independent,
 > compatible client and is not affiliated with or endorsed by Palo Alto Networks.
 
 <p align="center">
-  <img width="440" src="docs/screenshots/main_disconnected.png" alt="GP Client — connect with a smart-card identity">
+  <img width="440" src="docs/screenshots/main_disconnected.png" alt="GP Client, ready to connect with a smart-card identity">
 </p>
-<p align="center"><em>Connect with a smart-card (PKCS#11 / YubiKey PIV) identity.</em></p>
-
-<details>
-<summary><b>More screenshots</b></summary>
-
-<p align="center">
-  <img width="320" src="docs/screenshots/settings_identities.png" alt="Identities — saved connections in an encrypted vault">
-  <img width="320" src="docs/screenshots/identities_new_edit.png" alt="Identity editor — PKCS#11 module, certificate and connection settings">
-</p>
-<p align="center"><em>Identities list · per-identity editor (auth · certificate · connection).</em></p>
-
-<p align="center">
-  <img width="320" src="docs/screenshots/identity_connection_top.png" alt="Identity editor — connection settings (reported OS, user-agent, MTU)">
-  <img width="320" src="docs/screenshots/identity_connection_bottom.png" alt="Identity editor — connection settings (DTLS, XML-POST, vpnc-script, hostname)">
-</p>
-<p align="center"><em>Per-identity connection tuning — top &amp; bottom of the Connection tab.</em></p>
-
-<p align="center">
-  <img width="320" src="docs/screenshots/main_connecting.png" alt="Connecting — inline smart-card PIN and certificate picker">
-  <img width="320" src="docs/screenshots/settings_general.png" alt="General settings — startup, tray, language">
-</p>
-<p align="center"><em>Connecting (inline PIN / certificate picker) · general settings.</em></p>
-
-<p align="center">
-  <img width="240" src="docs/screenshots/vault_new.png" alt="Encrypted vault — set a master PIN">
-  <img width="240" src="docs/screenshots/vault_unlock.png" alt="Unlock — enter your master PIN">
-  <img width="240" src="docs/screenshots/settings_about.png" alt="About — app + backend version and update status">
-</p>
-<p align="center"><em>Create the encrypted vault · unlock · About (app + backend status).</em></p>
-
-</details>
 
 ## Contents
 
 - [Features](#features)
-- [Architecture](#architecture)
+- [How it fits together](#how-it-fits-together)
 - [Install](#install)
-- [Development](#development)
+- [The backend](#the-backend)
+- [The sign-in window](#the-sign-in-window)
+- [Translations](#translations)
+- [Building](#building)
 - [Support](#support)
 - [License](#license)
 
 ## Features
 
-### Identities & vault
+- **Identities in an encrypted vault.** Every saved connection, its secrets
+  included, lives in a ChaCha20-Poly1305 encrypted file under a key derived
+  from your master PIN (Argon2id). The PIN can be remembered in the desktop
+  keyring, so the app unlocks on its own.
+- **Smart card and PKCS#11.** Client-certificate sign-in with OpenSC, YubiKey
+  ykcs11, SoftHSM or p11-kit modules, with the certificates on the card listed
+  live, their slot and expiry shown, and a PIN that is stored encrypted or
+  asked for at each connect.
+- **Single sign-on.** A sign-in window that completes on its own while your
+  identity provider session is valid, or your browser for identity providers
+  that block embedded views. A sign-in can be remembered and reused for the
+  next connect.
+- **Certificate file or password**, stored encrypted, and **Detect**, which
+  asks the portal which method it wants.
+- **Portals and gateways.** MFA prompts, a gateway list with response times,
+  a gateway to always use, HIP reports, session extension and a warning
+  before the session expires.
+- **Scoped DNS per identity**, so only the listed domains resolve through the
+  VPN; see [`docs/scoped-dns.md`](docs/scoped-dns.md).
+- **Desktop integration.** A tray icon with a connect menu, close to tray,
+  start minimized, run at startup, desktop notifications, and float rules for
+  Pop Shell and COSMIC. Works on Wayland and X11.
+- **Backend install and updates** from inside the app, for dnf, rpm-ostree,
+  apt, pacman, zypper and apk systems, and update checks for GP Client itself.
+- **English, Dutch and Frisian.**
 
-- **Encrypted identity vault** — every saved connection (including its secrets:
-  smart-card PIN, password, key passphrase) lives in a ChaCha20-Poly1305
-  encrypted file under a key derived from your **master PIN** (Argon2id,
-  above-default cost). Plaintext exists in memory only while unlocked; the file
-  is written atomically at mode 0600, and the master PIN itself is never stored.
-- **Keyring auto-unlock (opt-in)** — remember the master PIN in your desktop
-  secret store (GNOME Keyring / KWallet / COSMIC) so the app unlocks on launch.
-  Off by default; any keyring problem falls back to the normal PIN prompt.
-- **Multiple identities** — save any number of named profiles (e.g. "Acme Corp"
-  → `gp.acme.example`) and switch from the main window or the tray.
-- **Forgotten-PIN reset** — start over with a fresh vault (saved identities are
-  unrecoverable by design — they were encrypted under the lost PIN).
-
-### Authentication
-
-- **Smart card / PKCS#11** — client-certificate login with a YubiKey PIV or any
-  PKCS#11 token: auto-detected modules (OpenSC, YubiKey ykcs11, SoftHSM,
-  p11-kit), live on-card certificate listing with cardholder, PIV slot, model
-  and expiry (renewals show up immediately; soon-to-expire is flagged), and a
-  PIN that is either stored encrypted or prompted per connect and never saved.
-- **SAML / SSO** — an embedded sign-in webview (auto-completes silently when
-  your IdP session is still valid), or your **system browser** for IdPs that
-  block embedded views — GP Client registers the `globalprotectcallback:`
-  scheme to catch the redirect.
-- **Certificate file** — PEM or PKCS#12, with optional separate key file and
-  encrypted passphrase.
-- **Username & password** — standard credentials, stored encrypted.
-- **Auto-detect** — one click probes the server's prelogin (through the
-  backend, including the mTLS handshake) and picks the right method for you.
-
-### Networking
-
-- **Scoped DNS per identity** — list the domains that should resolve through
-  the VPN's DNS; everything else stays on your normal resolvers. Empty list =
-  all DNS through the VPN while connected (the classic behavior). Requires
-  backend ≥ 1.5.
-- **Fast, leak-proof resume** — on wake from sleep the backend re-pins the
-  gateway route to the physical NIC and reconnects in-place within seconds; the
-  tunnel is never torn down, so nothing escapes it while the network returns.
-- **Advanced tunnel tuning** — reported OS/version/User-Agent/client version,
-  MTU, reconnect timeout, DPD interval, IPv6 off, DTLS off, no-xmlpost,
-  ignore-TLS-errors, custom vpnc-script and local hostname.
-
-### Desktop integration
-
-- **System tray** — state-aware icon (two styles: shield or signal ring; grey /
-  amber / green), a "Connect with" submenu over your identities, disconnect and
-  quit. Native on KDE and COSMIC; GNOME needs the AppIndicator extension.
-- **Close-to-tray, start-minimized, autostart** — the window hides while the
-  tunnel keeps running; optional XDG autostart (with hidden start).
-- **Desktop notifications** on connect, disconnect, errors and available updates.
-- **Session display** — tunnel IP and interface, gateway, live connection timer
-  and a session-expiry countdown.
-- **Wayland-friendly** — reliable window raise/focus on COSMIC and GNOME
-  Wayland, tiling-WM float hints (Pop Shell), single-instance guard that also
-  works inside the Flatpak sandbox.
-
-### Backend & installs
-
-- **Privilege separation** — the GUI is unprivileged; the tunnel runs in the
-  [`gpservice`](https://github.com/techneut92/GlobalProtect-openconnect-dw)
-  root backend, reached over the D-Bus system bus with **polkit** gating (an
-  active local user connects without a password prompt). If the GUI dies, a
-  watchdog tears the tunnel down — `tun0` is never left dangling.
-- **Guided backend install/updates** — missing or outdated backend? A guided
-  screen installs the right package via one pkexec prompt (dnf, apt, pacman,
-  zypper, apk and **rpm-ostree** for atomic distros), with copyable manual
-  steps as fallback, plus a one-button "Update all" flow and update badges.
-
-### Languages
-
-- **English, Dutch (Nederlands) and Frisian (Frysk)** — switchable at runtime
-  (or follow the system), localized desktop entry included.
-
-### Known limitations
-
-- **Portal mode is experimental** — direct-gateway is the default and the
-  well-tested path. Portal connections (turn *Connect directly as gateway* off)
-  are fully wired: the backend runs the portal login, gateway list and gateway
-  login; interactive **RSA/MFA token challenges are answered** (during portal
-  auth *and* the gateway step); and when the portal offers several gateways a
-  **picker** appears at connect time with a live latency hint. What's still
-  outstanding is real-world validation — this path hasn't yet been confirmed
-  against a live portal. Needs a 1.5-or-newer backend. Reports welcome in
-  [GlobalProtect-openconnect-dw#41](https://github.com/techneut92/GlobalProtect-openconnect-dw/issues/41).
-
-## Architecture
-
-GP Client is split into an unprivileged GUI and a privileged backend that talk
-over a stable wire contract:
+## How it fits together
 
 ```
-┌─────────────────┐   gp-protocol    ┌──────────────────────────┐
-│  gp-client (UI) │ ───────────────► │  gpservice (root backend)│
-│  Tauri + Svelte │   D-Bus system   │  openconnect + tun0      │
-│  unprivileged   │ ◄─────────────── │  runs the actual tunnel  │
-└─────────────────┘  (polkit-gated)  └──────────────────────────┘
+gp-client (this repository)              gpservice (GlobalProtect-openconnect-dw)
+  the app: windows, tray, vault    <---->  runs as root: OpenConnect and the tunnel
+  unprivileged                     D-Bus system bus, polkit, gp-protocol
+     |
+     | one sign-in, JSON over stdin and stdout
+     v
+gp-client-sso
+  the sign-in window: GTK 4 and WebKitGTK 6
 ```
 
-- **`gp-client`** (this repo) is the unprivileged GUI: tray, transport, the
-  encrypted vault, config, updater and single-instance handling. It performs the
-  interactive parts of authentication (the SAML webview, PIN entry) and links
-  **no GPL-licensed code**.
-- **`gpservice`** is the privileged backend that owns the OpenConnect FFI and the
-  `tun0` device. It runs prelogin, portal/gateway login and the tunnel itself,
-  driven over [`gp-protocol`](https://github.com/techneut92/gp-protocol) on the
-  D-Bus system bus (polkit-gated). It ships as a separate host package because a
-  VPN tunnel can't be sandboxed.
+- **`gp-client`** is the unprivileged app. It holds the vault, the settings,
+  the tray and the connection flow, and links no GPL-licensed code.
+- **`gp-client-sso`** shows the identity provider's page for one sign-in and
+  then exits. See [the sign-in window](#the-sign-in-window).
+- **`gpservice`** owns the tunnel. It is a separate host package because a VPN
+  tunnel cannot run in a sandbox, and GP Client reaches it over
+  [`gp-protocol`](https://github.com/techneut92/gp-protocol) on the system bus.
 
 ## Install
 
-GP Client (the GUI) and the `gpservice` backend install **separately** — install
-both. On **Fedora / RHEL / AlmaLinux / Rocky** use the COPR repos; everywhere
-else, download the package from the release and install it (Flatpak is the
-recommended GUI channel on any distro).
+Install GP Client and [the backend](#the-backend). The packages are attached to
+every [release](https://github.com/techneut92/gp-client/releases).
 
-### The GUI
-
-**Flatpak** — recommended on any distribution (Flathub submission pending):
+### Flatpak (any distribution)
 
 ```bash
-curl -fLO https://github.com/techneut92/gp-client/releases/latest/download/io.github.techneut92.GPClient.flatpak
-flatpak install --user --or-update --assumeyes io.github.techneut92.GPClient.flatpak
+curl -fLO "https://github.com/techneut92/gp-client/releases/latest/download/io.github.techneut92.GPClient-$(uname -m).flatpak"
+flatpak install --user --or-update "io.github.techneut92.GPClient-$(uname -m).flatpak"
 ```
 
-**Fedora / RHEL / AlmaLinux / Rocky** — the COPR repo (EL 10 + Fedora):
+The bundles are built for x86_64 and aarch64 on the GNOME 51 runtime, which
+Flatpak installs from Flathub. A Flatpak installed this way updates itself from
+the release; a Flathub listing is in preparation.
+
+### Fedora
 
 ```bash
 sudo dnf copr enable techneut92/gp-client
 sudo dnf install gp-client
 ```
 
-On atomic desktops (Silverblue, Kinoite, Bazzite, Bluefin, uBlue) `dnf copr`
-isn't available — add the repo file and layer it:
+On an image-based Fedora (Silverblue, Kinoite, Bazzite, Bluefin), add the
+repository file and layer the package:
 
 ```bash
 sudo curl -Ls -o /etc/yum.repos.d/techneut92-gp-client.repo \
-  https://copr.fedorainfracloud.org/coprs/techneut92/gp-client/repo/fedora-$(rpm -E %fedora)/techneut92-gp-client-fedora-$(rpm -E %fedora).repo
+  "https://copr.fedorainfracloud.org/coprs/techneut92/gp-client/repo/fedora-$(rpm -E %fedora)/techneut92-gp-client-fedora-$(rpm -E %fedora).repo"
 rpm-ostree install gp-client && systemctl reboot
 ```
 
-**Other distributions** — download the matching package (`.deb`, AppImage, Arch
-`.pkg.tar.zst`, Alpine `.apk`) from the
-[latest release](https://github.com/techneut92/gp-client/releases) and install it
-with your package manager (e.g. `sudo apt install ./GP.Client_*_amd64.deb`).
+The release also carries `gp-client-<version>-1.x86_64.rpm` and
+`gp-client-<version>-1.aarch64.rpm` for an install without COPR.
 
-### The backend
+COPR builds GP Client 2.0 for Fedora only, until an Enterprise Linux release
+(RHEL, AlmaLinux, Rocky) ships the Rust 1.100 and WebKitGTK 6 that 2.0 needs.
 
-**Fedora / RHEL / AlmaLinux / Rocky** — the companion COPR (rpm-ostree on atomic,
-as above):
+### Debian and Ubuntu
+
+Debian 13 and Ubuntu 24.04 or newer:
+
+```bash
+sudo apt install ./gp-client_<version>-1_amd64.deb    # or _arm64.deb
+```
+
+### Arch Linux
+
+```bash
+sudo pacman -U gp-client-<version>-1-x86_64.pkg.tar.zst
+```
+
+or build the checkout with `makepkg -si` in `packaging/arch`.
+
+### Alpine Linux
+
+Alpine 3.25 or newer: the release carries an `.apk` for x86_64 and aarch64
+when the musl build passed every test. Install it with
+`sudo apk add --allow-untrusted ./gp-client-<version>-r0-<arch>.apk`, or build
+it with `abuild -r` in `packaging/alpine`.
+
+### What a native package installs
+
+| Path | |
+|---|---|
+| `/usr/bin/gp-client` | the app |
+| `/usr/libexec/gp-client/gp-client-sso` | the sign-in window |
+| `/usr/share/applications/io.github.techneut92.GPClient.desktop` | the desktop entry, which also handles `globalprotectcallback:` links for the browser sign-in |
+| `/usr/share/metainfo/io.github.techneut92.GPClient.metainfo.xml` | the software center entry |
+| `/usr/share/icons/hicolor/*/apps/io.github.techneut92.GPClient.*` | the icon |
+
+GP Client 2.0 has no AppImage. After an upgrade from the 1.x deb or rpm of the
+release page, a dock favourite pinned under their `gp-client.desktop` must be
+pinned again; the COPR and Arch packages already used the new name.
+
+## The backend
+
+GP Client 2.0 needs `gpservice` **1.7.0 or a newer 1.x release** from
+[GlobalProtect-openconnect-dw](https://github.com/techneut92/GlobalProtect-openconnect-dw).
+When it is missing, too old or too new, GP Client opens on a backend screen
+that names the problem, lists the install steps for your system and installs
+or updates the backend with one authentication prompt. Re-check reads the
+backend again after an install by hand.
+
+To install it yourself on Fedora, RHEL, AlmaLinux and Rocky:
 
 ```bash
 sudo dnf copr enable techneut92/globalprotect-openconnect-dw
 sudo dnf install globalprotect-openconnect-dw
 ```
 
-**Other distributions** — grab the `.rpm` / `.deb` / `.pkg.tar.zst` / `.apk` from
-the [backend releases](https://github.com/techneut92/GlobalProtect-openconnect-dw/releases)
-and install it. On first run GP Client detects whether a compatible backend
-(**≥ 1.3.1**) is present and, if not, shows an install/upgrade screen with the
-exact command for your distribution.
+Elsewhere, install the package for your distribution from the
+[backend releases](https://github.com/techneut92/GlobalProtect-openconnect-dw/releases).
 
-Migrating from the old `gpgui` app? On first launch GP Client offers to import
-your identities and settings and remove the old app in one click.
+## The sign-in window
 
-## Development
+Single sign-on runs in `gp-client-sso`, a small GTK 4 and WebKitGTK 6 program
+that GP Client starts for one sign-in. It reads one request on stdin, shows
+the identity provider's page only when the page waits for you, writes one
+result on stdout and exits. The request and result are defined in the
+[`gp-sso`](crates/gp-sso) crate. Keeping WebKit in its own process keeps the
+app free of GTK, and a sign-in page that crashes takes only its own window
+down; GP Client then reopens it once with safer graphics.
 
-The repository has three domains:
+GP Client looks for the helper at `../libexec/gp-client/gp-client-sso`
+relative to its own binary (`/usr/libexec/gp-client/` natively,
+`/app/libexec/gp-client/` in the Flatpak), and otherwise next to its binary, as
+in a `target/release/` build. A package must keep that layout.
 
-```
-gp-client/
-├── ui/          # the web frontend (Svelte + Vite): pages, components, i18n
-├── src-tauri/   # the Rust/Tauri application (tray, transport, vault, updater)
-├── packaging/   # flatpak · flathub · rpm · arch · alpine · linux desktop
-└── docs/        # packaging notes, screenshots
-```
+The website data of the sign-in window, such as the identity provider's
+cookies, stays in the same place as in 1.6, so a session you kept signs in
+without a window right after the upgrade. Forget sign-in in the identity
+editor removes what the sites of that identity kept.
 
-Install the frontend deps with pnpm in `ui/`, then run the Tauri CLI **from the
-repo root** (it locates `src-tauri/` as a subfolder, and its `beforeBuildCommand`
-builds the frontend in `ui/` automatically):
+`gp-client-sso --version` prints its version with the GTK and WebKitGTK it
+runs on.
+
+## Translations
+
+GP Client speaks English, Dutch (Nederlands) and Frisian (Frysk). It follows
+the system language until you choose one under Settings, General.
+
+The texts are in [`i18n/messages`](i18n/messages), one JSON file per language,
+sorted by key, and are compiled into the app. The build fails when a language
+lacks a key or a placeholder, and warns about a text that is still the
+English one. A text that stays English on purpose, such as a product name, is
+listed with its reason in
+[`i18n/same-as-english.txt`](i18n/same-as-english.txt).
+[`i18n/project.inlang`](i18n/project.inlang) opens the catalogs in
+[inlang](https://inlang.com/)'s editors. Corrections and new languages are
+welcome as an issue or a pull request.
+
+## Building
+
+GP Client needs Rust 1.100 or newer, and the development files of GTK 4,
+WebKitGTK 6, fontconfig, freetype, libxkbcommon, xcb and D-Bus. At run time it
+needs Vulkan or EGL, and OpenSC and pcsc-lite for smart cards.
 
 ```bash
-pnpm -C ui install
-ui/node_modules/.bin/tauri dev      # runs against a local gpservice
-ui/node_modules/.bin/tauri build
+# Fedora
+sudo dnf builddep packaging/rpm/gp-client.spec
+# Debian and Ubuntu
+sudo scripts/ci-packages.sh app helper
+
+cargo build --release --locked -p gp-client -p gp-client-sso
+target/release/gp-client
 ```
 
-Packaged builds are built with `--features custom-protocol` (the release CI does
-this) so the frontend is embedded; otherwise the app loads the UI from the Vite
-dev server at `localhost:5173`. See [`docs/packaging.md`](docs/packaging.md) for
-the per-distribution build notes, and [`CHANGELOG.md`](CHANGELOG.md) for release
-history.
+The app finds the helper next to it in `target/release/`. It talks to the
+installed backend on the system bus; with `DBUS_SYSTEM_BUS_ADDRESS` set it uses
+that bus instead, for example one that runs the
+[mock backend](crates/gp-mock-service).
+
+The repository is a Cargo workspace:
+
+| Crate | |
+|---|---|
+| [`crates/gp-client`](crates/gp-client) | the app and its windows |
+| [`crates/gp-client-core`](crates/gp-client-core) | vault, settings, connection session, backend install and updates |
+| [`crates/gp-client-sso`](crates/gp-client-sso) | the sign-in window |
+| [`crates/gp-sso`](crates/gp-sso) | the contract between the app and the sign-in window, and the sign-in data parsers |
+| [`crates/gp-mock-service`](crates/gp-mock-service) | a scripted backend for tests and development |
+
+`cargo test --workspace --locked` runs the tests. Run them with
+`WAYLAND_DISPLAY` and `DISPLAY` unset: they start their own D-Bus, weston and
+Xvfb instances and a mock backend.
+`cargo test -p gp-client --features capture --locked` draws every window
+without a display and compares it with the reviewed screenshots; the report is
+`target/capture/report.html`. On a workstation, `scripts/cargo-serial` runs one
+cargo build at a time.
+
+[`docs/packaging.md`](docs/packaging.md) describes the packages and the release,
+[`docs/testing-sso.md`](docs/testing-sso.md) the sign-in checks on real systems,
+and [`CHANGELOG.md`](CHANGELOG.md) the changes per release.
 
 ## Support
 
 If this project saves you some time, you can support its development:
 
-- **Ko-fi** — [ko-fi.com/techneut92](https://ko-fi.com/techneut92) (one-off tips, no account needed)
-- **Revolut** — [revolut.me/techneut92](https://revolut.me/techneut92)
-- **Ethereum (ETH)** — `0x15d9B8383A7cbe9f99F72aC29106C53bbcf4ea40` (Ethereum network; ETH / ERC-20 only)
+- **Ko-fi**: [ko-fi.com/techneut92](https://ko-fi.com/techneut92) (one-off tips, no account needed)
+- **Revolut**: [revolut.me/techneut92](https://revolut.me/techneut92)
+- **Ethereum (ETH)**: `0x15d9B8383A7cbe9f99F72aC29106C53bbcf4ea40` (Ethereum network; ETH / ERC-20 only)
 
 [![ko-fi](https://img.shields.io/badge/Support%20me%20on-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/techneut92)
 [![Revolut](https://img.shields.io/badge/Revolut-tip-0666EB?logo=revolut&logoColor=white)](https://revolut.me/techneut92)
@@ -271,10 +275,14 @@ If this project saves you some time, you can support its development:
 Copyright © 2026 Dylan Westra (techneut92).
 
 GP Client is free software, licensed under the **GNU General Public License,
-version 3 or later (GPL-3.0-or-later)** — see [`LICENSE`](LICENSE). As the sole
+version 3 or later (GPL-3.0-or-later)**; see [`LICENSE`](LICENSE). As the sole
 copyright holder, the author may also make the software available under other
 terms.
 
-The GUI itself links no GPL-licensed code; the copyleft backend (`gpservice`) is
-a separate program, reached only over the `gp-protocol` D-Bus contract, and is
+The app links no GPL-licensed code; the copyleft backend (`gpservice`) is a
+separate program, reached only over the `gp-protocol` D-Bus contract, and is
 distributed under its own license.
+
+The app embeds the Adwaita Sans and Adwaita Mono fonts, which are under the
+SIL Open Font License 1.1; see [`assets/fonts/OFL.txt`](assets/fonts/OFL.txt).
+Every package installs that licence beside the GPL.

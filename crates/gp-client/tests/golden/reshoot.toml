@@ -1,0 +1,376 @@
+# The 1.6.1 references of design 7.5, shot by scripts/reshoot-1.6.1.sh into v161/<window>/<name>.png.
+#
+# A case names its window (main, editor, settings), its scenario (v161/scenarios/<name>.jsonl, served
+# by gp-mock-service on GPService1), whether the fixture vault exists (vault, default true), whether
+# only a gpgui install has data to import (gpgui, default false), whether the backend is installed
+# (backend = "missing" lists no GPService), the steps, and the settle time before the shot (settle_ms,
+# default 1500). Steps: { unlock = true } clicks the lock screen's PIN field, types the fixture PIN
+# and Return; { type = "..." } types text; { key = "Return" } presses a key, or several separated by
+# spaces; { click = [x, y] } clicks the case's window, or the window named by `in`; { scroll = [x, y,
+# n] } turns the wheel n notches down (up when n is negative) with the pointer at x, y of that window,
+# and enough notches reach the pane's end; { wait_ms = 500 } waits. Coordinates are pixels from the
+# window's top left. The pointer leaves the windows before the shot.
+#
+# The fixture vault (crates/gp-client-core/tests/fixtures/v1_6_1/identities.enc) holds, in order:
+# Auto detect, Card stored, Card ask PIN, Card ask cert, Card ask both, Cert file, SAML browser and
+# Password, all on vpn.example.com; Auto detect is selected after the unlock, and its Connect runs the
+# scenario's Probe and ConnectAuth. 1.6.1 only follows the backend's state during a connect it started.
+# The run has no keyring, no tray, no network and no smart-card reader, so 1.6.1 shows those as missing.
+
+[[case]]
+name = "main-setup"
+window = "main"
+scenario = "idle"
+vault = false
+
+
+[[case]]
+name = "main-empty"
+window = "main"
+scenario = "idle"
+vault = false
+steps = [{ click = [230, 388] }, { type = "000000" }, { click = [230, 469] }, { type = "000000" }, { click = [230, 632] }]
+
+[[case]]
+name = "main-lock"
+window = "main"
+scenario = "idle"
+
+[[case]]
+name = "main-lock-language"
+window = "main"
+scenario = "idle"
+steps = [{ click = [281, 607] }]
+
+[[case]]
+name = "main-lock-wrong-pin"
+window = "main"
+scenario = "idle"
+steps = [{ click = [230, 435] }, { type = "111111" }, { key = "Return" }]
+
+[[case]]
+name = "main-import"
+window = "main"
+scenario = "idle"
+gpgui = true
+
+[[case]]
+name = "main-backend-missing"
+window = "main"
+scenario = "idle"
+backend = "missing"
+
+[[case]]
+name = "main-idle"
+window = "main"
+scenario = "idle"
+steps = [{ unlock = true }]
+
+[[case]]
+name = "main-picker"
+window = "main"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 393] }]
+
+[[case]]
+name = "main-idle-card"
+window = "main"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 393] }, { click = [230, 513] }]
+
+[[case]]
+name = "main-pin-challenge"
+window = "main"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 393] }, { click = [230, 564] }, { click = [230, 783] }]
+
+[[case]]
+name = "main-failed"
+window = "main"
+scenario = "failed"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 783] }]
+
+[[case]]
+name = "main-connecting"
+window = "main"
+scenario = "connecting"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 783] }]
+
+[[case]]
+name = "main-mfa"
+window = "main"
+scenario = "mfa"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 783] }]
+
+[[case]]
+name = "main-gateway-select"
+window = "main"
+scenario = "gateway-select"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 783] }]
+
+[[case]]
+name = "main-connected"
+window = "main"
+scenario = "connected"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 783] }]
+
+[[case]]
+name = "main-reconnecting"
+window = "main"
+scenario = "reconnecting"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 783] }]
+
+[[case]]
+name = "main-disconnecting"
+window = "main"
+scenario = "disconnecting"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 783] }]
+
+[[case]]
+name = "main-card-removed"
+window = "main"
+scenario = "card-removed"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 783] }]
+
+[[case]]
+name = "settings-identities"
+window = "settings"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }]
+
+[[case]]
+name = "settings-general"
+window = "settings"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [373, 25], in = "main" }]
+
+[[case]]
+name = "settings-support"
+window = "settings"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [373, 25], in = "main" }, { wait_ms = 800 }, { click = [83, 180] }]
+
+[[case]]
+name = "settings-about"
+window = "settings"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [373, 25], in = "main" }, { wait_ms = 800 }, { click = [83, 218] }]
+
+[[case]]
+name = "editor-new"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }]
+
+[[case]]
+name = "editor-auto"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [507, 183], in = "settings" }]
+
+[[case]]
+name = "editor-card"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [507, 253], in = "settings" }]
+
+[[case]]
+name = "editor-cert-file"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [507, 533], in = "settings" }]
+
+[[case]]
+name = "editor-saml"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [507, 603], in = "settings" }]
+
+[[case]]
+name = "editor-new-methods"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }, { wait_ms = 800 }, { click = [330, 336] }]
+
+[[case]]
+name = "editor-new-authentication"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }, { wait_ms = 800 }, { click = [75, 121] }]
+
+[[case]]
+name = "editor-new-connection"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }, { wait_ms = 800 }, { click = [75, 159] }]
+
+[[case]]
+name = "editor-saml-authentication"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [507, 603], in = "settings" }, { wait_ms = 800 }, { click = [75, 121] }]
+
+[[case]]
+name = "editor-new-password"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }, { wait_ms = 800 }, { click = [330, 336] }, { click = [330, 592] }]
+
+[[case]]
+name = "main-lock-reset"
+window = "main"
+scenario = "idle"
+steps = [{ click = [230, 556] }]
+
+[[case]]
+name = "main-setup-mismatch"
+window = "main"
+scenario = "idle"
+vault = false
+steps = [{ click = [230, 388] }, { type = "0000" }, { click = [230, 469] }, { type = "1111" }, { click = [230, 632] }]
+
+[[case]]
+name = "main-mfa-sms"
+window = "main"
+scenario = "mfa"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 783] }, { wait_ms = 800 }, { click = [280, 508] }]
+
+[[case]]
+name = "editor-new-name"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }, { wait_ms = 800 }, { click = [384, 180] }, { type = "Acme Corp" }]
+
+[[case]]
+name = "editor-new-save-empty"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }, { wait_ms = 800 }, { click = [75, 159] }, { click = [513, 608] }]
+
+[[case]]
+name = "editor-new-detect-saml"
+window = "editor"
+scenario = "detect-saml"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }, { wait_ms = 800 }, { click = [384, 258] }, { type = "vpn.example.com" }, { click = [533, 336] }]
+
+[[case]]
+name = "editor-new-detect-saml-browser"
+window = "editor"
+scenario = "detect-saml-browser"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }, { wait_ms = 800 }, { click = [384, 258] }, { type = "vpn.example.com" }, { click = [533, 336] }]
+
+[[case]]
+name = "editor-new-sso-methods"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }, { wait_ms = 800 }, { click = [75, 121] }, { click = [384, 180] }]
+
+[[case]]
+name = "editor-new-os"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }, { wait_ms = 800 }, { click = [75, 159] }, { click = [282, 180] }]
+
+[[case]]
+name = "editor-new-connection-end"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }, { wait_ms = 800 }, { click = [75, 159] }, { scroll = [582, 400, 40] }]
+
+[[case]]
+name = "editor-new-dns"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [467, 88], in = "settings" }, { wait_ms = 800 }, { click = [75, 159] }, { scroll = [582, 400, 40] }, { click = [348, 444] }, { type = "Corp.Example.com, bad..x; .lab.local." }, { key = "Return" }, { scroll = [582, 400, 40] }]
+
+[[case]]
+name = "settings-general-language"
+window = "settings"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [373, 25], in = "main" }, { wait_ms = 800 }, { click = [439, 313] }]
+
+[[case]]
+name = "settings-general-language-search"
+window = "settings"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [373, 25], in = "main" }, { wait_ms = 800 }, { click = [439, 313] }, { type = "ned" }]
+
+[[case]]
+name = "settings-general-language-none"
+window = "settings"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [373, 25], in = "main" }, { wait_ms = 800 }, { click = [439, 313] }, { type = "xyz" }]
+
+[[case]]
+name = "settings-renamed"
+window = "settings"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [507, 183], in = "settings" }, { wait_ms = 800 }, { click = [540, 180], in = "editor" }, { type = " EU" }, { click = [513, 608], in = "editor" }, { wait_ms = 2000 }, { scroll = [545, 400, 40] }]
+
+[[case]]
+name = "settings-deleted"
+window = "settings"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [507, 183], in = "settings" }, { wait_ms = 800 }, { click = [400, 608], in = "editor" }, { wait_ms = 2000 }, { click = [225, 84] }]
+
+[[case]]
+name = "main-mfa-push"
+window = "main"
+scenario = "mfa"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 783] }, { wait_ms = 800 }, { click = [280, 508] }, { click = [280, 508] }]
+
+[[case]]
+name = "main-mfa-incomplete"
+window = "main"
+scenario = "mfa"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 783] }, { wait_ms = 800 }, { click = [105, 375] }, { type = "12" }, { key = "Return" }]
+
+[[case]]
+name = "main-pin-challenge-empty"
+window = "main"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [230, 393] }, { click = [230, 564] }, { click = [230, 783] }, { wait_ms = 800 }, { click = [230, 438] }, { key = "Return" }]
+
+[[case]]
+name = "editor-card-ask-both"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [507, 463], in = "settings" }]
+
+[[case]]
+name = "editor-card-end"
+window = "editor"
+scenario = "idle"
+steps = [{ unlock = true }, { wait_ms = 800 }, { click = [341, 25], in = "main" }, { wait_ms = 800 }, { click = [507, 253], in = "settings" }, { wait_ms = 800 }, { scroll = [582, 400, 40] }]
+
+# Cases of design 7.5 that are not shot, and why:
+# - The boot view (ui-main 5): 1.6.1 shows it only while system_info waits for the GitHub API. The
+#   run has no network, so the call fails at once and no step can hold the view.
+# - The update banner, the gear badge and walkthrough 10 (ui-main 7.1, 8): check_update asks the
+#   GitHub API. The run has no network on purpose, and a fake release would need TLS interception
+#   inside the Flatpak.
+# - Backend outdated (ui-main 11) and backend too new (ui-main 12): 1.6.1 reads the version with
+#   `flatpak-spawn --host gpservice --version` through the Flatpak session helper on the session bus.
+#   The private bus has no session helper and the run must not start the installed gpservice, so the
+#   version stays unknown and neither screen appears.
+# - Backend installing and install failed (ui-main 11): Install backend runs pkexec on the host. The
+#   run never installs anything and never raises a polkit prompt.
+# - Importing and the import error (ui-main 10): Import and Skip remove the gpgui app from the host,
+#   so the run does not press them.
+# - Setup with automatic unlock available, on, or with its note (ui-main 9.1): that needs a Secret
+#   Service keyring on the session bus. The private bus has none, and the user's keyring stays out of
+#   reach.
+# - The PIN card with certificates, its menu and a chosen one (ui-main 7.7), and parity scenario 4
+#   past Store certificate (ui-manager 20): the list comes from a PKCS#11 scan, and the run has no
+#   module and no reader (editor-card-end shows "No certificates found"), so no certificate can be
+#   chosen and the Store PIN card never shows.
+# - Gateway latencies (ui-main 7.9): each is a TCP connect to the gateway. The run has no network, so
+#   every row shows the failed mark, as main-gateway-select does.
+# - The About rows other than Up to date, Update all and Restart (ui-settings 7.3 to 7.5): Update
+#   ready needs check_update to find a newer release on GitHub, Updating, Queued, Updated and Failed
+#   need Update all, which runs pkexec and flatpak install on the host, and Checking lasts only while
+#   those calls fail, a few milliseconds without a network.
+# - About with the backend missing (ui-settings 7.3): 1.6.1 opens Settings only from the gear of the
+#   unlocked header, which the backend screen hides, and from the tray, which the run does not have.
+# - Parity scenario 5, Browse (ui-manager 20): the file chooser is the desktop portal's window, not
+#   1.6.1's, and the private bus has no portal.

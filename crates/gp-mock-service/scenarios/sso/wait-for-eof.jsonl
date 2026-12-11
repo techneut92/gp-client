@@ -1,0 +1,2 @@
+// Every launch waits until the GUI closes stdin, then exits 1 without a result.
+[{"hang":true}]

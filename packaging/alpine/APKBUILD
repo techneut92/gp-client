@@ -1,38 +1,48 @@
 # Maintainer: Dylan Westra <dylanwestra@gmail.com>
 #
-# Built in CI from the repo checkout. abuild runs from this directory
-# (packaging/alpine), so the repo root is two levels up. See
-# .github/workflows/release.yaml.
+# Builds the checkout this file sits in: run abuild in packaging/alpine. The release workflow does so in
+# alpine:3.25, the first release with Rust 1.100, and ships the package only when the musl build also
+# passes the capture tests.
 pkgname=gp-client
-pkgver=1.6.1
+pkgver=2.0.0
 pkgrel=0
-pkgdesc="GlobalProtect-compatible VPN client GUI (Svelte + Tauri)"
+pkgdesc="GlobalProtect-compatible VPN client"
 url="https://github.com/techneut92/gp-client"
 arch="x86_64 aarch64"
-license="GPL-3.0-or-later"
-depends="webkit2gtk-4.1 gtk+3.0 libayatana-appindicator opensc pcsc-lite"
-makedepends="cargo nodejs npm"
-# net: pnpm/cargo need network during build. !check: no test suite here.
-options="net !check"
+# OFL-1.1: the embedded Adwaita fonts.
+license="GPL-3.0-or-later AND OFL-1.1"
+# Vulkan or EGL, Wayland and the smart-card stack are loaded at run time.
+depends="vulkan-loader mesa-egl wayland-libs-client opensc pcsc-lite"
+makedepends="cargo>=1.100 pkgconf dbus-dev fontconfig-dev freetype-dev gtk4.0-dev libxcb-dev libxkbcommon-dev
+	webkit2gtk-6.0-dev"
+# net: cargo fetches the crates during the build.
+options="net"
+# No source archive: the build runs in the checkout, and abuild only needs a directory to start in.
+builddir="$srcdir"
 
-_root() { echo "$startdir/../.."; }
+_root() { realpath "$startdir/../.."; }
 
 build() {
-  cd "$(_root)"
-  command -v pnpm >/dev/null 2>&1 || npm install -g pnpm
-  pnpm -C ui install --frozen-lockfile
-  pnpm -C ui build
-  # --features custom-protocol: embed the frontend (production mode); otherwise
-  # the binary tries to load the UI from the Vite dev server at localhost:5173.
-  cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml
+	cd "$(_root)" || return 1
+	export CARGO_TARGET_DIR="$srcdir/target"
+	cargo build --release --locked -p gp-client -p gp-client-sso
+}
+
+# An rc build sets pkgver to X.Y.Z_rcN; the binary prints X.Y.Z.
+check() {
+	test "$("$srcdir/target/release/gp-client" --version)" = "gp-client ${pkgver%_rc*}"
 }
 
 package() {
-  cd "$(_root)"
-  install -Dm755 src-tauri/target/release/gp-client "$pkgdir"/usr/bin/gp-client
-  install -Dm644 packaging/flatpak/io.github.techneut92.GPClient.desktop \
-    "$pkgdir"/usr/share/applications/io.github.techneut92.GPClient.desktop
-  install -Dm644 src-tauri/icons/128x128.png \
-    "$pkgdir"/usr/share/icons/hicolor/128x128/apps/io.github.techneut92.GPClient.png
-  install -Dm644 LICENSE "$pkgdir"/usr/share/licenses/$pkgname/LICENSE
+	cd "$(_root)" || return 1
+	install -Dm755 "$srcdir/target/release/gp-client" "$pkgdir/usr/bin/gp-client"
+	install -Dm755 "$srcdir/target/release/gp-client-sso" "$pkgdir/usr/libexec/gp-client/gp-client-sso"
+	install -Dm644 packaging/linux/io.github.techneut92.GPClient.desktop -t "$pkgdir/usr/share/applications/"
+	install -Dm644 packaging/linux/io.github.techneut92.GPClient.metainfo.xml -t "$pkgdir/usr/share/metainfo/"
+	install -Dm644 assets/icons/io.github.techneut92.GPClient.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
+	for size in 32 128 256; do
+		install -Dm644 "assets/icons/${size}x${size}/io.github.techneut92.GPClient.png" \
+			-t "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/"
+	done
+	install -Dm644 LICENSE assets/fonts/OFL.txt -t "$pkgdir/usr/share/licenses/$pkgname/"
 }

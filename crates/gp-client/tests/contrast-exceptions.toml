@@ -1,0 +1,167 @@
+# Colour pairs of theme::usage::ALL below their WCAG 2.x minimum (design 7.6). Each keeps the
+# contrast GP Client 1.6.1 has, by the owner's rule; the ratio is measured and may not get lower.
+
+[[exception]]
+usage = "editor header globe"
+ratio = 2.47
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".status-sub, .sub, .link, .settings-nav, .settings-sec .desc, .about-ver, .svc-sub, .svc-recheck, .id-item, .empty-state"
+ratio = 4.29
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".settings-sec .help"
+ratio = 3.70
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".lbl and .vault-lbl outside cards, .cert-detail, .switch-row .d, .toggle-item .d, .idn-sub, .id-item .pt, .svc-or, .formlog, language picker sub-line"
+ratio = 3.62
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".hint-inline, .bknew-arrow"
+ratio = 2.65
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".cert-detail .sep"
+ratio = 1.98
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".note .p"
+ratio = 3.82
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".id-item.active .pt"
+ratio = 2.94
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".banner-sub"
+ratio = 3.62
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = "footer .log"
+ratio = 4.47
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".btn-action, .id-add-btn, .idn-avatar, .avatar, .banner-icon, .banner-btn, .tray-card .check"
+ratio = 4.18
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".chal-btn:disabled"
+ratio = 2.99
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".switch.on .knob"
+ratio = 2.14
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".lbl, .tile .k"
+ratio = 4.05
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".chal-dot"
+ratio = 2.22
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".id-list-chev"
+ratio = 2.97
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".optin-help, .bknew-lbl"
+ratio = 4.38
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".term-note"
+ratio = 4.48
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = "input.field::placeholder, .dd-label.ph"
+ratio = 3.21
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".gw-row.sel .gw-host"
+ratio = 4.40
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".term-label"
+ratio = 4.36
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = "picker placeholder avatar"
+ratio = 4.14
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".idn-toggle .d"
+ratio = 4.32
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".dd-opt-s, .dd-empty"
+ratio = 4.03
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".dd-opt:hover .dd-opt-s"
+ratio = 3.52
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".dd-opt.sel .dd-opt-s"
+ratio = 3.18
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".pin-opt.sel .pin-card-sub"
+ratio = 3.68
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".optin-note"
+ratio = 4.00
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".kofi-btn"
+ratio = 3.00
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".kofi-btn:hover"
+ratio = 2.88
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".revolut-btn:hover"
+ratio = 4.50
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".eth-copy"
+ratio = 3.69
+reason = "1.6.1 look, owner rule"
+
+[[exception]]
+usage = ".eth-copy:hover"
+ratio = 3.20
+reason = "1.6.1 look, owner rule"

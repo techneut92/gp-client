@@ -1,0 +1,29 @@
+// Scenario 6: two MFA challenges, a stale prompt id answered with StalePrompt, then an empty response.
+{"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com"}}}}
+{"reply":{"ok":{"kind":"prompt","prompt":{"kind":"password","usernameLabel":"Username","passwordLabel":"Password"}}}}
+{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"}}}}
+{"reply":{"ok":1}}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"prelogin"}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"portalConfig"}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"gatewayLogin","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"mfaChallenge","promptId":1,"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"message":"Enter the code from your authenticator app"}},"afterMs":50}
+{"expect":"GPService2.Answer","args":{"promptId":1,"answer":{"kind":"mfa","response":"123456"}}}
+{"reply":{"ok":null}}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"gatewayLogin","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"mfaChallenge","promptId":2,"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"message":"Enter the code sent to your phone"}},"afterMs":50}
+{"expect":"GPService2.Answer","args":{"promptId":2,"answer":{"kind":"mfa","response":"654321"}}}
+{"reply":{"ok":null}}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"gatewayLogin","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"mfaChallenge","promptId":3,"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"message":"Press Enter to receive a push"}},"afterMs":50}
+// The backend has moved on: the answer to prompt 3 is stale, and prompt 4 follows.
+{"expect":"GPService2.Answer","args":{"promptId":3}}
+{"reply":{"error":"StalePrompt","message":"prompt 3 is not current"}}
+{"emit":{"attempt":1,"state":{"kind":"mfaChallenge","promptId":4,"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"message":"Press Enter to receive a push"}},"afterMs":50}
+{"expect":"GPService2.Answer","args":{"promptId":4,"answer":{"kind":"mfa","response":""}}}
+{"reply":{"ok":null}}
+{"emit":{"attempt":1,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"gatewayLogin","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
+{"emit":{"attempt":1,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"gateways":[{"name":"EU-West","address":"gw1.example.com"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[],"signIn":"interactive"}}},"afterMs":50}
+{"expect":"GPService2.Disconnect"}
+{"emit":{"attempt":1,"state":{"kind":"disconnecting","cancelling":false}}}
+{"emit":{"attempt":1,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}

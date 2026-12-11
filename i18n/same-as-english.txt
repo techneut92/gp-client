@@ -1,0 +1,45 @@
+# Catalog keys whose nl or fy text is the English text on purpose, one per line, sorted, each followed
+# by its reason (design 1.12). The build warns about every other text identical to English, and fails
+# when a listed key differs from English in every locale: take it off this list then.
+app_name product name
+editor_details kept from the 1.6.1 translations, which 2.0 does not reword
+install_kind_apk distribution and package manager names
+install_kind_apt distribution and package manager names
+install_kind_dnf distribution and package manager names
+install_kind_pacman distribution and package manager names
+install_kind_zypper distribution and package manager names
+main_auth abbreviation, kept from the 1.6.1 translations
+main_auth_saml protocol names
+main_bknew_gui product name
+main_bknew_term_label command and shell names
+main_brand_client part of the product name
+main_brand_gp part of the product name
+main_cert_id technical identifier
+main_details_dns abbreviation (DNS)
+main_details_interface "interface" is the Dutch term for a network interface, as in main_interface (fy: Ynterface)
+main_details_mtu abbreviation (MTU)
+main_details_transport "transport" is also the Dutch and Frisian network term (transportlaag, transportlaach)
+main_details_transport_esp protocol names
+main_details_transport_tls protocol name
+main_details_tunnel "tunnel" is also the Dutch and Frisian word
+main_gateway "gateway" is the term the Dutch and Frisian texts use
+main_gateway_direct "Direct" is also the Dutch word (fy: Direkt)
+main_interface "Interface" is also the Dutch word (fy: Ynterface)
+main_term_label command and shell names
+main_update_sub_app "App" is also the Dutch and Frisian word
+main_update_sub_backend "backend" is the term the Dutch and Frisian texts use
+manager_auth_saml protocol names
+manager_dns_domains_placeholder example domain
+manager_hint_saml protocol names
+manager_keyfile_placeholder example path
+manager_pin abbreviation (PIN)
+manager_portal_placeholder example host name
+manager_sso_title "single sign-on" is the term the Dutch and Frisian texts use
+settings_app_section product name
+settings_footer_copyright copyright line with a name
+settings_gateway_mode "gateway" is the GlobalProtect term every Dutch and Frisian text uses; neither language has its own word
+settings_lbl_mtu network term (MTU)
+settings_lbl_user_agent HTTP header name
+settings_running_flatpak product name
+settings_updates "Updates" is also the Dutch word (fy: Fernijings)
+tray_status "status" is also the Dutch and Frisian word (1.6.1 fy: ferbiningsstatus)

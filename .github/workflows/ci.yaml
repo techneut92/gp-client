@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  tests:
+    name: cargo test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install packages
+        run: sudo scripts/ci-packages.sh app helper tests
+
+      # The session tests run in a network namespace of their own (unshare -rn) and WebKit sandboxes its web
+      # process with bubblewrap; Ubuntu's AppArmor keeps both from creating user namespaces.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo test
+        run: cargo test --workspace --locked
+
+      - name: X11 platform tests under Xvfb
+        run: env -u WAYLAND_DISPLAY xvfb-run -a cargo test --workspace --locked -- --ignored platform::x11::tests
+
+  capture:
+    name: headless captures
+    # Lavapipe from Mesa 26.2, the release the 2.0 goldens were captured with on Fedora 44.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install packages
+        run: sudo scripts/ci-packages.sh app capture
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo test --features capture
+        env:
+          LANGUAGE: en
+        run: cargo test -p gp-client --features capture --locked
+
+      - name: Upload the captures and report.html
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: capture
+          path: target/capture
+          overwrite: true

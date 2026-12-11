@@ -1,78 +1,101 @@
-# Cargo's release profile emits no compile-dir debug sources, so the
-# debugsource file list comes out empty — EL10's rpmbuild errors on that
-# ("Empty %%files file .../debugsourcefiles.list"). No debuginfo to package.
+# The release profile strips the binaries, so there is no debuginfo to package.
 %global debug_package %{nil}
 
 Name:           gp-client
-Version:        1.6.1
+# packaging/rpm/srpm.sh sets prerelease for an rc tag: 2.0.0~rc.1 sorts before 2.0.0.
+Version:        2.0.0%{?prerelease:~%{prerelease}}
 Release:        1%{?dist}
-Summary:        GlobalProtect-compatible VPN client GUI (Svelte + Tauri)
+Summary:        GlobalProtect-compatible VPN client
 
-License:        GPL-3.0-or-later
+# The app embeds the Adwaita Sans and Mono fonts, which are under the OFL.
+License:        GPL-3.0-or-later AND OFL-1.1
 URL:            https://github.com/techneut92/gp-client
 Source0:        %{name}-%{version}.tar.gz
 
-# The frontend + Rust build needs network (pnpm install, cargo fetch). COPR
-# build roots have network access, so this builds there; plain mock does not.
+# cargo fetches the crates during the build; COPR build roots have network access, plain mock has not.
 BuildRequires:  cargo
-BuildRequires:  rust >= 1.89
-BuildRequires:  nodejs
-BuildRequires:  npm
-BuildRequires:  webkit2gtk4.1-devel
-BuildRequires:  gtk3-devel
-BuildRequires:  libappindicator-gtk3-devel
-BuildRequires:  librsvg2-devel
-BuildRequires:  openssl-devel
-BuildRequires:  pkgconf-pkg-config
+BuildRequires:  rust >= 1.100
+BuildRequires:  gcc
+BuildRequires:  pkgconfig(dbus-1)
+BuildRequires:  pkgconfig(fontconfig)
+BuildRequires:  pkgconfig(freetype2)
+BuildRequires:  pkgconfig(gtk4)
+BuildRequires:  pkgconfig(webkitgtk-6.0)
+BuildRequires:  pkgconfig(xcb)
+BuildRequires:  pkgconfig(xkbcommon)
+BuildRequires:  pkgconfig(xkbcommon-x11)
+BuildRequires:  desktop-file-utils
+BuildRequires:  appstream
 
-Requires:       webkit2gtk4.1
-Requires:       gtk3
+# Loaded at run time, so the automatic library dependencies miss them: Vulkan or EGL, Wayland, and the
+# smart-card stack.
+Requires:       vulkan-loader
+Requires:       mesa-libEGL
+Requires:       libwayland-client
 Requires:       opensc
 Requires:       pcsc-lite
+Recommends:     mesa-vulkan-drivers
+Recommends:     xdg-utils
 
 %description
-A graphical client for GlobalProtect VPN. Sign in with a smart card / PKCS#11
-certificate (such as a YubiKey PIV), SAML single sign-on, or a username and
-password. The privileged backend (gpservice) ships separately and is reached
-over D-Bus.
+A graphical client for GlobalProtect VPN: smart card and PKCS#11, SAML single
+sign-on, certificate file and password sign-in, identities in an encrypted
+vault, and a tray icon. Sign-in pages open in a separate helper process. The
+privileged backend gpservice (globalprotect-openconnect-dw 1.7.0 or newer)
+is installed separately; the app installs or updates it on request.
 
 %prep
 %autosetup -n %{name}-%{version}
 
 %build
-# The mock build user can't write /usr/local, so `corepack enable` and
-# `npm install -g` both fail with EACCES. Install pnpm into a writable prefix in
-# the build dir and put it on PATH instead.
-export npm_config_prefix="$PWD/.npm-global"
-npm install -g pnpm
-export PATH="$PWD/.npm-global/bin:$PATH"
-export CI=1
-pnpm -C ui install --frozen-lockfile
-pnpm -C ui build
-# --features custom-protocol: embed the frontend (production mode); otherwise the
-# app tries to load the UI from the Vite dev server at localhost:5173.
-cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml
+# The workspace's release profile sets optimisation and stripping. Fedora's Rust flags would add full
+# debuginfo and one codegen unit per crate, which only make the build slower and bigger.
+unset RUSTFLAGS
+cargo build --release --locked -p gp-client -p gp-client-sso
 
 %install
-install -Dm755 src-tauri/target/release/gp-client %{buildroot}%{_bindir}/gp-client
-install -Dm644 packaging/flatpak/io.github.techneut92.GPClient.desktop \
+install -Dm755 target/release/gp-client %{buildroot}%{_bindir}/gp-client
+install -Dm755 target/release/gp-client-sso %{buildroot}%{_libexecdir}/gp-client/gp-client-sso
+install -Dm644 packaging/linux/io.github.techneut92.GPClient.desktop \
   %{buildroot}%{_datadir}/applications/io.github.techneut92.GPClient.desktop
-install -Dm644 src-tauri/icons/128x128.png \
-  %{buildroot}%{_datadir}/icons/hicolor/128x128/apps/io.github.techneut92.GPClient.png
-install -Dm644 LICENSE %{buildroot}%{_datadir}/licenses/%{name}/LICENSE
+install -Dm644 packaging/linux/io.github.techneut92.GPClient.metainfo.xml \
+  %{buildroot}%{_metainfodir}/io.github.techneut92.GPClient.metainfo.xml
+install -Dm644 assets/icons/io.github.techneut92.GPClient.svg \
+  %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/io.github.techneut92.GPClient.svg
+for size in 32 128 256; do
+  install -Dm644 assets/icons/${size}x${size}/io.github.techneut92.GPClient.png \
+    %{buildroot}%{_datadir}/icons/hicolor/${size}x${size}/apps/io.github.techneut92.GPClient.png
+done
+
+%check
+desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.techneut92.GPClient.desktop
+appstreamcli validate --no-net %{buildroot}%{_metainfodir}/io.github.techneut92.GPClient.metainfo.xml
+test "$(%{buildroot}%{_bindir}/gp-client --version)" = "gp-client $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
 
 %files
+%license LICENSE assets/fonts/OFL.txt
+%doc README.md CHANGELOG.md
 %{_bindir}/gp-client
+%dir %{_libexecdir}/gp-client
+%{_libexecdir}/gp-client/gp-client-sso
 %{_datadir}/applications/io.github.techneut92.GPClient.desktop
+%{_metainfodir}/io.github.techneut92.GPClient.metainfo.xml
+%{_datadir}/icons/hicolor/scalable/apps/io.github.techneut92.GPClient.svg
+%{_datadir}/icons/hicolor/32x32/apps/io.github.techneut92.GPClient.png
 %{_datadir}/icons/hicolor/128x128/apps/io.github.techneut92.GPClient.png
-%license %{_datadir}/licenses/%{name}/LICENSE
+%{_datadir}/icons/hicolor/256x256/apps/io.github.techneut92.GPClient.png
 
 %changelog
+* Fri Dec 11 2026 Dylan Westra <dylanwestra@gmail.com> - 2.0.0-1
+- GP Client 2.0: rebuilt in Rust on GPUI with the look of 1.6.1, and the
+  sign-in window in a separate helper, /usr/libexec/gp-client/gp-client-sso.
+  Requires backend 1.7.0, which the app installs or updates on request.
+
 * Thu Oct 01 2026 Dylan Westra <dylanwestra@gmail.com> - 1.6.1-1
 - The window no longer glitches on WebKitGTK 2.54: the DMA-BUF renderer is only
   switched off below 2.54, decided at startup from the loaded WebKitGTK version.
 
-* Sat Aug 09 2026 Dylan Westra <dylanwestra@gmail.com> - 1.6.0-1
+* Sun Aug 09 2026 Dylan Westra <dylanwestra@gmail.com> - 1.6.0-1
 - Flatpak sign-in no longer fails with "Unacceptable TLS certificate" when the
   host runs a newer p11-kit (e.g. Fedora 44): the SSO webview falls back to the
   runtime/host CA bundle when the sandbox trust bridge is broken (GH #23).
