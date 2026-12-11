@@ -9,7 +9,7 @@
 //! ```toml
 //! [[case]]
 //! name = "idle"               # unique per window: target/capture/<window>/<name>.png
-//! window = "main"             # main (460x822), editor (600x640), settings (560x620) or gallery
+//! window = "main"             # main (460x822), editor (690x740), settings (640x720) or gallery
 //! page = "rest"               # gallery only: a `widgets::gallery::GalleryPage` by name; default "rest"
 //! conn = "idle"               # a ConnSnapshot of `fixtures::conn`; default "idle"
 //! app = "unlocked"            # an AppSnapshot of `fixtures::app`; default "unlocked"

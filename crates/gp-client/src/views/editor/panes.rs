@@ -25,6 +25,7 @@ use crate::widgets::icons::{self, Icon};
 use crate::widgets::rail::{self, Entry, Rail};
 use crate::widgets::scroll::ScrollArea;
 use crate::widgets::switch::{RowLook, Switch, SwitchRow};
+use crate::widgets::wrap;
 use crate::windows::{self, Surface};
 
 /// Where "Learn more" under the DNS domains leads (ui-manager 9.1).
@@ -742,7 +743,12 @@ impl Editor {
           .items_center()
           .text_color(usage::DNS_WARNING.text)
           .child(icons::icon(Icon::Warning, 13., 1.9, usage::DNS_WARNING.text).mr(px(5.)))
-          .child(div().flex_1().min_w_0().child(i18n::manager_dns_chrome_warn()))
+          .child(
+            div()
+              .flex_1()
+              .min_w_0()
+              .child(wrap::keep_urls_whole(i18n::manager_dns_chrome_warn())),
+          )
           .child(
             div()
               .id("editor-dns-learn")

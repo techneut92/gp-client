@@ -629,18 +629,18 @@ fn the_about_badge_shows_while_an_update_waits(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn each_tab_keeps_its_own_scroll_offset(cx: &mut TestAppContext) {
-  let mut w = open(up_to_date(), SettingsTab::General, cx);
-  scroll_to(&mut w, SettingsTab::General, -40.);
+  let mut w = open(up_to_date(), SettingsTab::Support, cx);
+  scroll_to(&mut w, SettingsTab::Support, -40.);
   draw(&mut w.vcx);
   let kept = |w: &mut Window<Core>| store_of(w, |store| store.ui.settings_scroll.clone());
-  assert_eq!(kept(&mut w).get(&SettingsTab::General), Some(&point(px(0.), px(-40.))));
+  assert_eq!(kept(&mut w).get(&SettingsTab::Support), Some(&point(px(0.), px(-40.))));
 
   click(&mut w, "rail-about");
   let about = read(&mut w, |view| view.scroll[&SettingsTab::About].offset());
   assert_eq!(about, point(px(0.), px(0.)), "S17: About starts at its own top");
-  click(&mut w, "rail-general");
-  let general = read(&mut w, |view| view.scroll[&SettingsTab::General].offset());
-  assert_eq!(general, point(px(0.), px(-40.)));
+  click(&mut w, "rail-support");
+  let support = read(&mut w, |view| view.scroll[&SettingsTab::Support].offset());
+  assert_eq!(support, point(px(0.), px(-40.)));
   assert_eq!(kept(&mut w).len(), 1);
 }
 
@@ -726,7 +726,7 @@ fn update_all_installs_the_backend_then_opens_the_release_page(cx: &mut TestAppC
     Some(format!("https://github.com/techneut92/gp-client/releases/tag/v{newer}"))
   );
   let done = format!(
-    "{}  \u{b7}  {}",
+    "{}  \u{b7}\u{a0}\u{a0}{}",
     i18n::settings_backend_updated("1.7.1"),
     i18n::settings_update_opened_release()
   );

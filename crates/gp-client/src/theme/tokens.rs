@@ -181,8 +181,8 @@ pub fn tabular_nums() -> FontFeatures {
 
 /// Window content boxes (1.8).
 pub const MAIN_SIZE: (f32, f32) = (460.0, 822.0);
-pub const EDITOR_SIZE: (f32, f32) = (600.0, 640.0);
-pub const SETTINGS_SIZE: (f32, f32) = (560.0, 620.0);
+pub const EDITOR_SIZE: (f32, f32) = (690.0, 740.0);
+pub const SETTINGS_SIZE: (f32, f32) = (640.0, 720.0);
 
 /// Orb, header dot and tray state colour by `ConnSnapshot::kind()` (`index/App.svelte:29`).
 pub const fn state_color(kind: u8) -> Rgba {
