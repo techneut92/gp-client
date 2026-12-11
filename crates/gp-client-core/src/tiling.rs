@@ -14,7 +14,7 @@
 //! The COSMIC entry has the layout of the custom list (cosmic-settings-config's
 //! `PreciseApplicationException`: `appid`, `title`, `enabled`), not the `titles` layout of the defaults.
 //! cosmic-comp drops the whole custom list when one entry does not read, so a list that does not parse
-//! with every field is left alone, and the entry 2.0.0-rc.1 and rc.2 wrote in the defaults' layout is
+//! with every field is left alone, and the entry earlier 2.0 builds wrote in the defaults' layout is
 //! replaced.
 
 use std::path::Path;
@@ -31,7 +31,7 @@ const POP_SHELL_OLD_CLASS: &str = "gp-client";
 const COSMIC_DESKTOP: &str = "COSMIC";
 const COSMIC_APPID: &str = r"^io\.github\.techneut92\.GPClient$";
 const COSMIC_RULE: &str = r#"(appid: "^io\\.github\\.techneut92\\.GPClient$", title: ".*", enabled: true)"#;
-/// The entry 2.0.0-rc.1 and rc.2 wrote, which made cosmic-comp ignore every custom rule.
+/// The entry earlier 2.0 builds wrote, which made cosmic-comp ignore every custom rule.
 const COSMIC_RC_RULE: &str = r#"(appid: "^io\\.github\\.techneut92\\.GPClient$", titles: [".*"])"#;
 const COSMIC_FILE: &str = "cosmic/com.system76.CosmicSettings.WindowRules/v1/tiling_exception_custom";
 
