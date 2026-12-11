@@ -1375,9 +1375,10 @@ fn test_desktops_leave_no_display_behind() {
 /// - `sub`, in a sub-sandbox of the app, as WebKit starts its web process there: `flatpak run --system
 ///   --filesystem=<TMPDIR> --command=flatpak-spawn io.github.techneut92.GPClient --sandbox
 ///   --sandbox-flag=share-display --sandbox-flag=share-gpu --sandbox-flag=allow-dbus --sandbox-expose-path=<TMPDIR>
-///   @env --env=GTK_A11Y=none /app/libexec/gp-client/gp-client-sso`, where `@env` passes the test desktop's display,
-///   bus and directories on, so the sub-sandbox runs on the test desktop and never on the user's. No `--clear-env`:
-///   with it the portal starts `flatpak run` without a display to share.
+///   @env --env=XDG_RUNTIME_DIR=/run/user/<uid> --env=GTK_A11Y=none /app/libexec/gp-client/gp-client-sso`, where
+///   `@env` passes the test desktop's display, bus and directories on, so the sub-sandbox runs on the test desktop and
+///   never on the user's, but the sub-sandbox keeps its own runtime directory, where flatpak puts the host's trust
+///   store. No `--clear-env`: with it the portal starts `flatpak run` without a display to share.
 ///
 /// Desktops, data and CA files live under `TMPDIR`, so the sandbox sees them at the same paths, and the test bus starts
 /// the machine's session services, so WebKit reaches the Flatpak portal, with the test desktop's display.

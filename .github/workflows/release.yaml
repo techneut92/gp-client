@@ -485,13 +485,15 @@ jobs:
           export GP_CLIENT_SSO_COMMAND="flatpak run --system --filesystem=$TMPDIR --command=$HELPER $APP"
           cargo test -p gp-client-sso --test flows --locked -- --test-threads=1 flatpak::
 
+      # The sub-sandbox keeps its own runtime directory, where flatpak puts the host's trust store (p11-kit).
       - name: Helper flows in a sub-sandbox
         run: |
           export TMPDIR="$RUNNER_TEMP/flows"
           mkdir -p "$TMPDIR"
+          uid=$(id -u)
           export GP_CLIENT_SSO_COMMAND="flatpak run --system --filesystem=$TMPDIR --command=flatpak-spawn $APP
             --sandbox --sandbox-flag=share-display --sandbox-flag=share-gpu --sandbox-flag=allow-dbus
-            --sandbox-expose-path=$TMPDIR @env --env=GTK_A11Y=none $HELPER"
+            --sandbox-expose-path=$TMPDIR @env --env=XDG_RUNTIME_DIR=/run/user/$uid --env=GTK_A11Y=none $HELPER"
           cargo test -p gp-client-sso --test flows --locked -- --test-threads=1 flatpak::
 
   publish:
