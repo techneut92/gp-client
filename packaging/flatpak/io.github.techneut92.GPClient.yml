@@ -94,6 +94,9 @@ modules:
   - name: opensc
     config-opts:
       - --disable-static
+      # No p11-kit module file: the SDK's p11-kit points it at the read-only /usr, and GP Client loads
+      # /app/lib/pkcs11/opensc-pkcs11.so directly.
+      - --enable-p11_system_config_modules=
     build-options:
       cflags: -Wno-error
       env:
