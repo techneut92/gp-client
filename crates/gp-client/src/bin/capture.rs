@@ -385,8 +385,8 @@ mod fixtures {
     Phase, SmartCardRef, Step,
   };
   use gp_client_core::system::{
-    APP_VERSION, BackendGate, BackendInfo, FlatpakInstall, FlatpakOrigin, FlatpakScope, InstallKind, InstallOutcome,
-    Release, RunningAs, SelfUpdateOutcome, UpdateCheckError,
+    BackendGate, BackendInfo, FlatpakInstall, FlatpakOrigin, FlatpakScope, InstallKind, InstallOutcome, Release,
+    RunningAs, SelfUpdateOutcome, UpdateCheckError,
   };
   use gp_client_core::vault::VaultError;
   use gpui_kit::{point, px};
@@ -395,6 +395,8 @@ mod fixtures {
 
   /// The time every capture is drawn at, in Unix seconds: 2026-12-01 00:00 UTC.
   pub(crate) const NOW: u64 = 1_796_083_200;
+  /// The app version every capture shows.
+  pub(crate) const VERSION: &str = "2.0.0";
   /// How long the connected fixtures have been up: `Connected · 00:12:34`.
   const UP_SECS: u64 = 754;
 
@@ -523,7 +525,7 @@ mod fixtures {
       branch: Some("stable".into()),
       runtime: Some("GNOME Platform 50".into()),
     }));
-    app.updates.app = Some(Ok(release(APP_VERSION)));
+    app.updates.app = Some(Ok(release(VERSION)));
     app.updates.backend = Some(Ok(release("1.7.0")));
     app.updates.backend_known = Some(release("1.7.0"));
   }
@@ -1701,6 +1703,7 @@ fn args() -> Result<Args> {
 fn run() -> Result<bool> {
   let args = args()?;
   views::pinned::NOW_MS.get_or_init(|| fixtures::NOW * 1000);
+  views::pinned::VERSION.get_or_init(|| fixtures::VERSION);
   let text = gpui_kit::platform::current_platform(true).text_system();
   if args.self_test {
     for clip in self_test(&text)? {

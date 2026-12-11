@@ -2,9 +2,7 @@
 //! table, or update this app when the backend is newer; Re-check asks the gate again.
 
 use gp_client_core::session::snapshot::AppSnapshot;
-use gp_client_core::system::{
-  APP_VERSION, InstallKind, InstallOption, InstallOutcome, ManualUpdate, SelfUpdateOutcome,
-};
+use gp_client_core::system::{InstallKind, InstallOption, InstallOutcome, ManualUpdate, SelfUpdateOutcome};
 use gpui_kit::{
   Animation, AnimationExt as _, AnyElement, App, ClipboardItem, Context, Div, InteractiveElement, IntoElement,
   ParentElement, Rgba, Styled, Transformation, Window, div, percentage, px, relative,
@@ -15,6 +13,7 @@ use crate::i18n;
 use crate::store::{AppUpdate, Install};
 use crate::theme::tokens::*;
 use crate::theme::{gradient, line_carry, motion, shadow};
+use crate::views::app_version;
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card::{self, Status, TermCard};
 use crate::widgets::dropdown::{Choice, Dropdown};
@@ -208,7 +207,7 @@ impl MainView {
           .mt(px(22.))
           .flex()
           .gap(px(10.))
-          .child(version_card(i18n::main_bknew_gui(), format!("v{APP_VERSION}"), false))
+          .child(version_card(i18n::main_bknew_gui(), app_version(), false))
           .child(
             div()
               .flex_none()
