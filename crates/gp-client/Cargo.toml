@@ -102,8 +102,9 @@ assets = [
   { source = "assets/icons/32x32/io.github.techneut92.GPClient.png", dest = "/usr/share/icons/hicolor/32x32/apps/io.github.techneut92.GPClient.png", mode = "644" },
   { source = "assets/icons/128x128/io.github.techneut92.GPClient.png", dest = "/usr/share/icons/hicolor/128x128/apps/io.github.techneut92.GPClient.png", mode = "644" },
   { source = "assets/icons/256x256/io.github.techneut92.GPClient.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.techneut92.GPClient.png", mode = "644" },
-  { source = "LICENSE", dest = "/usr/share/licenses/gp-client/LICENSE", mode = "644", doc = true },
-  { source = "assets/fonts/OFL.txt", dest = "/usr/share/licenses/gp-client/OFL.txt", mode = "644", doc = true },
+  # Not doc: cargo-generate-rpm has no %license, and a doc file is left out where rpm runs with nodocs.
+  { source = "LICENSE", dest = "/usr/share/licenses/gp-client/LICENSE", mode = "644" },
+  { source = "assets/fonts/OFL.txt", dest = "/usr/share/licenses/gp-client/OFL.txt", mode = "644" },
 ]
 
 [package.metadata.generate-rpm.requires]
