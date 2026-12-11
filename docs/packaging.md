@@ -87,7 +87,9 @@ included, is in `[package.metadata.deb]` and
   checks run too.
 - The release checks also run the tests marked `at_release`: no text waits for
   a translation or a caller (`i18n/pending-keys.txt` is empty) and no
-  screenshot waits for review.
+  screenshot waits for review. They gate a release tag only; on a pull
+  request, a manual run and an rc tag the job passes and writes what is still
+  pending to its summary.
 
 ## Flatpak
 
