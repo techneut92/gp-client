@@ -70,6 +70,10 @@ http-body-util = "0.1"
 tokio-rustls = "0.26"
 rcgen = "0.14"
 
+# gpui-pre-linux 0.3.16 with a window that is not resizable held at its size (vendor/gpui-pre-linux/PATCHES.md).
+[patch.crates-io]
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

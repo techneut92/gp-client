@@ -292,6 +292,13 @@ pub(crate) fn relocalize(cx: &mut App) {
   cx.refresh_windows();
 }
 
+/// The size limits of the vendored GPUI Linux backend, which keep these windows at their size; it is
+/// no workspace member, so its tests run here.
+#[cfg(test)]
+#[rustfmt::skip]
+#[path = "../../../vendor/gpui-pre-linux/src/linux/size_limits.rs"]
+mod size_limits;
+
 #[cfg(test)]
 mod tests {
   use gpui_kit::point;

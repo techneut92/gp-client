@@ -3744,19 +3744,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gpui-pre-linux/gpui-pre-linux-0.3.16.crate",
-        "sha256": "19d6edadbc622a7421c08ba17b2b75a6dcc8a31947f9ec34dca5aeb96ce8d662",
-        "dest": "cargo/vendor/gpui-pre-linux-0.3.16"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"19d6edadbc622a7421c08ba17b2b75a6dcc8a31947f9ec34dca5aeb96ce8d662\", \"files\": {}}",
-        "dest": "cargo/vendor/gpui-pre-linux-0.3.16",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/gpui-pre-macos/gpui-pre-macos-0.3.16.crate",
         "sha256": "c4dc5323d8d8a3285a457b6122c035341df2130a720f91dfaa808f94777eee78",
         "dest": "cargo/vendor/gpui-pre-macos-0.3.16"
