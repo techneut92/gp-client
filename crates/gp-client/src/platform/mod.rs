@@ -2,7 +2,7 @@
 
 pub mod x11;
 
-use gpui_kit::{App, Pixels, Size, Window};
+use gpui_kit::{App, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 /// Opens `url` in the browser; every URL the app opens goes through here. As in 1.6.1, only http and
@@ -34,20 +34,15 @@ pub fn x11_window(window: &Window) -> Option<u32> {
   }
 }
 
-/// On X11, gives the window manager the hints 1.6.1's GTK windows gave it (1.8): a fixed `content`
-/// size, no decorations of its own, and with `dialog` the dialog type, so tiling window managers float
-/// the window. Does nothing on Wayland.
-pub fn x11_hints(window: &Window, content: Size<Pixels>, dialog: bool) {
+/// On X11, gives the window manager the hints 1.6.1's GTK windows gave it (1.8): no decorations of its
+/// own, and with `dialog` the dialog type, so tiling window managers float the window. GPUI fixes the
+/// size. Does nothing on Wayland.
+pub fn x11_hints(window: &Window, dialog: bool) {
   let Some(xid) = x11_window(window) else {
     return;
   };
-  let device = content.to_device_pixels(window.scale_factor());
-  let hints = x11::Hints {
-    size: (device.width.0, device.height.0),
-    dialog,
-  };
   spawn("x11-hints", "the X11 window hints were not set", move || {
-    x11::apply(xid, hints)
+    x11::apply(xid, dialog)
   });
 }
 

@@ -403,6 +403,14 @@ fork).
   config file Pop Shell made itself, and the COSMIC rule only in a COSMIC
   session. A rule file that is a symlink, as dotfiles managers make, gets the
   rule at its target and stays a link.
+- **GP Client's windows keep their size on Linux.** Each window gives its own
+  size as both its smallest and its largest size, also on Wayland, so tiling
+  desktops that float fixed-size windows, such as COSMIC, float them as they
+  floated 1.6.1. On Wayland a window also keeps its size when the desktop
+  proposes another one, including on COSMIC, which marks floating windows as
+  tiled; only a maximized or fullscreen window takes the desktop's size.
+  Until now a window on Wayland allowed any size up to the graphics card's
+  limit.
 - **The autostart entry shows the app icon.** It now names
   `io.github.techneut92.GPClient` instead of `gp-client`. An entry that is a
   symlink, as dotfiles managers make, is updated at its target and stays a

@@ -136,7 +136,7 @@ pub(crate) fn show(surface: Surface, cx: &mut App) {
   let bounds = Bounds::centered(None, surface.size(), cx);
   let opened = gpui_kit::open_window(options(surface, bounds), cx, move |window, cx| {
     window.set_window_title(surface.title());
-    platform::x11_hints(window, surface.size(), surface == Surface::Main);
+    platform::x11_hints(window, surface == Surface::Main);
     window.on_window_should_close(cx, move |_, cx| {
       closing(surface, cx);
       true
@@ -291,6 +291,13 @@ pub(crate) fn relocalize(cx: &mut App) {
   }
   cx.refresh_windows();
 }
+
+/// The size limits of the vendored GPUI Linux backend, which keep these windows at their size; it is
+/// no workspace member, so its tests run here.
+#[cfg(test)]
+#[rustfmt::skip]
+#[path = "../../../vendor/gpui-pre-linux/src/linux/size_limits.rs"]
+mod size_limits;
 
 #[cfg(test)]
 mod tests {
