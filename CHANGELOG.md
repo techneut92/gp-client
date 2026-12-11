@@ -563,6 +563,9 @@ fork).
   rendering, also when the window crashed or was closed first; after a
   sign-in that works, the setting is kept. A window closed without that
   message still ends the sign-in as cancelled.
+- **`manifest-for-commit.sh` builds the commit it names.** It takes the
+  Flatpak manifest and `cargo-sources.json` from that commit, not from the
+  working tree.
 
 ### Security
 - **A second start talks only to a GP Client of the same user.** Before it
