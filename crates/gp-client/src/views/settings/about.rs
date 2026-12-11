@@ -995,7 +995,7 @@ mod tests {
 
   #[test]
   fn flathub_updates_in_the_software_center() {
-    let mut app = snapshot("2.1.0", "1.7.0");
+    let mut app = snapshot("99.0.0", "1.7.0");
     app.system.running_as = Some(RunningAs::Flatpak(FlatpakInstall {
       origin: FlatpakOrigin::Flathub,
       scope: None,

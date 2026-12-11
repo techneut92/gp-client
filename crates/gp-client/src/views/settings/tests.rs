@@ -558,7 +558,7 @@ fn support_opens_the_links_and_copies_the_address(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn update_all_counts_the_seconds_and_a_re_created_window_shows_the_run(cx: &mut TestAppContext) {
-  let mut w = open(snapshot("2.1.0", "1.7.1"), SettingsTab::About, cx);
+  let mut w = open(snapshot(&newer_app(), "1.7.1"), SettingsTab::About, cx);
   sent(&mut w);
   click(&mut w, "button-settings-update-all");
   let started = run(&mut w);
