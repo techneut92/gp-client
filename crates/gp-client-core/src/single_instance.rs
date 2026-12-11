@@ -402,21 +402,32 @@ mod tests {
   }
 
   /// Sends raw bytes like a sender of any version and returns the reply byte, if any. A listener that
-  /// closes without reading resets the connection: no reply.
+  /// closes without reading resets the connection, before or after the bytes went out: no reply.
   async fn send_raw(name: &str, bytes: Vec<u8>, shutdown: bool) -> Option<u8> {
     let addr = SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
+    let closed = |e: &std::io::Error| {
+      matches!(
+        e.kind(),
+        std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+      )
+    };
     tokio::task::spawn_blocking(move || {
       let mut stream = StdStream::connect_addr(&addr).unwrap();
       stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-      stream.write_all(&bytes).unwrap();
-      if !shutdown {
-        return None;
+      let sent = stream.write_all(&bytes).and_then(|()| match shutdown {
+        true => stream.shutdown(std::net::Shutdown::Write),
+        false => Ok(()),
+      });
+      match sent {
+        Ok(()) if shutdown => {}
+        Ok(()) => return None,
+        Err(e) if closed(&e) => return None,
+        Err(e) => panic!("sending: {e}"),
       }
-      stream.shutdown(std::net::Shutdown::Write).unwrap();
       let mut reply = [0u8; 1];
       match stream.read(&mut reply) {
         Ok(read) => (read == 1).then_some(reply[0]),
-        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => None,
+        Err(e) if closed(&e) => None,
         Err(e) => panic!("reading the reply: {e}"),
       }
     })
