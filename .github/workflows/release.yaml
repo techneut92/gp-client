@@ -516,18 +516,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Not assets/: that is the repo's own dir of fonts and icons.
       - uses: actions/download-artifact@v8
         with:
           pattern: release-*
-          path: assets
+          path: release-assets
           merge-multiple: true
 
       # GP Client 1.6.1 updates its Flatpak bundle from io.github.techneut92.GPClient.flatpak.
       - name: SHA256SUMS and the asset check
         run: |
-          cp assets/io.github.techneut92.GPClient-x86_64.flatpak assets/io.github.techneut92.GPClient.flatpak
-          (cd assets && sha256sum -- * >SHA256SUMS)
-          scripts/release-assets-check.sh assets "$TAG"
+          cp release-assets/io.github.techneut92.GPClient-x86_64.flatpak release-assets/io.github.techneut92.GPClient.flatpak
+          (cd release-assets && sha256sum -- * >SHA256SUMS)
+          scripts/release-assets-check.sh release-assets "$TAG"
 
       # An rc takes its notes from [Unreleased] while the changelog still has one.
       - name: Release notes from CHANGELOG.md
@@ -541,7 +542,7 @@ jobs:
 
       - uses: softprops/action-gh-release@v3
         with:
-          files: assets/*
+          files: release-assets/*
           body_path: notes.md
           prerelease: ${{ needs.version.outputs.prerelease != '' }}
           make_latest: ${{ needs.version.outputs.prerelease == '' }}
