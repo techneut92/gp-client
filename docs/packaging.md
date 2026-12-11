@@ -79,8 +79,12 @@ included, is in `[package.metadata.deb]` and
   replace its git dependency in `Cargo.toml` first. `check-version.sh`
   refuses a `git+` source in `Cargo.lock` for a release tag.
 - Release candidates are tagged `vX.Y.Z-rc.N`. They build the same assets
-  with the rc in their versions, publish a pre-release, and may still start
-  the changelog with `[Unreleased]`.
+  with the rc in their versions and may still start the changelog with
+  `[Unreleased]`. They publish a GitHub pre-release with every asset and
+  `SHA256SUMS`, its notes taken from `[Unreleased]` (or from the version's
+  entry once it is dated), that is never marked latest: neither GP Client
+  1.6.1, which asks for the latest release, nor 2.0, which skips pre-releases,
+  offers it as an update. An rc does not go to COPR on its own (see COPR).
 - `scripts/test-release-scripts.sh` tests `check-version.sh` and
   `release-assets-check.sh`; the lint workflow runs it.
 - `packaging/flatpak/cargo-sources.sh --check` must pass, which the release

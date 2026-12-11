@@ -303,7 +303,9 @@ fork).
   Every package and the Flatpak carry the licence of the embedded Adwaita
   fonts, `OFL.txt`, beside the GPL. A release candidate has its rc in every
   package version, such as `2.0.0~rc.1` (`2.0.0rc1` for Arch, `2.0.0_rc1` for
-  Alpine), so the release that follows replaces it.
+  Alpine), so the release that follows replaces it. It is published as a
+  pre-release on the release page, so neither GP Client 1.6.1 nor 2.0 offers
+  it as an update.
 - **`gp-client --version`** prints the version and exits, without reaching a
   GP Client that is already running.
 
