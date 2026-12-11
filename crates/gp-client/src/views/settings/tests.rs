@@ -314,6 +314,19 @@ fn toast_shown<B>(w: &mut Window<B>) -> bool {
   read(w, |view| view.toast.clone()).read_with(&w.vcx, |toast, _| toast.is_visible())
 }
 
+/// Waits for the toast, which shows when core answers the save, after the store has the new config.
+fn wait_for_toast<B>(w: &mut Window<B>, what: &str) {
+  let deadline = Instant::now() + WAIT;
+  loop {
+    draw(&mut w.vcx);
+    if toast_shown(w) {
+      return;
+    }
+    assert!(Instant::now() < deadline, "{what} within {WAIT:?}");
+    thread::sleep(Duration::from_millis(10));
+  }
+}
+
 /// The status line under the update rows and its selector, which carries its tone.
 fn status_line<B>(w: &mut Window<B>) -> Option<(String, &'static str)> {
   let selector = ["settings-status-neutral", "settings-status-ok", "settings-status-error"]
@@ -643,7 +656,7 @@ fn the_saves_go_through_core_and_only_a_written_save_shows_the_toast(cx: &mut Te
   let config = w.root().join("gp-client/config.json");
   click(&mut w, "switch-settings-start-minimized");
   settle(&mut w, "the save", |store, _| store.app.config.start_minimized);
-  assert!(toast_shown(&mut w), "S10: the toast after the write");
+  wait_for_toast(&mut w, "S10: the toast after the write");
   let entry = std::fs::read_to_string(autostart.join("gp-client.desktop")).expect("the autostart entry");
   assert!(entry.contains("--hidden"), "{entry}");
   advance(&mut w, motion::SAVED_TOAST_VISIBLE + motion::T_SAVED * 2);

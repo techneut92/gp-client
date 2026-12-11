@@ -10,6 +10,12 @@
 //! `XDG_CURRENT_DESKTOP` names it. A rule file that is a symlink is written through to its target, so
 //! a dotfiles link stays a link; a missing target counts as a missing file, and a link into a dir that
 //! cannot be reached is left alone.
+//!
+//! The COSMIC entry has the layout of the custom list (cosmic-settings-config's
+//! `PreciseApplicationException`: `appid`, `title`, `enabled`), not the `titles` layout of the defaults.
+//! cosmic-comp drops the whole custom list when one entry does not read, so a list that does not parse
+//! with every field is left alone, and the entry earlier 2.0 builds wrote in the defaults' layout is
+//! replaced.
 
 use std::path::Path;
 
@@ -24,7 +30,9 @@ const POP_SHELL_CLASS: &str = r"io\.github\.techneut92\.GPClient";
 const POP_SHELL_OLD_CLASS: &str = "gp-client";
 const COSMIC_DESKTOP: &str = "COSMIC";
 const COSMIC_APPID: &str = r"^io\.github\.techneut92\.GPClient$";
-const COSMIC_RULE: &str = r#"(appid: "^io\\.github\\.techneut92\\.GPClient$", titles: [".*"])"#;
+const COSMIC_RULE: &str = r#"(appid: "^io\\.github\\.techneut92\\.GPClient$", title: ".*", enabled: true)"#;
+/// The entry earlier 2.0 builds wrote, which made cosmic-comp ignore every custom rule.
+const COSMIC_RC_RULE: &str = r#"(appid: "^io\\.github\\.techneut92\\.GPClient$", titles: [".*"])"#;
 const COSMIC_FILE: &str = "cosmic/com.system76.CosmicSettings.WindowRules/v1/tiling_exception_custom";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -85,9 +93,14 @@ fn pop_shell(config_dir: &Path) -> std::io::Result<Outcome> {
   Ok(Outcome::Written)
 }
 
+/// An entry of the custom list as cosmic-comp reads it: every field is required.
 #[derive(Deserialize)]
 struct CosmicRule {
   appid: String,
+  #[expect(dead_code, reason = "required, so a list that parses here is one cosmic-comp reads")]
+  title: String,
+  #[expect(dead_code, reason = "required, so a list that parses here is one cosmic-comp reads")]
+  enabled: bool,
 }
 
 fn cosmic(config_dir: &Path, current_desktop: &str) -> std::io::Result<Outcome> {
@@ -111,11 +124,14 @@ fn cosmic(config_dir: &Path, current_desktop: &str) -> std::io::Result<Outcome> 
   Ok(Outcome::Written)
 }
 
-/// The file with our rule appended before the list's closing bracket; `None` when it is there.
-fn cosmic_insert(text: &str) -> Result<Option<String>, ()> {
+/// The file with our rule appended before the list's closing bracket, or with the rc entry replaced;
+/// `None` when our rule is there, also when the user disabled it.
+fn cosmic_insert(current: &str) -> Result<Option<String>, ()> {
+  let repaired = current.replace(COSMIC_RC_RULE, COSMIC_RULE);
+  let text = repaired.as_str();
   let rules: Vec<CosmicRule> = ron::from_str(text).map_err(|_| ())?;
   if rules.iter().any(|r| r.appid == COSMIC_APPID) {
-    return Ok(None);
+    return Ok((repaired != current).then_some(repaired));
   }
   let close = text.rfind(']').ok_or(())?;
   let head = text[..close].trim_end();
@@ -216,8 +232,7 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(COSMIC_FILE);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let original =
-      "[\n\t// mine\n\t(appid: \"Gimp\", titles: [\".*\"]),\n\t(\n\t\tappid: \"\",\n\t\ttitles: [\"Steam\"]\n\t)\n]\n";
+    let original = "[\n\t// mine\n\t(appid: \"Gimp\", title: \".*\", enabled: true),\n\t(\n\t\tappid: \"\",\n\t\ttitle: \"Steam\",\n\t\tenabled: false\n\t)\n]\n";
     std::fs::write(&path, original).unwrap();
 
     assert_eq!(cosmic(dir.path(), "COSMIC").unwrap(), Outcome::Written);
@@ -320,13 +335,53 @@ mod tests {
     assert!(!outside.exists());
   }
 
+  /// The layout cosmic-config writes when the user edits the list in COSMIC Settings.
   #[test]
-  fn the_layout_of_the_cosmic_comp_defaults_takes_the_rule() {
-    let defaults = "[\n\t// Any appid title only matching\n\t(\n\t\tappid: \".*\", \n\t\ttitles: [\n\t\t\t\"Discord Updater\",\n\t\t]\n\t),\n\n\n\t// Appid matches\n\t(appid: \"Authy Desktop\", titles: [\".*\"]),\n\t(appid: \"ibus-.*\", titles: [\".*\"]),\n]\n";
-    let updated = cosmic_insert(defaults).unwrap().unwrap();
+  fn the_layout_cosmic_settings_writes_takes_the_rule() {
+    let custom = "[\n    (\n        appid: \"Gimp\",\n        title: \".*\",\n        enabled: true,\n    ),\n]";
+    let updated = cosmic_insert(custom).unwrap().unwrap();
     assert!(
-      updated.ends_with(&format!("[\".*\"]),\n    {COSMIC_RULE},\n]\n")),
+      updated.ends_with(&format!("    ),\n    {COSMIC_RULE},\n]")),
       "{updated}"
     );
+    let rules: Vec<CosmicRule> = ron::from_str(&updated).unwrap();
+    let appids: Vec<_> = rules.iter().map(|r| r.appid.as_str()).collect();
+    assert_eq!(appids, ["Gimp", COSMIC_APPID]);
+  }
+
+  #[test]
+  fn the_rc_entry_is_replaced_and_the_other_rules_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(COSMIC_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mine = "    (appid: \"Gimp\", title: \".*\", enabled: true),\n";
+    std::fs::write(&path, format!("[\n{mine}    {COSMIC_RC_RULE},\n]\n")).unwrap();
+
+    assert_eq!(cosmic(dir.path(), "COSMIC").unwrap(), Outcome::Written);
+    assert_eq!(
+      std::fs::read_to_string(&path).unwrap(),
+      format!("[\n{mine}    {COSMIC_RULE},\n]\n")
+    );
+    assert_eq!(cosmic(dir.path(), "COSMIC").unwrap(), Outcome::Present);
+  }
+
+  #[test]
+  fn a_rule_the_user_disabled_stays_disabled() {
+    let disabled = COSMIC_RULE.replace("enabled: true", "enabled: false");
+    let text = format!("[\n    {disabled},\n]\n");
+    assert_eq!(cosmic_insert(&text), Ok(None));
+  }
+
+  /// cosmic-comp cannot read an entry without `title` and `enabled`, and then drops the whole list.
+  #[test]
+  fn a_list_cosmic_comp_cannot_read_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(COSMIC_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let unreadable = "[\n\t(appid: \"Gimp\", titles: [\".*\"]),\n]\n";
+    std::fs::write(&path, unreadable).unwrap();
+
+    assert_eq!(cosmic(dir.path(), "COSMIC").unwrap(), Outcome::Unparseable);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), unreadable);
   }
 }
