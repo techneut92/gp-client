@@ -398,6 +398,9 @@ mod fixtures {
   pub(crate) const NOW: u64 = 1_796_083_200;
   /// The app version every capture shows.
   pub(crate) const VERSION: &str = "2.0.0";
+  /// The release the update cases offer. Core compares it with the app's own version, not with
+  /// [`VERSION`], so it is one no release reaches.
+  const UPDATE: &str = "99.0.0";
   /// How long the connected fixtures have been up: `Connected · 00:12:34`.
   const UP_SECS: u64 = 754;
 
@@ -788,13 +791,13 @@ mod fixtures {
       }
       "settings-update" => {
         settings(&mut app);
-        app.updates.app = Some(Ok(release("2.1.0")));
+        app.updates.app = Some(Ok(release(UPDATE)));
         app.updates.backend = Some(Ok(release("1.7.1")));
         app.updates.backend_known = Some(release("1.7.1"));
       }
       "settings-flathub" => {
         settings(&mut app);
-        app.updates.app = Some(Ok(release("2.1.0")));
+        app.updates.app = Some(Ok(release(UPDATE)));
         if let Some(RunningAs::Flatpak(install)) = &mut app.system.running_as {
           install.origin = FlatpakOrigin::Flathub;
         }
@@ -822,7 +825,7 @@ mod fixtures {
         settings(&mut app);
         app.system.running_as = Some(RunningAs::Package { from_repository: false });
         app.system.install_kind = Some(InstallKind::Dnf);
-        app.updates.app = Some(Ok(release("2.1.0")));
+        app.updates.app = Some(Ok(release(UPDATE)));
       }
       "settings-no-installer" => {
         settings(&mut app);
@@ -854,7 +857,7 @@ mod fixtures {
       "reshoot-card" => app.config.selected_identity = Some("Card stored".into()),
       "vpnc-rejected" => app.identities[0].vpnc_script_rejected = true,
       "update" => {
-        app.updates.app = Some(Ok(release("2.1.0")));
+        app.updates.app = Some(Ok(release(UPDATE)));
         app.updates.backend = Some(Ok(release("1.7.2")));
         app.system.backend = Some(BackendInfo {
           version: "1.7.0".into(),
@@ -898,9 +901,9 @@ mod fixtures {
     }
   }
 
-  /// About during or after "Update all" of backend 1.7.1 and GP Client 2.1.0 (fixture `settings-update`).
+  /// About during or after "Update all" of backend 1.7.1 and GP Client [`UPDATE`] (fixture `settings-update`).
   fn settings_run(change: impl FnOnce(&mut UpdateRun)) -> UiState {
-    let mut run = UpdateRun::start(true, true, "1.7.1".into(), "2.1.0".into());
+    let mut run = UpdateRun::start(true, true, "1.7.1".into(), UPDATE.into());
     change(&mut run);
     settings_ran(run)
   }
@@ -969,7 +972,7 @@ mod fixtures {
         run.app_finished(SelfUpdateOutcome::ChecksumMismatch);
       }),
       "settings-update-opened" => {
-        let mut run = UpdateRun::start(false, true, String::new(), "2.1.0".into());
+        let mut run = UpdateRun::start(false, true, String::new(), UPDATE.into());
         run.app_finished(SelfUpdateOutcome::OpenedReleasePage);
         settings_ran(run)
       }

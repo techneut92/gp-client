@@ -1,7 +1,7 @@
 # The settings window (A4), 640x720. The `settings` app fixture is the re-shoot's: its fixture vault
 # of eight identities on vpn.example.com, a bundle Flatpak on GNOME Platform 50, the backend 1.7.0
 # running and both lookups up to date. The `settings-*` ui fixtures pick the tab; the
-# `settings-update-*` ones stage "Update all" of backend 1.7.1 and GP Client 2.1.0 on About. The
+# `settings-update-*` ones stage "Update all" of backend 1.7.1 and GP Client 99.0.0 on About. The
 # `settings-general-language*` cases open the language menu and type into its search.
 #
 # The window is larger than 1.6.1's 560x620 (design 1.8), so no case compares with the 1.6.1
