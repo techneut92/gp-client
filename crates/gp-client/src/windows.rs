@@ -309,8 +309,8 @@ mod tests {
   fn options_follow_1_8_with_the_app_icon() {
     for (surface, w, h) in [
       (Surface::Main, 460., 822.),
-      (Surface::Editor, 600., 640.),
-      (Surface::Settings, 560., 620.),
+      (Surface::Editor, 690., 740.),
+      (Surface::Settings, 640., 720.),
     ] {
       let bounds = Bounds {
         origin: point(px(10.), px(20.)),

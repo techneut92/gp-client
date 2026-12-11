@@ -106,6 +106,8 @@ struct ReshootCase {
   window: String,
 }
 
+/// The content size of each 1.6.1 window, as the re-shoot captured it; 2.0's editor and settings
+/// windows are larger (design 1.8).
 fn window_size(window: &str) -> Option<(u32, u32)> {
   match window {
     "main" => Some((460, 822)),

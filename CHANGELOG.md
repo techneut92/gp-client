@@ -376,6 +376,11 @@ fork).
   `io.github.techneut92.GPClient.desktop` and need nothing.
 - **The deb and rpm have new names,** `gp-client_<version>-1_<arch>.deb` and
   `gp-client-<version>-1.<arch>.rpm`, instead of the `GP.Client` names of 1.x.
+- **The settings and identity editor windows are larger than in 1.6.1.**
+  Settings opens at 640x720 instead of 560x620, and the identity editor (the
+  connection manager) at 690x740 instead of 600x640, so fields, lists and
+  descriptions get more room and less of each tab needs scrolling. The main
+  window keeps its 460x822.
 
 ### Removed
 - **The Tauri and Svelte app of 1.x.** `src-tauri/` and `ui/` are gone, and
