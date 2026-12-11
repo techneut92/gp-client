@@ -93,7 +93,6 @@ reason = "measured 2.05 % (mean 1.73): as setup (sub 1615 px, header 897 px, tit
 name = "lock-unreadable"
 window = "main"
 app = "unreadable"
-pending_review = true
 
 [[case]]
 name = "import"
@@ -128,7 +127,6 @@ reason = "the backend screen scrolls; in nl and fy the install commands continue
 name = "backend-too-old"
 window = "main"
 app = "backend-too-old"
-pending_review = true
 
 [[case.clip]]
 rect = [0, 52, 460, 770]
@@ -138,7 +136,6 @@ reason = "the backend screen scrolls; in nl and fy the install commands continue
 name = "backend-too-new"
 window = "main"
 app = "backend-too-new"
-pending_review = true
 
 [[case.clip]]
 rect = [0, 52, 460, 770]
@@ -148,7 +145,6 @@ reason = "the backend screen scrolls; text cut at the fold is reachable by scrol
 name = "boot"
 window = "main"
 app = "boot"
-pending_review = true
 
 # Unlocked and idle.
 
@@ -202,13 +198,11 @@ reason = "measured 1.64 % (mean 1.45): as idle (header 966 px, hero 1655 px, ide
 name = "vpnc-rejected"
 window = "main"
 app = "vpnc-rejected"
-pending_review = true
 
 [[case]]
 name = "update-banner"
 window = "main"
 app = "update"
-pending_review = true
 
 [[case]]
 name = "card-removed"
@@ -233,7 +227,6 @@ name = "session-ended"
 window = "main"
 conn = "session-ended"
 app = "reshoot"
-pending_review = true
 
 [[case]]
 name = "failed"
@@ -258,7 +251,6 @@ name = "dropped"
 window = "main"
 conn = "dropped"
 app = "reshoot"
-pending_review = true
 
 # Connecting and the challenge cards.
 
@@ -288,7 +280,6 @@ name = "trying-gateway"
 window = "main"
 conn = "trying-gateway"
 app = "reshoot"
-pending_review = true
 
 [[case]]
 name = "pin"
@@ -338,7 +329,6 @@ window = "main"
 conn = "pin-certs"
 app = "reshoot"
 phase_ms = 300
-pending_review = true
 
 [[case]]
 name = "mfa"
@@ -346,7 +336,6 @@ window = "main"
 conn = "mfa"
 app = "reshoot"
 phase_ms = 300
-pending_review = true
 
 [[case]]
 name = "gateway"
@@ -354,7 +343,6 @@ window = "main"
 conn = "gateway"
 app = "reshoot"
 phase_ms = 300
-pending_review = true
 
 [[case]]
 name = "gateway-password"
@@ -362,7 +350,6 @@ window = "main"
 conn = "gateway-password"
 app = "reshoot"
 phase_ms = 300
-pending_review = true
 
 [[case]]
 name = "gateway-saml"
@@ -370,7 +357,6 @@ window = "main"
 conn = "gateway-saml"
 app = "reshoot"
 phase_ms = 300
-pending_review = true
 
 [[case]]
 name = "browser"
@@ -378,7 +364,6 @@ window = "main"
 conn = "browser"
 app = "reshoot"
 phase_ms = 300
-pending_review = true
 
 [[case]]
 name = "browser-problem"
@@ -386,7 +371,6 @@ window = "main"
 conn = "browser-problem"
 app = "reshoot"
 phase_ms = 300
-pending_review = true
 
 [[case]]
 name = "disconnecting"
@@ -475,7 +459,13 @@ name = "extend"
 window = "main"
 conn = "extend"
 app = "reshoot"
-pending_review = true
+
+[[case.mask]]
+rect = [236, 286, 62, 17]
+reason = "the elapsed clock runs from the fixture's connect time, so it can tick a second before the frame is drawn"
+[[case.mask]]
+rect = [258, 498, 176, 22]
+reason = "the session countdown runs from the fixture's expiry time and can tick a second; its width moves the Extend session link"
 
 [[case]]
 name = "extended"
@@ -483,7 +473,13 @@ window = "main"
 conn = "extend"
 app = "reshoot"
 ui = "extended"
-pending_review = true
+
+[[case.mask]]
+rect = [236, 286, 62, 17]
+reason = "the elapsed clock runs from the fixture's connect time, so it can tick a second before the frame is drawn"
+[[case.mask]]
+rect = [258, 498, 176, 22]
+reason = "the session countdown runs from the fixture's expiry time and can tick a second; its width moves the Session extended label"
 
 [[case]]
 name = "details"
@@ -491,7 +487,10 @@ window = "main"
 conn = "details"
 app = "reshoot"
 ui = "details"
-pending_review = true
+
+[[case.mask]]
+rect = [236, 286, 62, 17]
+reason = "the elapsed clock runs from the fixture's connect time, so it can tick a second before the frame is drawn"
 
 [[case.clip]]
 rect = [18, 360, 424, 347]
