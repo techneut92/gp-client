@@ -1,15 +1,15 @@
 //! The X11 hints of our windows, and bringing one forward. GPUI maps a window before the root view
 //! exists, and a window manager decides on floating and its frame from `_NET_WM_WINDOW_TYPE`,
 //! `WM_NORMAL_HINTS` and `_MOTIF_WM_HINTS` on `MapRequest`, so the window is withdrawn, given its hints
-//! and mapped again (ICCCM 4.1.4). GPUI's own size hints allow any size up to the texture limit,
-//! `WindowKind::Dialog` also sets MODAL, and on a window manager without `_GTK_FRAME_EXTENTS` GPUI
-//! turns client decorations into the window manager's frame, so none of those is used.
+//! and mapped again (ICCCM 4.1.4). `WM_NORMAL_HINTS` is GPUI's own, which fixes the size of a window
+//! that is not resizable (`vendor/gpui-pre-linux`). `WindowKind::Dialog` also sets MODAL, and on a
+//! window manager without `_GTK_FRAME_EXTENTS` GPUI turns client decorations into the window manager's
+//! frame, so neither is used.
 
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use x11rb::connection::Connection;
-use x11rb::properties::WmSizeHints;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
   AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, EventMask, MapState, PropMode,
@@ -32,16 +32,9 @@ const NO_DECORATIONS: [u32; 5] = [1 << 1, 0, 0, 0, 0];
 /// and carries no time.
 const SOURCE_PAGER: u32 = 2;
 
-#[derive(Debug, Clone, Copy)]
-pub struct Hints {
-  /// The window's size in device pixels, both its minimum and its maximum, as 1.6.1's GTK windows.
-  pub size: (i32, i32),
-  /// `_NET_WM_WINDOW_TYPE_DIALOG`, which 1.6.1 set on the main window only.
-  pub dialog: bool,
-}
-
-/// Applies `hints` to `window` on its own connection to `$DISPLAY`.
-pub fn apply(window: Window, hints: Hints) -> anyhow::Result<()> {
+/// Gives `window` no decorations of the window manager's and, with `dialog`, the dialog type, which
+/// 1.6.1 set on the main window only; on its own connection to `$DISPLAY`.
+pub fn apply(window: Window, dialog: bool) -> anyhow::Result<()> {
   let (conn, screen) = x11rb::connect(None).context("connecting to the X server")?;
   let root = conn.setup().roots.get(screen).context("no such screen")?.root;
   // Withdrawn before GPUI's own map request lands, the window would be mapped again without them.
@@ -49,7 +42,7 @@ pub fn apply(window: Window, hints: Hints) -> anyhow::Result<()> {
     Ok(conn.get_window_attributes(window)?.reply()?.map_state != MapState::UNMAPPED)
   })?;
   anyhow::ensure!(mapped, "the window was not mapped within {MAP_WAIT:?}");
-  remap(&conn, root, window, hints, WITHDRAW_WAIT)
+  remap(&conn, root, window, dialog, WITHDRAW_WAIT)
 }
 
 /// Brings `window` forward on its own connection to `$DISPLAY`.
@@ -112,8 +105,8 @@ fn atom(conn: &impl Connection, name: &[u8]) -> anyhow::Result<u32> {
 }
 
 /// Withdraws `window`, waits up to `wait` for the window manager to drop `WM_STATE` (or mark it
-/// Withdrawn), sets `hints` and no decorations, and maps the window again.
-pub fn remap(conn: &impl Connection, root: Window, window: Window, hints: Hints, wait: Duration) -> anyhow::Result<()> {
+/// Withdrawn), sets no decorations and with `dialog` the dialog type, and maps the window again.
+pub fn remap(conn: &impl Connection, root: Window, window: Window, dialog: bool, wait: Duration) -> anyhow::Result<()> {
   let wm_state = atom(conn, b"WM_STATE")?;
 
   conn.unmap_window(window)?;
@@ -136,13 +129,9 @@ pub fn remap(conn: &impl Connection, root: Window, window: Window, hints: Hints,
     Ok(state.value32().and_then(|mut v| v.next()).is_none_or(|s| s == 0))
   })?;
 
-  let mut size = WmSizeHints::new();
-  size.min_size = Some(hints.size);
-  size.max_size = Some(hints.size);
-  size.set_normal_hints(conn, window)?;
   let motif = atom(conn, b"_MOTIF_WM_HINTS")?;
   conn.change_property32(PropMode::REPLACE, window, motif, motif, &NO_DECORATIONS)?;
-  if hints.dialog {
+  if dialog {
     let window_type = atom(conn, b"_NET_WM_WINDOW_TYPE")?;
     let dialog = atom(conn, b"_NET_WM_WINDOW_TYPE_DIALOG")?;
     conn.change_property32(PropMode::REPLACE, window, window_type, AtomEnum::ATOM, &[dialog])?;
@@ -183,29 +172,19 @@ mod tests {
 
   #[test]
   #[ignore = "needs a headless X server: xvfb-run -a with WAYLAND_DISPLAY unset"]
-  fn a_mapped_window_comes_back_mapped_at_a_fixed_size_and_only_the_main_one_as_a_dialog() {
+  fn a_mapped_window_comes_back_mapped_undecorated_and_only_the_main_one_as_a_dialog() {
     let (conn, screen) = x11rb::connect(None).expect("an X server");
     let root = conn.setup().roots[screen].root;
     let dialog = atom(&conn, b"_NET_WM_WINDOW_TYPE_DIALOG").unwrap();
     let wait = Duration::from_millis(50);
-    for (is_dialog, size) in [(true, (920, 1644)), (false, (560, 620))] {
+    for is_dialog in [true, false] {
       let window = mapped_window(&conn, root);
-      let hints = Hints {
-        size,
-        dialog: is_dialog,
-      };
 
-      remap(&conn, root, window, hints, wait).unwrap();
+      remap(&conn, root, window, is_dialog, wait).unwrap();
 
       let want: &[u32] = if is_dialog { &[dialog] } else { &[] };
       assert_eq!(property(&conn, window, b"_NET_WM_WINDOW_TYPE"), want);
       assert_eq!(property(&conn, window, b"_MOTIF_WM_HINTS"), [2, 0, 0, 0, 0]);
-      let normal = WmSizeHints::get_normal_hints(&conn, window)
-        .unwrap()
-        .reply()
-        .unwrap()
-        .expect("WM_NORMAL_HINTS is set");
-      assert_eq!((normal.min_size, normal.max_size), (Some(size), Some(size)));
       let attributes = conn.get_window_attributes(window).unwrap().reply().unwrap();
       assert_eq!(attributes.map_state, MapState::VIEWABLE);
     }

@@ -7,7 +7,7 @@ members = [
   "crates/gp-client-sso",
   "crates/gp-mock-service",
 ]
-exclude = ["spikes"]
+exclude = ["spikes", "vendor"]
 
 [workspace.package]
 version = "2.0.0"

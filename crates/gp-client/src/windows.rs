@@ -136,7 +136,7 @@ pub(crate) fn show(surface: Surface, cx: &mut App) {
   let bounds = Bounds::centered(None, surface.size(), cx);
   let opened = gpui_kit::open_window(options(surface, bounds), cx, move |window, cx| {
     window.set_window_title(surface.title());
-    platform::x11_hints(window, surface.size(), surface == Surface::Main);
+    platform::x11_hints(window, surface == Surface::Main);
     window.on_window_should_close(cx, move |_, cx| {
       closing(surface, cx);
       true
