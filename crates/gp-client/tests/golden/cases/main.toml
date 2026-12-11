@@ -460,13 +460,6 @@ window = "main"
 conn = "extend"
 app = "reshoot"
 
-[[case.mask]]
-rect = [236, 286, 62, 17]
-reason = "the elapsed clock runs from the fixture's connect time, so it can tick a second before the frame is drawn"
-[[case.mask]]
-rect = [258, 498, 176, 22]
-reason = "the session countdown runs from the fixture's expiry time and can tick a second; its width moves the Extend session link"
-
 [[case]]
 name = "extended"
 window = "main"
@@ -474,23 +467,12 @@ conn = "extend"
 app = "reshoot"
 ui = "extended"
 
-[[case.mask]]
-rect = [236, 286, 62, 17]
-reason = "the elapsed clock runs from the fixture's connect time, so it can tick a second before the frame is drawn"
-[[case.mask]]
-rect = [258, 498, 176, 22]
-reason = "the session countdown runs from the fixture's expiry time and can tick a second; its width moves the Session extended label"
-
 [[case]]
 name = "details"
 window = "main"
 conn = "details"
 app = "reshoot"
 ui = "details"
-
-[[case.mask]]
-rect = [236, 286, 62, 17]
-reason = "the elapsed clock runs from the fixture's connect time, so it can tick a second before the frame is drawn"
 
 [[case.clip]]
 rect = [18, 360, 424, 347]

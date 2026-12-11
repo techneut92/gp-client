@@ -89,7 +89,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use futures::FutureExt as _;
@@ -393,6 +393,8 @@ mod fixtures {
 
   use crate::store::{MainRoute, SettingsTab, UiState, UpdateRun, UpdateStep};
 
+  /// The time every capture is drawn at, in Unix seconds: 2026-12-01 00:00 UTC.
+  pub(crate) const NOW: u64 = 1_796_083_200;
   /// How long the connected fixtures have been up: `Connected · 00:12:34`.
   const UP_SECS: u64 = 754;
 
@@ -454,7 +456,7 @@ mod fixtures {
     }
   }
 
-  fn connected_info(now: u64) -> ConnectedInfo {
+  fn connected_info() -> ConnectedInfo {
     ConnectedInfo {
       portal: "vpn.example.com".into(),
       gateway: gateway("EU-West", "gw1.example.com"),
@@ -463,9 +465,9 @@ mod fixtures {
         gateway("US-East", "gw2.example.com"),
         gateway("AP-South", "gw3.example.com"),
       ],
-      established_at: (now - UP_SECS) * 1000,
+      established_at: (NOW - UP_SECS) * 1000,
       session: Some(SessionInfo {
-        expires_at: Some(now + 8 * 3600),
+        expires_at: Some(NOW + 8 * 3600),
         lifetime_warning: Some(SessionWarning {
           prior_secs: 600,
           message: String::new(),
@@ -526,8 +528,7 @@ mod fixtures {
     app.updates.backend_known = Some(release("1.7.0"));
   }
 
-  /// `now` is Unix seconds at the capture, so clocks and countdowns show fixed values.
-  pub(crate) fn conn(name: &str, now: u64) -> Result<ConnSnapshot> {
+  pub(crate) fn conn(name: &str) -> Result<ConnSnapshot> {
     let work = Some("Work".to_owned());
     Ok(match name {
       "idle" => ConnSnapshot::default(),
@@ -542,7 +543,7 @@ mod fixtures {
         seq: 1,
         identity: work,
         phase: Phase::Connected,
-        connected: Some(Arc::new(connected_info(now))),
+        connected: Some(Arc::new(connected_info())),
         ..ConnSnapshot::default()
       },
       "failed" => ConnSnapshot {
@@ -557,13 +558,13 @@ mod fixtures {
         }),
         ..ConnSnapshot::default()
       },
-      _ => return main_conn(name, now),
+      _ => return main_conn(name),
     })
   }
 
   /// The main window's states (ui-main 6.3, 1.18), for the identity "Auto detect" of the reshoot
   /// vault.
-  fn main_conn(name: &str, now: u64) -> Result<ConnSnapshot> {
+  fn main_conn(name: &str) -> Result<ConnSnapshot> {
     let auto = Some("Auto detect".to_owned());
     let busy = |challenge: Challenge| ConnSnapshot {
       seq: 2,
@@ -586,7 +587,7 @@ mod fixtures {
       ..ConnSnapshot::default()
     };
     let rows = |latencies: [Latency; 3]| {
-      connected_info(now)
+      connected_info()
         .gateways
         .into_iter()
         .zip(latencies)
@@ -628,25 +629,25 @@ mod fixtures {
       },
       "disconnecting" => ConnSnapshot {
         phase: Phase::Disconnecting { cancelling: false },
-        ..up(Phase::Connected, connected_info(now))
+        ..up(Phase::Connected, connected_info())
       },
       "reconnecting" => up(
         Phase::Reconnecting {
           retry: 2,
-          gives_up_at: (now + 600) * 1000,
+          gives_up_at: (NOW + 600) * 1000,
         },
-        connected_info(now),
+        connected_info(),
       ),
       "extend" => {
-        let mut info = connected_info(now);
+        let mut info = connected_info();
         if let Some(session) = info.session.as_mut() {
-          session.expires_at = Some(now + 9 * 60);
+          session.expires_at = Some(NOW + 9 * 60);
           session.can_extend = true;
         }
         up(Phase::Connected, info)
       }
       "details" => {
-        let mut info = connected_info(now);
+        let mut info = connected_info();
         info.tunnel.ipv6 = Some(TunnelAddress {
           address: "fd00:10:8::12".into(),
           prefix_length: 64,
@@ -1367,10 +1368,6 @@ struct Feeds {
   _events: broadcast::Sender<gp_client_core::session::snapshot::CoreEvent>,
 }
 
-fn unix_now() -> u64 {
-  SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
 /// Sets up the app as `app::run` does, with the case's snapshots in the store and no core, and opens
 /// the case's window at scale 1.
 fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWindowHandle, Option<Feeds>)> {
@@ -1378,7 +1375,7 @@ fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWi
   let Some(surface) = case.window.surface() else {
     return open_gallery(cx, case, locale).map(|window| (window, None));
   };
-  let conn = fixtures::conn(&case.conn, unix_now())?;
+  let conn = fixtures::conn(&case.conn)?;
   let mut app = fixtures::app(&case.app)?;
   if locale == LOCALE {
     ensure!(
@@ -1703,6 +1700,7 @@ fn args() -> Result<Args> {
 
 fn run() -> Result<bool> {
   let args = args()?;
+  views::pinned::NOW_MS.get_or_init(|| fixtures::NOW * 1000);
   let text = gpui_kit::platform::current_platform(true).text_system();
   if args.self_test {
     for clip in self_test(&text)? {
