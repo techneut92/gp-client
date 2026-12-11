@@ -490,11 +490,13 @@ pub(crate) mod headless {
     let english = with_locale(Locale::En, i18n::common_cancel);
     let before = rendered.each_ref().map(|r| r.borrow().len());
     assert!(before.iter().all(|n| *n > 0));
+    assert_eq!(gp_client_core::sso::strings_language().as_deref(), Some("en"));
 
     core.app.send_modify(|app| app.config.locale = Some("nl".into()));
     cx.run_until_parked();
 
     assert!(core.emitted.borrow().contains(&StoreEvent::LocaleChanged));
+    assert_eq!(gp_client_core::sso::strings_language().as_deref(), Some("nl"));
     assert_eq!(i18n::current(), Locale::Nl);
     assert_eq!(sorted(cx.windows()), sorted(windows.to_vec()));
     assert_eq!(windows.map(|window| root(window, cx)), views);

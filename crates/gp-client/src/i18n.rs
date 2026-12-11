@@ -317,15 +317,12 @@ fn ended(reason: &DisconnectReason) -> (&'static str, String) {
   }
 }
 
+/// Hands core the sign-in helper's texts in the current locale.
+pub(crate) fn share_sso_strings() {
+  gp_client_core::sso::set_strings(current().code(), sso_strings());
+}
+
 /// The helper's texts in the current locale (2.2); the request's `lang` is `current().code()`.
-#[cfg_attr(
-  not(test),
-  expect(
-    dead_code,
-    reason = "C2 merge: store::start after i18n::apply, and Store::set_app when relocalized, call \
-              gp_client_core::sso::set_strings(current().code(), sso_strings())"
-  )
-)]
 pub(crate) fn sso_strings() -> SsoStrings {
   SsoStrings {
     window_title: sso_window_title().into(),
