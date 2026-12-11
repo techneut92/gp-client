@@ -211,7 +211,10 @@ jobs:
       - name: Install the deb
         env:
           DEBIAN_FRONTEND: noninteractive
+        # Ubuntu's container images leave out /usr/share/doc, where the deb puts OFL.txt, as a desktop
+        # install does not.
         run: |
+          rm -f /etc/dpkg/dpkg.cfg.d/excludes
           apt-get update
           apt-get install -y --no-install-recommends ./dist/gp-client_*_amd64.deb desktop-file-utils appstream
 
