@@ -51,27 +51,6 @@ finish-args:
   - --filesystem=host-etc:ro
 
 modules:
-  # Rust 1.100, the workspace's rust-version, for the build only: Flathub's rust-stable extension for
-  # 26.08 ships 1.98. The official standalone installer, rustc, cargo and rust-std only; cleanup takes
-  # it out of the app. Back to the rust-stable extension once it ships 1.100 (docs/packaging.md).
-  - name: rust
-    buildsystem: simple
-    build-options:
-      no-debuginfo: true
-    build-commands:
-      - ./install.sh --prefix=/app/rust --disable-ldconfig --components=rustc,cargo,rust-std-$FLATPAK_ARCH-unknown-linux-gnu
-    cleanup:
-      - /rust
-    sources:
-      - type: archive
-        only-arches: [x86_64]
-        url: https://static.rust-lang.org/dist/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz
-        sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
-      - type: archive
-        only-arches: [aarch64]
-        url: https://static.rust-lang.org/dist/rust-1.100.1-aarch64-unknown-linux-gnu.tar.xz
-        sha256: 480fe52727ce7372f0b2597c24e462bb3f25d1dc534a05c3e003cf7254e69153
-
   # The pcsc-lite client library, to reach the host's pcscd through --socket=pcsc.
   - name: pcsc-lite
     buildsystem: meson
@@ -111,11 +90,34 @@ modules:
         url: https://github.com/OpenSC/OpenSC/releases/download/0.27.1/opensc-0.27.1.tar.gz
         sha256: 976f4a23eaf3397a1a2c3a7aac80bf971a8c3d829c9a79f06145bfaeeae5eca7
 
+  # Rust 1.100, the workspace's rust-version, for the build only: Flathub's rust-stable extension for
+  # 26.08 ships 1.98. The official standalone installer, rustc, cargo and rust-std only; cleanup takes
+  # it out of the app. Back to the rust-stable extension once it ships 1.100 (docs/packaging.md).
+  # No module after it extracts debuginfo, which would strip the toolchain and break rustc.
+  - name: rust
+    buildsystem: simple
+    build-options:
+      no-debuginfo: true
+    build-commands:
+      - ./install.sh --prefix=/app/rust --disable-ldconfig --components=rustc,cargo,rust-std-$FLATPAK_ARCH-unknown-linux-gnu
+    cleanup:
+      - /rust
+    sources:
+      - type: archive
+        only-arches: [x86_64]
+        url: https://static.rust-lang.org/dist/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
+      - type: archive
+        only-arches: [aarch64]
+        url: https://static.rust-lang.org/dist/rust-1.100.1-aarch64-unknown-linux-gnu.tar.xz
+        sha256: 480fe52727ce7372f0b2597c24e462bb3f25d1dc534a05c3e003cf7254e69153
+
   # The sign-in helper: GTK 4 and WebKitGTK 6 from the runtime, one short-lived process per sign-in.
   - name: gp-client-sso
     buildsystem: simple
     build-options:
       append-path: /app/rust/bin
+      no-debuginfo: true
       env:
         CARGO_HOME: /run/build/gp-client-sso/cargo
     build-commands:
@@ -134,6 +136,7 @@ modules:
     buildsystem: simple
     build-options:
       append-path: /app/rust/bin
+      no-debuginfo: true
       env:
         CARGO_HOME: /run/build/gp-client/cargo
     build-commands:

@@ -126,20 +126,23 @@ since Rust 1.100, and fails to build on 1.99 although it declares no
 `org.freedesktop.Sdk.Extension.rust-stable//26.08` (also on flathub-beta)
 still ships Rust 1.98.0, with the update to 1.100.1 open as a pull request.
 
-Until it lands, the manifest's first module, `rust`, installs the official
-standalone Rust 1.100.1 installer from static.rust-lang.org under `/app/rust`:
-rustc, cargo and the target's rust-std only, from archives pinned by sha256
-for x86_64 and aarch64 (`only-arches`). Both gp-client modules put
-`/app/rust/bin` on their path, and the module's `cleanup` removes `/app/rust`
-from the finished app, so the bundle ships no toolchain. A newer 1.100 patch
-release changes the URLs and both sha256 sums, taken from
-`https://static.rust-lang.org/dist/channel-rust-1.100.toml`.
+Until it lands, the module `rust`, right before the two gp-client modules,
+installs the official standalone Rust 1.100.1 installer from
+static.rust-lang.org under `/app/rust`: rustc, cargo and the target's
+rust-std only, from archives pinned by sha256 for x86_64 and aarch64
+(`only-arches`). Both gp-client modules put `/app/rust/bin` on their path,
+and the module's `cleanup` removes `/app/rust` from the finished app, so the
+bundle ships no toolchain. The modules from `rust` on set `no-debuginfo`:
+flatpak-builder's debuginfo extraction would also strip the toolchain, and
+the stripped `libLLVM` no longer loads. Cargo strips the app and the helper
+anyway. A newer 1.100 patch release changes the URLs and both sha256 sums,
+taken from `https://static.rust-lang.org/dist/channel-rust-1.100.toml`.
 
 Once Flathub's `rust-stable//26.08` ships 1.100 or newer, and before any
 Flathub submission, the manifest goes back to the extension: the `rust`
 module goes, `sdk-extensions` lists `org.freedesktop.Sdk.Extension.rust-stable`
 again, and both gp-client modules append `/usr/lib/sdk/rust-stable/bin` to
-their path instead of `/app/rust/bin`.
+their path instead of `/app/rust/bin` and may drop `no-debuginfo`.
 
 ### Flathub
 
