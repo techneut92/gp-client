@@ -1,8 +1,8 @@
 #!/bin/sh
-# Writes the Flatpak manifest with its gp-client source pointed at a commit of a local clone instead of
-# the release tag on GitHub, plus cargo-sources.json beside it, into OUT_DIR. With DEVELOPMENT_VERSION
-# (an rc, such as 2.0.0~rc.1), the app's newest metainfo release becomes a development release of
-# that version.
+# Writes the Flatpak manifest of a commit of a local clone, with its gp-client source pointed at that
+# commit instead of the release tag on GitHub, plus the commit's cargo-sources.json beside it, into
+# OUT_DIR. With DEVELOPMENT_VERSION (an rc, such as 2.0.0~rc.1), the app's newest metainfo release
+# becomes a development release of that version.
 # Usage: manifest-for-commit.sh REPO COMMIT OUT_DIR [DEVELOPMENT_VERSION]
 set -eu
 
@@ -14,7 +14,6 @@ repo=$(cd "$1" && pwd)
 commit=$(git -C "$repo" rev-parse --verify "$2^{commit}")
 out=$3
 development=${4-}
-here=$(cd "$(dirname "$0")" && pwd)
 manifest=io.github.techneut92.GPClient.yml
 metainfo=packaging/linux/io.github.techneut92.GPClient.metainfo.xml
 
@@ -24,10 +23,12 @@ if [ -n "$development" ] && ! printf '%s\n' "$development" | grep -Eqx '[0-9]+\.
 fi
 
 mkdir -p "$out"
+git -C "$repo" show "$commit:packaging/flatpak/$manifest" >"$out/$manifest.in"
 sed -e "s|url: https://github.com/techneut92/gp-client.git|path: $repo|" \
   -e "s|tag: v[0-9][0-9.]*\$|commit: $commit|" \
-  "$here/$manifest" >"$out/$manifest"
-cp "$here/cargo-sources.json" "$out/"
+  "$out/$manifest.in" >"$out/$manifest"
+rm "$out/$manifest.in"
+git -C "$repo" show "$commit:packaging/flatpak/cargo-sources.json" >"$out/cargo-sources.json"
 
 expected=2
 found=$(grep -c "commit: $commit" "$out/$manifest")
