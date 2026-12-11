@@ -1,10 +1,5 @@
-node_modules/
-dist/
 target/
-src-tauri/target/
-ui/src/paraglide/
 *.zip
-src-tauri.zip
 
 # Flatpak build outputs
 build-flatpak/

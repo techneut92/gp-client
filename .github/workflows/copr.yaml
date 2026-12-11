@@ -1,22 +1,24 @@
 name: COPR
 
-# Builds and validates the source RPM for gp-client, and submits it to COPR on a
-# release tag. It only *submits* when a COPR_CONFIG secret is present — without
-# it (or on a manual run) it's a dry run that proves the spec + SRPM without
-# publishing anything.
-#
-# To go live: create the COPR project, add the COPR_CONFIG repo secret (your
-# ~/.config/copr token block), and confirm COPR_PROJECT below. COPR build roots
-# need rust >= 1.89 (gp-client is edition 2024), so enable Fedora 41+/rawhide
-# chroots on the project.
+# Builds the source RPM from packaging/rpm/gp-client.spec, rebuilds it with the distribution's Rust in
+# Fedora 44 and rawhide, installs and smoke-tests the result (design 7.8), and on a v* tag submits the
+# SRPM to COPR. A tag is submitted only after release.yaml published its GitHub release, which needs
+# every release gate to pass: release.yaml calls this workflow for a release tag, and an rc tag goes
+# to COPR only when this workflow is started by hand on it. Without the COPR_CONFIG secret the
+# submission is a dry run.
 
 on:
-  push:
-    tags: ['v*']
   pull_request:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**', 'LICENSE']
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      COPR_CONFIG:
+        required: false
+
+permissions:
+  contents: read
 
 concurrency:
   group: copr-${{ github.ref }}
@@ -24,46 +26,106 @@ concurrency:
 
 env:
   COPR_PROJECT: techneut92/gp-client
+  TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
 
 jobs:
-  srpm:
-    runs-on: ubuntu-latest
-    container:
-      image: fedora:latest
+  gate:
+    name: versions and the release of the tag
+    runs-on: ubuntu-24.04
     steps:
-      - name: Install tooling
+      - uses: actions/checkout@v7
+
+      - name: Workspace, packages, metainfo and CHANGELOG.md name the tag's version
+        run: scripts/check-version.sh "$TAG"
+
+      - name: The tag's GitHub release exists, so release.yaml's gates passed
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null
+
+  srpm:
+    name: source RPM
+    needs: gate
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:44
+    steps:
+      - name: Install tools
+        run: dnf -y install --setopt=install_weak_deps=False git-core rpm-build
+
+      - uses: actions/checkout@v7
+
+      - name: Build the source RPM
         run: |
-          dnf -y install --setopt=install_weak_deps=False \
-            git rpm-build rpmdevtools copr-cli findutils
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          packaging/rpm/srpm.sh "$TAG" srpm
 
-      - uses: actions/checkout@v6
+      - uses: actions/upload-artifact@v7
+        with:
+          name: srpm
+          path: srpm/*.src.rpm
+          if-no-files-found: error
 
-      - name: Trust the workspace
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+  rebuild:
+    name: rebuild in ${{ matrix.image }}
+    needs: srpm
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['fedora:44', 'fedora:rawhide']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Install tools
+        run: dnf -y install --setopt=install_weak_deps=False rpm-build dnf5-plugins
 
-      - name: Build source RPM
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: srpm
+          path: srpm
+
+      - name: Rebuild with the distribution's Rust
         run: |
-          version=$(grep -oP '"version":\s*"\K[^"]+' src-tauri/tauri.conf.json | head -1)
-          echo "gp-client version: $version"
-          rpmdev-setuptree
-          git archive --format=tar.gz \
-            --prefix="gp-client-${version}/" \
-            -o ~/rpmbuild/SOURCES/gp-client-${version}.tar.gz HEAD
-          cp packaging/rpm/gp-client.spec ~/rpmbuild/SPECS/
-          rpmbuild -bs ~/rpmbuild/SPECS/gp-client.spec
-          ls -la ~/rpmbuild/SRPMS/
+          dnf -y builddep srpm/*.src.rpm
+          rpmbuild --rebuild --define "_topdir $PWD/rpmbuild" srpm/*.src.rpm
 
-      - name: Submit to COPR (dry run unless COPR_CONFIG is set)
+      - name: Install and smoke checks
+        run: |
+          dnf -y install rpmbuild/RPMS/*/gp-client-*.rpm
+          rpm -V gp-client
+          packaging/smoke/installed.sh "$(scripts/check-version.sh --print)"
+
+  submit:
+    name: submit to COPR
+    if: github.ref_type == 'tag'
+    needs: rebuild
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:44
+    steps:
+      - name: Install copr-cli
+        run: dnf -y install --setopt=install_weak_deps=False copr-cli
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: srpm
+          path: srpm
+
+      - name: Submit (a dry run without COPR_CONFIG)
         env:
           COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
         run: |
-          srpm=$(ls ~/rpmbuild/SRPMS/*.src.rpm)
+          set -- srpm/*.src.rpm
           if [ -z "$COPR_CONFIG" ]; then
-            echo "::notice::Dry run — built and validated $srpm; not submitting (no COPR_CONFIG secret)."
+            echo "::notice::Dry run: built and rebuilt $1; not submitted (no COPR_CONFIG secret)."
             exit 0
           fi
           mkdir -p ~/.config
-          printf '%s\n' "$COPR_CONFIG" > ~/.config/copr
+          printf '%s\n' "$COPR_CONFIG" >~/.config/copr
           chmod 600 ~/.config/copr
-          echo "Submitting $srpm to $COPR_PROJECT"
-          copr-cli build "$COPR_PROJECT" "$srpm" --nowait
+          copr-cli build "$COPR_PROJECT" "$1" --nowait

@@ -2768,6 +2768,7 @@ dependencies = [
 [[package]]
 name = "gp-protocol"
 version = "1.7.0"
+source = "git+https://github.com/techneut92/gp-protocol?rev=0c00fa4b0545e2b84f058012e6c9fded44a41dec#0c00fa4b0545e2b84f058012e6c9fded44a41dec"
 dependencies = [
  "base64 0.23.1",
  "jiff 1.1.1",

@@ -290,13 +290,28 @@ fork).
   diagnostics" under the system details copies the support report. How GP
   Client runs and the result of every update now show in the language of the
   app.
+- **Packages of GP Client 2.0.** Every release carries a Flatpak bundle per
+  architecture, `io.github.techneut92.GPClient-x86_64.flatpak` and
+  `-aarch64.flatpak`, on the GNOME 51 runtime, and the x86_64 bundle once more
+  as `io.github.techneut92.GPClient.flatpak`, the file a GP Client 1.6.1
+  bundle install updates itself from; a deb for Debian 13 and Ubuntu 24.04 or
+  newer; an rpm; an Arch Linux package; and `SHA256SUMS`. COPR builds for
+  Fedora, and Alpine 3.25 gets a package once the musl build passes every
+  test. Each package installs the sign-in helper beside the app, at
+  `/usr/libexec/gp-client/gp-client-sso` (`/app/libexec/gp-client/` in the
+  Flatpak), and native packages now also install the software center entry.
+  Every package and the Flatpak carry the licence of the embedded Adwaita
+  fonts, `OFL.txt`, beside the GPL. A release candidate has its rc in every
+  package version, such as `2.0.0~rc.1` (`2.0.0rc1` for Arch, `2.0.0_rc1` for
+  Alpine), so the release that follows replaces it.
+- **`gp-client --version`** prints the version and exits, without reaching a
+  GP Client that is already running.
 
 ### Changed
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its
   core library, the sign-in helper, the sign-in contract crate shared by both,
   and a mock backend service for tests each get their own crate under
-  `crates/`. The 1.6.1 sources stay in `src-tauri/` and `ui/`, outside the
-  workspace, until 2.0 replaces them. A lint workflow checks formatting,
+  `crates/`. A lint workflow checks formatting,
   clippy, `cargo deny` and the dependency rules of the new stack, a CI
   workflow runs the workspace tests and the headless captures, and
   `scripts/cargo-serial` runs one cargo build at a time on a workstation.
@@ -329,6 +344,40 @@ fork).
   `i18n/same-as-english.txt`; the build warns only about texts still in
   English that are not listed, and fails when a listed text has since been
   translated.
+- **GP Client 2.0 needs backend 1.7.0 or a newer 1.x release.** With an older
+  backend it opens on the backend screen, whose button installs the update.
+- **The language follows the system again after the upgrade,** until you
+  choose one in Settings, and a smart-card certificate picked when
+  connecting is asked for once more.
+- **The deb and rpm from the release page use the desktop entry
+  `io.github.techneut92.GPClient.desktop`,** as the Flatpak and the COPR and
+  Arch packages already did, instead of `gp-client.desktop`. A dock favourite
+  pinned under the old entry must be pinned again.
+- **VPNC scripts are accepted only from the backend's trusted folders:**
+  `/etc/vpnc`, `/usr/share/vpnc-scripts`, `/usr/libexec/vpnc-scripts`,
+  `/etc/gpservice/scripts` and `/usr/libexec/gpclient`, with the script and
+  every folder above it owned by root and not writable by group or others.
+  An identity with another script shows "Not allowed" after unlocking and in
+  the editor, and its connects fail until the script is moved or the field
+  is cleared.
+- **MTU, reconnect timeout and DPD interval have ranges.** A stored value
+  outside them is shown as invalid in the editor and is still sent as before
+  until it is changed, but other changes to that identity can be saved only
+  after it is fixed.
+- **Downgrading the deb or rpm from the release page to 1.6.1** needs the
+  browser sign-in handler registered again, because the default handler then
+  names the 2.0 desktop entry, which those 1.6.1 packages do not install:
+  `xdg-mime default gp-client.desktop x-scheme-handler/globalprotectcallback`.
+  The COPR and Arch packages of 1.6.1 install
+  `io.github.techneut92.GPClient.desktop` and need nothing.
+- **The deb and rpm have new names,** `gp-client_<version>-1_<arch>.deb` and
+  `gp-client-<version>-1.<arch>.rpm`, instead of the `GP.Client` names of 1.x.
+
+### Removed
+- **The Tauri and Svelte app of 1.x.** `src-tauri/` and `ui/` are gone, and
+  with them Node, pnpm and the web frontend build.
+- **The AppImage.** GP Client 2.0 ships none; use the Flatpak bundle or a
+  native package instead.
 
 ### Fixed
 - **A damaged `config.json` no longer resets every setting.** GP Client runs

@@ -28,6 +28,10 @@ fn main() -> ExitCode {
     .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
     .init();
   let args: Vec<String> = std::env::args().skip(1).collect();
+  if matches!(args.as_slice(), [flag] if flag == "--version") {
+    println!("{}", version());
+    return ExitCode::SUCCESS;
+  }
   let hidden = args.iter().any(|a| a == "--hidden");
   // Bound before any toolkit init; a forwarding start exits here (1.8, R4).
   let listener = match single_instance::acquire(args) {
@@ -45,4 +49,18 @@ fn main() -> ExitCode {
   };
   app::run(app::Start { core, listener, hidden });
   ExitCode::SUCCESS
+}
+
+/// `gp-client <version>`, followed by the test features a release build never has (design 7.9).
+fn version() -> String {
+  let features: Vec<&str> = [("capture", cfg!(feature = "capture")), ("soak", cfg!(feature = "soak"))]
+    .into_iter()
+    .filter_map(|(name, on)| on.then_some(name))
+    .collect();
+  let version = concat!("gp-client ", env!("CARGO_PKG_VERSION"));
+  if features.is_empty() {
+    version.to_owned()
+  } else {
+    format!("{version} ({})", features.join(", "))
+  }
 }
