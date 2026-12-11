@@ -12,8 +12,9 @@ name: Release
 #                                      shipped only when the musl build also passes the capture tests
 #
 # An rc tag (vX.Y.Z-rc.N) puts the rc in every package version (scripts/check-version.sh --versions)
-# and in the Flatpak's metainfo, as a development release, and publishes a pre-release. After a
-# release tag is published, the COPR job submits the same version through copr.yaml.
+# and in the Flatpak's metainfo, as a development release, and publishes a pre-release. The
+# at_release checks (pending texts, i18n keys and captures) gate a release tag only. After a release
+# tag is published, the COPR job submits the same version through copr.yaml.
 
 on:
   push:
@@ -83,13 +84,45 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Every text is translated or explained, and no key is pending
-        run: cargo test -p gp-client --locked at_release -- --ignored
+      - name: Build the release checks
+        run: |
+          cargo test -p gp-client --locked --no-run
+          cargo test -p gp-client --features capture --locked --test golden --no-run
 
-      - name: No capture waits for the owner's review
+      # They gate a release tag. A pull request, a manual run and an rc tag get their result in the job
+      # summary instead.
+      - name: No text or i18n key is pending, and no capture waits for the owner's review
         env:
           LANGUAGE: en
-        run: cargo test -p gp-client --features capture --locked at_release -- --ignored
+          GATE: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-rc.') }}
+        run: |
+          failed=0
+          check() {
+            title=$1
+            shift
+            if "$@" >"$RUNNER_TEMP/at_release.log" 2>&1; then
+              cat "$RUNNER_TEMP/at_release.log"
+              printf -- '- %s: nothing pending\n' "$title" >>"$GITHUB_STEP_SUMMARY"
+              return
+            fi
+            cat "$RUNNER_TEMP/at_release.log"
+            failed=1
+            {
+              printf -- '- %s: **pending**\n\n  ```text\n' "$title"
+              awk '/panicked at/ { p = 1; next } /^note: / { p = 0 } p { print "  " $0 }' "$RUNNER_TEMP/at_release.log"
+              printf '  ```\n'
+            } >>"$GITHUB_STEP_SUMMARY"
+          }
+          if [ "$GATE" = true ]; then
+            echo '### Release checks' >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo '### Release checks (information: they gate a release tag only)' >>"$GITHUB_STEP_SUMMARY"
+          fi
+          check 'Texts and i18n keys' cargo test -p gp-client --locked at_release -- --ignored
+          check 'Captures awaiting review' cargo test -p gp-client --features capture --locked --test golden at_release -- --ignored
+          if [ "$failed" -ne 0 ] && [ "$GATE" = true ]; then
+            exit 1
+          fi
 
   native:
     name: deb and rpm (${{ matrix.arch }})
