@@ -92,8 +92,8 @@ included, is in `[package.metadata.deb]` and
 ## Flatpak
 
 `packaging/flatpak/io.github.techneut92.GPClient.yml` is the Flathub manifest:
-GNOME 51, the `rust-stable` SDK extension, pcsc-lite and OpenSC built in, and
-two modules from the same git source, the helper and the app.
+GNOME 51, Rust 1.100 for the build (see below), pcsc-lite and OpenSC built
+in, and two modules from the same git source, the helper and the app.
 `cargo-sources.json` vendors every crate for the offline build:
 
 ```bash
@@ -113,13 +113,27 @@ and `flatpak-build.sh` use it:
 packaging/flatpak/flatpak-build.sh    # builds HEAD into target/flatpak/
 ```
 
-The `rust-stable//26.08` extension must provide at least the workspace's
-`rust-version`, 1.100. That is the measured minimum: `gpui-pre-macros`
-0.3.16 calls `str::trim_prefix`, stable since Rust 1.100, and fails to build
-on 1.99 although it declares no `rust-version`; the gtk-rs crates declare
-1.92. On 2026-12-11 Flathub's 26.08 branch still ships Rust 1.98.0, with the
-update to 1.100.1 open as a pull request; until it lands, the Flatpak build
-fails.
+The build needs at least the workspace's `rust-version`, 1.100. That is the
+measured minimum: `gpui-pre-macros` 0.3.16 calls `str::trim_prefix`, stable
+since Rust 1.100, and fails to build on 1.99 although it declares no
+`rust-version`; the gtk-rs crates declare 1.92. On 2026-12-11 Flathub's
+`org.freedesktop.Sdk.Extension.rust-stable//26.08` (also on flathub-beta)
+still ships Rust 1.98.0, with the update to 1.100.1 open as a pull request.
+
+Until it lands, the manifest's first module, `rust`, installs the official
+standalone Rust 1.100.1 installer from static.rust-lang.org under `/app/rust`:
+rustc, cargo and the target's rust-std only, from archives pinned by sha256
+for x86_64 and aarch64 (`only-arches`). Both gp-client modules put
+`/app/rust/bin` on their path, and the module's `cleanup` removes `/app/rust`
+from the finished app, so the bundle ships no toolchain. A newer 1.100 patch
+release changes the URLs and both sha256 sums, taken from
+`https://static.rust-lang.org/dist/channel-rust-1.100.toml`.
+
+Once Flathub's `rust-stable//26.08` ships 1.100 or newer, and before any
+Flathub submission, the manifest goes back to the extension: the `rust`
+module goes, `sdk-extensions` lists `org.freedesktop.Sdk.Extension.rust-stable`
+again, and both gp-client modules append `/usr/lib/sdk/rust-stable/bin` to
+their path instead of `/app/rust/bin`.
 
 ### Flathub
 
