@@ -726,7 +726,7 @@ fn delete_takes_a_second_click_and_the_window_closes_once_it_is_gone(cx: &mut Te
 #[gpui_kit::test]
 fn clear_empties_a_new_form(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-new-password"), cx);
-  h.type_into(Text::Name, "Acme");
+  h.type_into(Text::Username, "jdoe");
   h.update(|e| e.session.tab = Tab::Connection);
   h.click("button-editor-clear");
   let (draft, tab, hint, dirty, scripts) = h.editor(|e| {
@@ -742,7 +742,7 @@ fn clear_empties_a_new_form(cx: &mut TestAppContext) {
   assert_eq!((tab, hint, dirty), (Tab::Details, Hint::Detect, false));
   assert!(scripts.is_some(), "the backend's scripts stay read");
   assert!(h.sent().is_empty());
-  assert_eq!(h.shown(Text::Name), "");
+  assert_eq!(h.shown(Text::Username), "");
 }
 
 #[gpui_kit::test]

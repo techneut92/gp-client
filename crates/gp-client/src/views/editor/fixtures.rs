@@ -147,16 +147,16 @@ fn editor(name: &str) -> Option<EditorState> {
       editor
     }
     "editor-new-password" => {
-      let mut editor = new(Tab::Details);
+      let mut editor = new(Tab::Auth);
       draft(&mut editor).set_auth_method(AuthMethod::Password);
       editor.session.hint = Hint::None;
       editor
     }
     "editor-new-detect-saml" | "editor-new-detect-saml-browser" | "editor-new-detect-saml-auth" => {
-      let mut editor = new(if name.ends_with("auth") {
-        Tab::Auth
-      } else {
+      let mut editor = new(if name == "editor-new-detect-saml" {
         Tab::Details
+      } else {
+        Tab::Auth
       });
       let draft = draft(&mut editor);
       draft.portal = PORTAL.to_owned();
