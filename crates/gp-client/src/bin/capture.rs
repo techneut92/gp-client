@@ -20,7 +20,8 @@
 //! reference = "main-idle"     # a case of reshoot.toml; without it tests/golden/v2/<file>/<name>.png
 //! pending_review = true       # no reference and no golden yet: the capture waits for the owner's review
 //!
-//! [case.thresholds]           # overrides the compare thresholds; a value left out keeps its default
+//! [case.thresholds]           # overrides the compare thresholds; a value left out keeps its default:
+//!                             # `REFERENCE_LIMITS` or, without a reference, `GOLDEN_LIMITS` of golden.rs
 //! channel = 16                # a pixel fails when a channel differs by more than this (of 255)
 //! pixels_percent = 0.5        # the case fails above this share of failing pixels
 //! mean = 2.0                  # or above this mean difference (of 255)
