@@ -313,6 +313,8 @@ fork).
   GP Client that is already running.
 
 ### Changed
+- **gp-protocol 1.7.0 from crates.io.** GP Client takes the wire protocol
+  crate from crates.io, so a build, the Flatpak included, needs no git source.
 - **The repository is now a Cargo workspace for GP Client 2.0.** The app, its
   core library, the sign-in helper, the sign-in contract crate shared by both,
   and a mock backend service for tests each get their own crate under

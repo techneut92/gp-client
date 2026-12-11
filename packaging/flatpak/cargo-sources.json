@@ -1,11 +1,5 @@
 [
     {
-        "type": "git",
-        "url": "https://github.com/techneut92/gp-protocol",
-        "commit": "0c00fa4b0545e2b84f058012e6c9fded44a41dec",
-        "dest": "flatpak-cargo/git/gp-protocol-0c00fa4"
-    },
-    {
         "type": "archive",
         "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/accesskit/accesskit-0.24.1.crate",
@@ -3412,21 +3406,16 @@
         "dest-filename": ".cargo-checksum.json"
     },
     {
-        "type": "shell",
-        "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/gp-protocol-0c00fa4/.\" \"cargo/vendor/gp-protocol\""
-        ]
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/gp-protocol/gp-protocol-1.7.0.crate",
+        "sha256": "dd5f095fa65f1825e7a4cf5f43338932037c3cc03164967c975442b8fc019626",
+        "dest": "cargo/vendor/gp-protocol-1.7.0"
     },
     {
         "type": "inline",
-        "contents": "[package]\nname = \"gp-protocol\"\nversion = \"1.7.0\"\nedition = \"2021\"\nrust-version = \"1.85\"\nlicense = \"MIT OR Apache-2.0\"\nauthors = [\"Dylan Westra <dylanwestra@gmail.com>\"]\ndescription = \"Versioned wire protocol between the GP Client GUI and the gpservice backend (GlobalProtect-compatible VPN client).\"\nrepository = \"https://github.com/techneut92/gp-protocol\"\nkeywords = [\"globalprotect\", \"vpn\", \"protocol\"]\ncategories = [\"network-programming\"]\n\n[dependencies]\njiff = \"1.1.1\"\nserde_json = \"1.0.157\"\n\n[dependencies.base64]\nversion = \"0.23.1\"\ndefault-features = false\nfeatures = [\"alloc\"]\n\n[dependencies.serde]\nversion = \"1.0.230\"\nfeatures = [\"derive\"]\n\n[dependencies.zeroize]\nversion = \"1.9.2\"\nfeatures = [\"derive\"]\n",
-        "dest": "cargo/vendor/gp-protocol",
-        "dest-filename": "Cargo.toml"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": null, \"files\": {}}",
-        "dest": "cargo/vendor/gp-protocol",
+        "contents": "{\"package\": \"dd5f095fa65f1825e7a4cf5f43338932037c3cc03164967c975442b8fc019626\", \"files\": {}}",
+        "dest": "cargo/vendor/gp-protocol-1.7.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -12375,7 +12364,7 @@
     },
     {
         "type": "inline",
-        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/techneut92/gp-protocol\"]\ngit = \"https://github.com/techneut92/gp-protocol\"\nreplace-with = \"vendored-sources\"\nrev = \"0c00fa4b0545e2b84f058012e6c9fded44a41dec\"\n",
+        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n",
         "dest": "cargo",
         "dest-filename": "config"
     }
