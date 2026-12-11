@@ -8,11 +8,9 @@
 //! dropdowns in step with the store and animates what the user reveals.
 
 mod actions;
-#[cfg(feature = "capture")]
-pub(crate) mod fixtures;
-mod form;
+pub(crate) mod form;
 mod panes;
-mod session;
+pub(crate) mod session;
 #[cfg(all(test, feature = "capture"))]
 mod tests;
 

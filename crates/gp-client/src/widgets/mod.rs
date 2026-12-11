@@ -71,21 +71,11 @@ pub mod marks {
   use gpui_kit::{Bounds, Pixels};
 
   thread_local! {
-    static MARKS: RefCell<HashMap<String, Bounds<Pixels>>> = RefCell::new(HashMap::new());
+    pub static MARKS: RefCell<HashMap<String, Bounds<Pixels>>> = RefCell::new(HashMap::new());
   }
 
   pub(super) fn record(name: String, bounds: Bounds<Pixels>) {
     MARKS.with_borrow_mut(|marks| marks.insert(name, bounds));
-  }
-
-  #[expect(dead_code, reason = "the capture runner reads the marks")]
-  pub fn clear() {
-    MARKS.with_borrow_mut(HashMap::clear);
-  }
-
-  #[expect(dead_code, reason = "the capture runner reads the marks")]
-  pub fn get(name: &str) -> Option<Bounds<Pixels>> {
-    MARKS.with_borrow(|marks| marks.get(name).copied())
   }
 }
 

@@ -12,7 +12,8 @@ use gp_client_core::{CertInfo, Held};
 use gpui_kit::{AnyWindowHandle, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 
 use super::session::{Hint, Log, Tab};
-use super::{Pick, Text, actions, fixtures, form};
+use super::{Pick, Text, actions, form};
+use crate::editor_fixtures;
 use crate::i18n::{self, Locale, with_locale};
 use crate::store::headless::{Core, english, start};
 use crate::store::{EditorState, Store};
@@ -54,7 +55,7 @@ fn open(identity: Option<&str>, fixture: Option<&str>, cx: &mut TestAppContext) 
   with_locale(Locale::En, || {
     cx.update(|cx| match fixture {
       Some(name) => {
-        let ui = fixtures::ui(name).unwrap_or_else(|| panic!("no fixture {name}"));
+        let ui = editor_fixtures::ui(name).unwrap_or_else(|| panic!("no fixture {name}"));
         core.store.update(cx, |store, _| store.ui = ui);
         windows::show(Surface::Editor, cx);
       }
@@ -968,8 +969,8 @@ fn every_fixture_of_the_cases_exists() {
   let cases = include_str!("../../../tests/golden/cases/editor.toml");
   for line in cases.lines() {
     if let Some(name) = line.strip_prefix("ui = \"").and_then(|l| l.strip_suffix('"')) {
-      assert!(fixtures::ui(name).is_some(), "{name}");
+      assert!(editor_fixtures::ui(name).is_some(), "{name}");
     }
   }
-  assert!(fixtures::ui("default").is_none());
+  assert!(editor_fixtures::ui("default").is_none());
 }

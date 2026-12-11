@@ -1,6 +1,7 @@
 //! The editor states of the capture cases (`tests/golden/cases/editor.toml`), named as the cases use
 //! them. Each is a loaded opening, so the window asks core for nothing. The identities are those of
-//! the re-shoot's fixture vault (reshoot.toml); the run had no PKCS#11 module and no reader.
+//! the re-shoot's fixture vault (reshoot.toml); the run had no PKCS#11 module and no reader. Only the
+//! capture binary and the editor's tests compile it, as `crate::editor_fixtures`.
 
 use std::time::Instant;
 
@@ -10,9 +11,9 @@ use gp_client_core::protocol::FailureKind;
 use gp_client_core::vault::VaultError;
 use gpui_kit::{point, px};
 
-use super::form;
-use super::session::{Hint, Log, Session, Tab};
 use crate::store::{EditorState, UiState};
+use crate::views::editor::form;
+use crate::views::editor::session::{Hint, Log, Session, Tab};
 
 const PORTAL: &str = "vpn.example.com";
 const MODULE: &str = "/usr/lib64/pkcs11/opensc-pkcs11.so";
@@ -299,7 +300,6 @@ fn editor(name: &str) -> Option<EditorState> {
 }
 
 /// The UiState of the capture fixture `name`, when it is an editor one.
-#[cfg_attr(not(test), expect(dead_code, reason = "the capture binary draws them"))]
 pub(crate) fn ui(name: &str) -> Option<UiState> {
   Some(UiState {
     editor: editor(name)?,

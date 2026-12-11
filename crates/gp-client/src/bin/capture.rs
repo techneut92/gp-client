@@ -61,6 +61,8 @@
 
 #[path = "../app.rs"]
 mod app;
+#[path = "../views/editor/fixtures.rs"]
+mod editor_fixtures;
 #[path = "../i18n.rs"]
 mod i18n;
 #[path = "../platform/mod.rs"]
@@ -82,7 +84,7 @@ mod widgets;
 mod windows;
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -977,7 +979,7 @@ mod fixtures {
         settings_saved: true,
         ..settings_tab(SettingsTab::General)
       },
-      _ => crate::views::editor::fixtures::ui(name).with_context(|| format!("no UiState fixture {name:?}"))?,
+      _ => crate::editor_fixtures::ui(name).with_context(|| format!("no UiState fixture {name:?}"))?,
     })
   }
 }
@@ -1460,11 +1462,12 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
     let parsed = Step::parse(step)?;
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| -> Result<()> {
-      widgets::marks::clear();
+      widgets::marks::MARKS.with_borrow_mut(HashMap::clear);
       window.draw(cx).clear(cx);
       match parsed {
         Step::Click(mark) => {
-          let at = widgets::marks::get(&mark)
+          let at = widgets::marks::MARKS
+            .with_borrow(|marks| marks.get(&mark).copied())
             .with_context(|| format!("{}: {step:?} finds nothing marked {mark:?}", case.name))?
             .center();
           for input in 0..3 {
