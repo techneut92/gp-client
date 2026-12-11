@@ -891,6 +891,15 @@ mod fixtures {
       }
       _ => bail!("no AppSnapshot fixture {name:?}"),
     }
+    // The install commands name the machine's architecture; the goldens show x86_64.
+    for step in app
+      .system
+      .install_options
+      .iter_mut()
+      .flat_map(|option| &mut option.steps)
+    {
+      step.command = step.command.replace(std::env::consts::ARCH, "x86_64");
+    }
     Ok(app)
   }
 
