@@ -257,10 +257,17 @@ impl Flow {
     });
   }
 
-  /// A server asks for credentials: a client certificate ends the sign-in, a password prompt is left to the user.
+  /// A server asks for credentials: a client certificate request continues without one, as 1.6.1's webview did, and
+  /// a server that requires one fails the handshake; a PIN request ends the sign-in; a password prompt is left to the
+  /// user.
   fn authenticate(self: &Rc<Self>, request: &AuthenticationRequest) -> bool {
     match request.scheme() {
-      AuthenticationScheme::ClientCertificateRequested | AuthenticationScheme::ClientCertificatePinRequested => {
+      AuthenticationScheme::ClientCertificateRequested => {
+        note!("the server asks for a client certificate, continuing without one");
+        request.authenticate(None);
+        true
+      }
+      AuthenticationScheme::ClientCertificatePinRequested => {
         request.cancel();
         let server = request.host().map(|host| match request.port() {
           0 | 443 => host.to_string(),
