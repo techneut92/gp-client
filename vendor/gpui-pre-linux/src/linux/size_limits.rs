@@ -2,7 +2,7 @@
 
 //! The minimum and maximum size a window asks the window manager for, and the size a configure
 //! leaves it at. A window that is not resizable gets its size as both limits, which tiling window
-//! managers read as a window to float, and keeps that size while it floats.
+//! managers read as a window to float, and keeps that size unless it is maximized or fullscreen.
 
 /// A width and height in the units the window manager compares them in: window geometry
 /// coordinates on Wayland, device pixels on X11.
@@ -23,21 +23,70 @@ pub(crate) fn size_limits(
     }
 }
 
-/// The size a configure leaves a window at, or `None` to leave it as it is: `configured` is the
-/// size the configure gives it, `own` the size it was opened or last resized at. A floating window
-/// that is not resizable keeps `own`, since a compositor need not hold a window to its size limits
-/// and a floating window's configure size is only a hint. A maximized, fullscreen or tiled window
-/// takes the compositor's size.
-pub(crate) fn configured_size<S>(
+/// A width and height in logical pixels, as GPUI sizes a window on Wayland.
+pub(crate) type Logical = (f32, f32);
+
+/// How the compositor shows a toplevel, from the states of its last configure, and the client
+/// inset the window draws outside its window geometry on each edge that is not tiled.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Placement {
+    pub(crate) maximized: bool,
+    pub(crate) fullscreen: bool,
+    pub(crate) tiled_top: bool,
+    pub(crate) tiled_bottom: bool,
+    pub(crate) tiled_left: bool,
+    pub(crate) tiled_right: bool,
+    pub(crate) inset: f32,
+}
+
+impl Placement {
+    /// Whether the compositor decides the window's size: it is maximized or fullscreen. Tiled edges
+    /// alone do not count, since COSMIC reports every floating window as tiled on all four.
+    pub(crate) fn sized_by_compositor(&self) -> bool {
+        self.maximized || self.fullscreen
+    }
+
+    fn inset(&self, tiled: bool) -> f32 {
+        if tiled { 0.0 } else { self.inset }
+    }
+
+    /// The surface size of a window whose window geometry is `geometry`.
+    pub(crate) fn surface_size(&self, geometry: Logical) -> Logical {
+        (
+            geometry.0 + self.inset(self.tiled_left) + self.inset(self.tiled_right),
+            geometry.1 + self.inset(self.tiled_top) + self.inset(self.tiled_bottom),
+        )
+    }
+
+    /// The window geometry size of a surface of `size`.
+    pub(crate) fn geometry_size(&self, size: Logical) -> Logical {
+        (
+            size.0 - self.inset(self.tiled_left) - self.inset(self.tiled_right),
+            size.1 - self.inset(self.tiled_top) - self.inset(self.tiled_bottom),
+        )
+    }
+}
+
+/// The surface size a configure leaves a toplevel at, or `None` to leave it as it is. `own` is the
+/// window geometry size the window was opened or last resized at, `proposed` the window geometry
+/// size of the configure and `restored` the surface size to return to when it ends a maximize.
+///
+/// A window that is not resizable keeps its own size unless it is maximized or fullscreen, as a
+/// floating window's configure size is only a hint, also when the compositor reports it as tiled.
+/// Any other window takes the compositor's size.
+pub(crate) fn configured_size(
     resizable: bool,
-    floating: bool,
-    own: S,
-    configured: Option<S>,
-) -> Option<S> {
-    if resizable || !floating {
-        configured
+    placement: Placement,
+    own: Logical,
+    proposed: Option<Logical>,
+    restored: Option<Logical>,
+) -> Option<Logical> {
+    if placement.sized_by_compositor() {
+        proposed
+    } else if !resizable {
+        Some(placement.surface_size(own))
     } else {
-        Some(own)
+        restored.or_else(|| proposed.map(|size| placement.surface_size(size)))
     }
 }
 
@@ -72,11 +121,24 @@ impl SizeLimits {
         self.sent = Some(limits);
         Some(limits)
     }
+
+    /// The limits to send for a toplevel whose window geometry size is `size`, or `None` when they
+    /// are the ones last sent or the compositor sizes the window.
+    pub(crate) fn update_placed(
+        &mut self,
+        placement: Placement,
+        size: Extent,
+    ) -> Option<(Option<Extent>, Extent)> {
+        if placement.sized_by_compositor() {
+            return None;
+        }
+        self.update(size)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SizeLimits, configured_size, size_limits};
+    use super::{Placement, SizeLimits, configured_size, size_limits};
 
     const MAX_TEXTURE: (i32, i32) = (16384, 16384);
 
@@ -138,41 +200,190 @@ mod tests {
         assert_eq!(limits.update((800, 600)), None);
     }
 
+    /// COSMIC marks a floating window as tiled on all four edges while its "Match system corners
+    /// and apply shadows" setting is on, as it is by default.
+    const COSMIC_FLOATING: Placement = Placement {
+        maximized: false,
+        fullscreen: false,
+        tiled_top: true,
+        tiled_bottom: true,
+        tiled_left: true,
+        tiled_right: true,
+        inset: 0.0,
+    };
+
+    const FLOATING: Placement = Placement {
+        maximized: false,
+        fullscreen: false,
+        tiled_top: false,
+        tiled_bottom: false,
+        tiled_left: false,
+        tiled_right: false,
+        inset: 0.0,
+    };
+
+    const MAXIMIZED: Placement = Placement {
+        maximized: true,
+        ..COSMIC_FLOATING
+    };
+
+    const FULLSCREEN: Placement = Placement {
+        fullscreen: true,
+        ..COSMIC_FLOATING
+    };
+
+    /// Tiled into the left half of the screen.
+    const TILED_LEFT: Placement = Placement {
+        tiled_right: false,
+        ..COSMIC_FLOATING
+    };
+
     #[test]
-    fn a_floating_window_that_is_not_resizable_keeps_its_own_size() {
-        let own = (460, 822);
+    fn a_window_that_is_not_resizable_keeps_its_own_size_on_cosmic() {
+        let own = (560.0, 620.0);
+        assert_eq!(
+            configured_size(false, COSMIC_FLOATING, own, Some((560.0, 617.0)), None),
+            Some(own)
+        );
+        assert_eq!(
+            configured_size(false, COSMIC_FLOATING, own, Some((960.0, 1080.0)), None),
+            Some(own)
+        );
+        assert_eq!(
+            configured_size(false, COSMIC_FLOATING, own, None, None),
+            Some(own)
+        );
+        assert!(!COSMIC_FLOATING.sized_by_compositor());
+    }
+
+    #[test]
+    fn a_window_that_is_not_resizable_keeps_its_own_size_floating_or_tiled() {
+        let own = (460.0, 822.0);
         // A compositor that proposes a few pixels less than the window has, again and again.
         let mut size = own;
         for _ in 0..5 {
-            size = configured_size(false, true, own, Some((size.0, size.1 - 3))).unwrap();
+            size =
+                configured_size(false, FLOATING, own, Some((size.0, size.1 - 3.0)), None).unwrap();
             assert_eq!(size, own);
         }
         assert_eq!(
-            configured_size(false, true, own, Some((500, 850))),
+            configured_size(false, FLOATING, own, Some((500.0, 850.0)), None),
             Some(own)
         );
-        assert_eq!(configured_size(false, true, own, None), Some(own));
+        assert_eq!(configured_size(false, FLOATING, own, None, None), Some(own));
+        assert_eq!(
+            configured_size(false, TILED_LEFT, own, Some((960.0, 1080.0)), None),
+            Some(own)
+        );
     }
 
     #[test]
-    fn a_window_that_is_not_resizable_returns_to_its_own_size_when_it_floats_again() {
-        let own = (460, 822);
-        let tiled = (960, 1080);
-        assert_eq!(configured_size(false, false, own, Some(tiled)), Some(tiled));
-        assert_eq!(configured_size(false, false, own, None), None);
-        assert_eq!(configured_size(false, true, own, Some(tiled)), Some(own));
-        assert_eq!(configured_size(false, true, own, None), Some(own));
-    }
-
-    #[test]
-    fn a_resizable_window_takes_the_configured_size() {
-        let own = (800, 600);
-        for floating in [true, false] {
+    fn a_window_that_is_not_resizable_takes_the_size_of_a_maximize_or_fullscreen() {
+        let own = (460.0, 822.0);
+        let screen = (1920.0, 1080.0);
+        for placement in [MAXIMIZED, FULLSCREEN] {
+            assert!(placement.sized_by_compositor());
             assert_eq!(
-                configured_size(true, floating, own, Some((800, 597))),
-                Some((800, 597))
+                configured_size(false, placement, own, Some(screen), None),
+                Some(screen)
             );
-            assert_eq!(configured_size(true, floating, own, None), None);
+            assert_eq!(configured_size(false, placement, own, None, None), None);
         }
+        assert_eq!(
+            configured_size(false, COSMIC_FLOATING, own, None, Some(screen)),
+            Some(own)
+        );
+    }
+
+    #[test]
+    fn a_resizable_window_takes_the_size_the_compositor_gives_it() {
+        let own = (800.0, 600.0);
+        let restored = (1000.0, 700.0);
+        let csd = |placement: Placement| Placement {
+            inset: 10.0,
+            ..placement
+        };
+        assert_eq!(
+            configured_size(true, csd(FLOATING), own, Some((800.0, 597.0)), None),
+            Some((820.0, 617.0))
+        );
+        assert_eq!(
+            configured_size(true, csd(TILED_LEFT), own, Some((960.0, 1080.0)), None),
+            Some((970.0, 1080.0))
+        );
+        assert_eq!(
+            configured_size(true, csd(COSMIC_FLOATING), own, Some((800.0, 597.0)), None),
+            Some((800.0, 597.0))
+        );
+        for placement in [MAXIMIZED, FULLSCREEN] {
+            assert_eq!(
+                configured_size(true, csd(placement), own, Some((1920.0, 1080.0)), None),
+                Some((1920.0, 1080.0))
+            );
+        }
+        assert_eq!(
+            configured_size(
+                true,
+                csd(FLOATING),
+                own,
+                Some((800.0, 597.0)),
+                Some(restored)
+            ),
+            Some(restored)
+        );
+        assert_eq!(configured_size(true, csd(FLOATING), own, None, None), None);
+        assert_eq!(configured_size(true, csd(MAXIMIZED), own, None, None), None);
+    }
+
+    #[test]
+    fn the_own_size_of_a_window_leaves_out_its_client_inset() {
+        let csd = Placement {
+            inset: 10.0,
+            ..FLOATING
+        };
+        let ssd = FLOATING;
+        // Resized to 480x842 with a client inset of 10: its own size is its window geometry.
+        let own = csd.geometry_size((480.0, 842.0));
+        assert_eq!(own, (460.0, 822.0));
+        assert_eq!(
+            configured_size(false, csd, own, Some((460.0, 822.0)), None),
+            Some((480.0, 842.0))
+        );
+        // The compositor switches it to server-side decorations: no inset, the same geometry.
+        let surface = configured_size(false, ssd, own, Some((460.0, 822.0)), None).unwrap();
+        assert_eq!(surface, (460.0, 822.0));
+        assert_eq!(ssd.geometry_size(surface), own);
+        // No inset is drawn on a tiled edge.
+        let cosmic = Placement {
+            inset: 10.0,
+            ..COSMIC_FLOATING
+        };
+        assert_eq!(cosmic.geometry_size((480.0, 842.0)), (480.0, 842.0));
+        assert_eq!(
+            configured_size(false, cosmic, own, Some((470.0, 830.0)), None),
+            Some(own)
+        );
+    }
+
+    #[test]
+    fn tiled_edges_leave_the_limits_of_a_window_to_be_sent() {
+        let mut limits = SizeLimits::new(false, None, MAX_TEXTURE);
+        assert_eq!(
+            limits.update_placed(COSMIC_FLOATING, (560, 620)),
+            Some((Some((560, 620)), (560, 620)))
+        );
+        // PlatformWindow::resize while COSMIC reports the window as tiled.
+        assert_eq!(
+            limits.update_placed(COSMIC_FLOATING, (600, 700)),
+            Some((Some((600, 700)), (600, 700)))
+        );
+        assert_eq!(limits.update_placed(COSMIC_FLOATING, (600, 700)), None);
+        // A resize while maximized waits until the window floats again.
+        assert_eq!(limits.update_placed(MAXIMIZED, (640, 480)), None);
+        assert_eq!(limits.update_placed(FULLSCREEN, (640, 480)), None);
+        assert_eq!(
+            limits.update_placed(COSMIC_FLOATING, (640, 480)),
+            Some((Some((640, 480)), (640, 480)))
+        );
     }
 }
