@@ -12,9 +12,10 @@ name: Release
 #                                      shipped only when the musl build also passes the capture tests
 #
 # An rc tag (vX.Y.Z-rc.N) puts the rc in every package version (scripts/check-version.sh --versions)
-# and in the Flatpak's metainfo, as a development release, and publishes a pre-release. The
-# at_release checks (pending texts, i18n keys and captures) gate a release tag only. After a release
-# tag is published, the COPR job submits the same version through copr.yaml.
+# and in the Flatpak's metainfo, as a development release, and publishes a pre-release that is never
+# marked latest, with the [Unreleased] notes. The at_release checks (pending texts, i18n keys and
+# captures) gate a release tag only. After a release tag is published, the COPR job submits the same
+# version through copr.yaml.
 
 on:
   push:
@@ -494,6 +495,7 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
@@ -511,16 +513,22 @@ jobs:
           (cd assets && sha256sum -- * >SHA256SUMS)
           scripts/release-assets-check.sh assets "$TAG"
 
+      # An rc takes its notes from [Unreleased] while the changelog still has one.
       - name: Release notes from CHANGELOG.md
         run: |
-          awk -v v="$VERSION" '$0 ~ "^## \\[" v "\\]" { p = 1; next } /^## \[/ { if (p) exit } p' CHANGELOG.md >notes.md
+          section=$VERSION
+          if [ -n "$PRERELEASE" ] && grep -qx '## \[Unreleased\]' CHANGELOG.md; then
+            section=Unreleased
+          fi
+          awk -v v="$section" '$0 ~ "^## \\[" v "\\]" { p = 1; next } /^## \[/ { if (p) exit } p' CHANGELOG.md >notes.md
           [ -s notes.md ] || echo "GP Client $TAG" >notes.md
 
       - uses: softprops/action-gh-release@v3
         with:
           files: assets/*
           body_path: notes.md
-          prerelease: ${{ contains(github.ref_name, '-rc.') }}
+          prerelease: ${{ needs.version.outputs.prerelease != '' }}
+          make_latest: ${{ needs.version.outputs.prerelease == '' }}
           fail_on_unmatched_files: true
 
   # Only a release tag goes to COPR from here; an rc goes there only when copr.yaml is started by hand
