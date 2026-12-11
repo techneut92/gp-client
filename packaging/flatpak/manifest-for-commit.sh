@@ -1,0 +1,50 @@
+#!/bin/sh
+# Writes the Flatpak manifest with its gp-client source pointed at a commit of a local clone instead of
+# the release tag on GitHub, plus cargo-sources.json beside it, into OUT_DIR. With DEVELOPMENT_VERSION
+# (an rc, such as 2.0.0~rc.1), the app's newest metainfo release becomes a development release of
+# that version.
+# Usage: manifest-for-commit.sh REPO COMMIT OUT_DIR [DEVELOPMENT_VERSION]
+set -eu
+
+if [ $# -lt 3 ] || [ $# -gt 4 ]; then
+  echo "usage: manifest-for-commit.sh REPO COMMIT OUT_DIR [DEVELOPMENT_VERSION]" >&2
+  exit 2
+fi
+repo=$(cd "$1" && pwd)
+commit=$(git -C "$repo" rev-parse --verify "$2^{commit}")
+out=$3
+development=${4-}
+here=$(cd "$(dirname "$0")" && pwd)
+manifest=io.github.techneut92.GPClient.yml
+metainfo=packaging/linux/io.github.techneut92.GPClient.metainfo.xml
+
+if [ -n "$development" ] && ! printf '%s\n' "$development" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+~rc\.[0-9]+'; then
+  echo "manifest-for-commit.sh: $development is not X.Y.Z~rc.N" >&2
+  exit 2
+fi
+
+mkdir -p "$out"
+sed -e "s|url: https://github.com/techneut92/gp-client.git|path: $repo|" \
+  -e "s|tag: v[0-9][0-9.]*\$|commit: $commit|" \
+  "$here/$manifest" >"$out/$manifest"
+cp "$here/cargo-sources.json" "$out/"
+
+expected=2
+found=$(grep -c "commit: $commit" "$out/$manifest")
+if [ "$found" -ne "$expected" ]; then
+  echo "manifest-for-commit.sh: pointed $found sources at the commit, expected $expected" >&2
+  exit 1
+fi
+
+# The gp-client module comes last, so its sources end the file.
+if [ -n "$development" ]; then
+  if [ "$(tail -n 1 "$out/$manifest")" != "      - cargo-sources.json" ]; then
+    echo "manifest-for-commit.sh: the manifest does not end with the gp-client sources" >&2
+    exit 1
+  fi
+  cat >>"$out/$manifest" <<EOF
+      - type: shell
+        commands:
+          - sed -i -e '0,/<release /{s/<release version="[^"]*"/<release version="$development"/;/type="development"/!s/<release /<release type="development" /;}' $metainfo
+EOF
+fi

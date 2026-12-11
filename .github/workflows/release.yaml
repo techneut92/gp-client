@@ -1,17 +1,19 @@
 name: Release
 
-# Build every distributable format for gp-client and attach them to a GitHub
-# Release. Publishing to COPR (.rpm) / OBS (.deb) is a separate, later step —
-# this workflow only *builds* the artifacts.
+# Builds every GP Client package, smoke-tests each one (design 7.8), and on a v* tag attaches them with
+# SHA256SUMS to the GitHub release. A pull request or a manual run builds and checks without publishing.
 #
-# Formats × arches:
-#   - .deb / .rpm / AppImage  — via `tauri build` (x86_64 + aarch64)
-#   - .flatpak                — via flatpak-builder (x86_64 + aarch64)
-#   - Arch .pkg.tar.zst       — in an archlinux container (x86_64)
-#   - Alpine .apk             — in an alpine container (x86_64)
+#   Flatpak bundle   x86_64, aarch64   flatpak-builder in the GNOME 51 SDK image, the release manifest;
+#                                      the x86_64 bundle also without the architecture in its name
+#   deb              amd64, arm64      cargo-deb on Ubuntu 24.04, installed in Debian 13 and Ubuntu 24.04/26.04
+#   rpm              x86_64, aarch64   cargo-generate-rpm from the same binaries, installed in Fedora 44
+#   Arch             x86_64            packaging/arch/PKGBUILD in archlinux:base-devel
+#   Alpine           x86_64, aarch64   packaging/alpine/APKBUILD in alpine:3.25; allowed to fail, and
+#                                      shipped only when the musl build also passes the capture tests
 #
-# NOTE: CI can't be validated locally — expect a first-run shakeout. Trigger it
-# with a `v*` tag, or manually via workflow_dispatch.
+# An rc tag (vX.Y.Z-rc.N) puts the rc in every package version (scripts/check-version.sh --versions)
+# and in the Flatpak's metainfo, as a development release, and publishes a pre-release. After a
+# release tag is published, the COPR job submits the same version through copr.yaml.
 
 on:
   push:
@@ -22,104 +24,76 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  # ---------------------------------------------------------------------------
-  # Native bundles produced by Tauri itself: .deb, .rpm and AppImage.
-  # ---------------------------------------------------------------------------
-  tauri-bundles:
-    name: bundles (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: x86_64
-          - runner: ubuntu-24.04-arm
-            arch: aarch64
-    runs-on: ${{ matrix.runner }}
+  version:
+    name: versions agree
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      deb: ${{ steps.version.outputs.deb }}
+      rpm: ${{ steps.version.outputs.rpm }}
+      appstream: ${{ steps.version.outputs.appstream }}
+      arch: ${{ steps.version.outputs.arch }}
+      apk: ${{ steps.version.outputs.apk }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - name: Install system dependencies (Tauri v2 / WebKitGTK 4.1)
+      - id: version
+        name: Workspace, packages, metainfo and CHANGELOG.md name one version
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libsoup-3.0-dev \
-            patchelf \
-            rpm \
-            file
+          scripts/check-version.sh "$TAG"
+          scripts/check-version.sh --versions "$TAG" | tee -a "$GITHUB_OUTPUT"
 
-      - uses: pnpm/action-setup@v5
-        with:
-          version: 10
+      - name: No 1.x, Node, pnpm or AppImage file remains
+        run: |
+          left=$(git ls-files | grep -E -i '^(src-tauri|ui)/|(^|/)node_modules/|(^|/)(package(-lock)?\.json|pnpm-(lock|workspace)\.yaml|\.npmrc|yarn\.lock)$|appimage' || true)
+          if [ -n "$left" ]; then
+            printf '%s\n' "$left"
+            exit 1
+          fi
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: ui/pnpm-lock.yaml
+  release-checks:
+    name: release checks of the app
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install packages
+        run: |
+          sudo scripts/ci-packages.sh app capture
+          sudo apt-get install -y --no-install-recommends python3-aiohttp python3-yaml python3-tomlkit
+
+      - name: cargo-sources.json matches Cargo.lock
+        run: packaging/flatpak/cargo-sources.sh --check
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
 
-      - name: Install frontend dependencies
-        working-directory: ui
-        run: pnpm install --frozen-lockfile
+      - name: Every text is translated or explained, and no key is pending
+        run: cargo test -p gp-client --locked at_release -- --ignored
 
-      - name: Build bundles (.deb, .rpm, AppImage)
-        # `tauri build` must run from the repo root — it locates src-tauri/ as a
-        # subfolder (it does not search parents). It runs `pnpm -C ui build`
-        # (beforeBuildCommand) for the frontend, then compiles in production mode
-        # (custom-protocol) so the embedded frontend is used.
-        run: ui/node_modules/.bin/tauri build --bundles deb,rpm,appimage
+      - name: No capture waits for the owner's review
+        env:
+          LANGUAGE: en
+        run: cargo test -p gp-client --features capture --locked at_release -- --ignored
 
-      - name: Collect artifacts
-        run: |
-          mkdir -p dist-artifacts
-          find src-tauri/target/release/bundle -type f \
-            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
-            -exec cp {} dist-artifacts/ \;
-          ls -la dist-artifacts
-
-      # Release notes = this version's CHANGELOG section (so the release body isn't
-      # the tag's commit message). Only this job sets the body; the other matrix
-      # jobs just append assets, which preserves it.
-      - name: Extract release notes
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          v="${GITHUB_REF_NAME#v}"
-          awk -v v="$v" '$0 ~ "^## \\[" v "\\]"{p=1;print;next} /^## \[/{if(p)exit} p' CHANGELOG.md > RELEASE_NOTES.md
-          [ -s RELEASE_NOTES.md ] || echo "GP Client ${GITHUB_REF_NAME}" > RELEASE_NOTES.md
-
-      # Attach straight to the GitHub Release (tag builds). Release assets don't
-      # count against the tiny Actions artifact-storage quota; matrix jobs all
-      # append to the same release.
-      - name: Publish to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist-artifacts/*
-          body_path: RELEASE_NOTES.md
-          fail_on_unmatched_files: true
-
-  # ---------------------------------------------------------------------------
-  # Flatpak — built from the committed manifest + cargo-sources.json.
-  # ---------------------------------------------------------------------------
-  flatpak:
-    name: flatpak (${{ matrix.arch }})
+  native:
+    name: deb and rpm (${{ matrix.arch }})
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -129,178 +103,180 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: aarch64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      DEB: ${{ needs.version.outputs.deb }}
+      RPM: ${{ needs.version.outputs.rpm }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - name: Install flatpak + flatpak-builder
+      # Ubuntu 24.04 ships GTK 4.14, the oldest the helper supports, so the packages run on every
+      # newer Debian and Ubuntu.
+      - name: Install packages
+        run: sudo scripts/ci-packages.sh app helper
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-deb and cargo-generate-rpm
+        run: cargo install --locked cargo-deb cargo-generate-rpm
+
+      - name: Build the app and the sign-in helper
+        run: cargo build --release --locked -p gp-client -p gp-client-sso
+
+      # GitHub turns a ~ in an asset name into a dot, so the file names of an rc get a - instead.
+      - name: Build the deb and the rpm
         run: |
-          sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder
-          flatpak remote-add --user --if-not-exists flathub \
-            https://flathub.org/repo/flathub.flatpakrepo
+          mkdir -p dist
+          cargo deb -p gp-client --no-build --deb-version "$DEB" --output dist/
+          cargo generate-rpm -p crates/gp-client --set-metadata "version = \"$RPM\"" --output dist/
+          for file in dist/*; do
+            case $file in *'~'*) mv "$file" "$(printf '%s' "$file" | tr '~' '-')" ;; esac
+          done
+          ls -l dist
 
-      - uses: pnpm/action-setup@v5
+      - uses: actions/upload-artifact@v7
         with:
-          version: 10
+          name: release-native-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
 
-      - uses: actions/setup-node@v4
+      - name: Build the mock backend for the headless smoke
+        if: matrix.arch == 'x86_64'
+        run: cargo build --locked -p gp-mock-service
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.arch == 'x86_64'
         with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: ui/pnpm-lock.yaml
+          name: smoke-mock-service
+          path: target/debug/gp-mock-service
+          if-no-files-found: error
 
-      - name: Build the frontend (ui/dist/)
-        working-directory: ui
-        # The flatpak manifest embeds the prebuilt ui/dist/ (tauri-build reads it
-        # at compile time); build it before flatpak-builder runs.
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
-
-      - name: Build the Flatpak bundle
-        run: |
-          flatpak install -y --user flathub \
-            org.gnome.Platform//50 org.gnome.Sdk//50 \
-            org.freedesktop.Sdk.Extension.rust-stable//25.08
-          flatpak-builder --user --force-clean --install-deps-from=flathub \
-            --repo=flatpak-repo build-dir \
-            packaging/flatpak/io.github.techneut92.GPClient.yml
-          flatpak build-bundle flatpak-repo \
-            "io.github.techneut92.GPClient-${{ matrix.arch }}.flatpak" \
-            io.github.techneut92.GPClient master
-
-      - name: Publish to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: '*.flatpak'
-          fail_on_unmatched_files: true
-
-  # ---------------------------------------------------------------------------
-  # Flathub source tarball. Flathub builds fully offline, so it can't run
-  # `pnpm build` — the manifest fetches this asset, which bundles the committed
-  # source (incl. src-tauri/Cargo.lock) plus the prebuilt frontend (ui/dist/).
-  # The Flathub manifest pins it by URL + sha256; after the release publishes
-  # this file, fill the manifest's sha256 from it (scripts/flathub-sha256.sh).
-  # ---------------------------------------------------------------------------
-  flathub-tarball:
-    name: flathub source tarball
+  deb-smoke:
+    name: deb in ${{ matrix.image }}
+    needs: [version, native]
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:13', 'ubuntu:24.04', 'ubuntu:26.04']
     runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: pnpm/action-setup@v5
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: ui/pnpm-lock.yaml
-
-      - name: Build the frontend (ui/dist/)
-        working-directory: ui
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
-
-      - name: Assemble the source tarball
-        # git archive gives the clean committed tree (incl. src-tauri/Cargo.lock);
-        # ui/dist/ is a build output (gitignored), so add it on top. Everything
-        # lands under a gp-client-<version>/ prefix that flatpak-builder strips.
-        run: |
-          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-          prefix="gp-client-${version}"
-          staging="$(mktemp -d)"
-          git archive --prefix="${prefix}/" --format=tar HEAD | tar -x -C "$staging"
-          mkdir -p "$staging/${prefix}/ui"
-          cp -r ui/dist "$staging/${prefix}/ui/dist"
-          tar -C "$staging" -czf "${prefix}-flathub.tar.gz" "${prefix}"
-          echo "sha256 (fill this into the Flathub manifest):"
-          sha256sum "${prefix}-flathub.tar.gz"
-
-      # This job is fast and often creates the Release before the bundles job,
-      # so it must also set the notes — otherwise the release is briefly (or, if
-      # bundles fails, permanently) published with an empty body. Both jobs
-      # extract the same CHANGELOG section, so the body is order-independent.
-      - name: Extract release notes
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          v="${GITHUB_REF_NAME#v}"
-          awk -v v="$v" '$0 ~ "^## \\[" v "\\]"{p=1;print;next} /^## \[/{if(p)exit} p' CHANGELOG.md > RELEASE_NOTES.md
-          [ -s RELEASE_NOTES.md ] || echo "GP Client ${GITHUB_REF_NAME}" > RELEASE_NOTES.md
-
-      - name: Publish to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: gp-client-*-flathub.tar.gz
-          body_path: RELEASE_NOTES.md
-          fail_on_unmatched_files: true
-
-  # ---------------------------------------------------------------------------
-  # Arch Linux package (.pkg.tar.zst) — built in an archlinux container.
-  # ---------------------------------------------------------------------------
-  arch:
-    name: arch (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: x86_64
-            image: archlinux:latest
-          # The official archlinux image is x86_64-only; Arch Linux ARM ships as
-          # a separate image.
-          - runner: ubuntu-24.04-arm
-            arch: aarch64
-            image: menci/archlinuxarm:latest
-    runs-on: ${{ matrix.runner }}
     container:
       image: ${{ matrix.image }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      DEB: ${{ needs.version.outputs.deb }}
     steps:
-      - name: Install build tooling
-        run: |
-          # pacman 7's download sandbox (Landlock) can't initialize inside the
-          # ARM container; disable it so pacman works on both arches.
-          sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
-          pacman -Syu --noconfirm --needed \
-            base-devel git rust nodejs pnpm \
-            webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg \
-            opensc pcsclite openssl pkgconf
+      - uses: actions/checkout@v7
 
-      - uses: actions/checkout@v6
-
-      - name: Trust the workspace
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-
-      # makepkg refuses to run as root; build under a non-privileged user.
-      - name: Prepare builder user
-        run: |
-          useradd -m builder
-          chown -R builder:builder "$GITHUB_WORKSPACE"
-
-      - name: Build package
-        run: |
-          cp packaging/arch/PKGBUILD .
-          su builder -c "makepkg -f --noconfirm"
-
-      - name: Publish to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+      - uses: actions/download-artifact@v8
         with:
-          # Arch Linux ARM defaults to .pkg.tar.xz, x86 Arch to .pkg.tar.zst.
-          files: '*.pkg.tar.*'
-          fail_on_unmatched_files: true
+          name: release-native-x86_64
+          path: dist
 
-  # ---------------------------------------------------------------------------
-  # Alpine package (.apk). Checkout runs on the host (JavaScript actions can't
-  # run inside an Alpine/musl container on arm64), then the build runs in a
-  # manually-invoked Alpine container.
-  # ---------------------------------------------------------------------------
-  apk:
-    name: apk (${{ matrix.arch }})
+      - name: Install the deb
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ./dist/gp-client_*_amd64.deb desktop-file-utils appstream
+
+      - name: Smoke checks
+        run: |
+          test "$(dpkg-query -W -f='${Version}' gp-client)" = "$DEB"
+          packaging/smoke/installed.sh "$VERSION"
+
+  rpm-smoke:
+    name: rpm in fedora:44
+    needs: [version, native]
+    runs-on: ubuntu-24.04
+    # headless.sh runs in a user and network namespace of its own.
+    container:
+      image: fedora:44
+      options: --privileged
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RPM: ${{ needs.version.outputs.rpm }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-native-x86_64
+          path: dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: smoke-mock-service
+          path: mock
+
+      - name: Install the rpm
+        run: |
+          dnf -y install ./dist/gp-client-*.x86_64.rpm desktop-file-utils appstream \
+            weston dbus-daemon util-linux-core mesa-vulkan-drivers
+
+      - name: Smoke checks
+        run: |
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' gp-client)" = "$RPM-1"
+          rpm -V gp-client
+          packaging/smoke/installed.sh "$VERSION"
+
+      # Weston 15 or newer: GPUI needs a wl_seat, which headless weston offers only with --fake-seat.
+      - name: The app maps its window under a headless weston with the mock backend
+        run: |
+          chmod +x mock/gp-mock-service
+          packaging/smoke/headless.sh /usr/bin/gp-client mock/gp-mock-service \
+            crates/gp-mock-service/scenarios/connected.jsonl
+
+  arch:
+    name: Arch (x86_64)
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: archlinux:base-devel
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PKGVER: ${{ needs.version.outputs.arch }}
+    steps:
+      - name: Install packages
+        run: |
+          pacman -Syu --noconfirm --needed git rust pkgconf gtk4 webkitgtk-6.0 fontconfig freetype2 \
+            libxkbcommon libxkbcommon-x11 libxcb dbus wayland vulkan-icd-loader libglvnd opensc pcsclite \
+            namcap desktop-file-utils appstream
+
+      - uses: actions/checkout@v7
+
+      # makepkg refuses to run as root.
+      - name: Build the package
+        run: |
+          sed -i "s/^pkgver=.*/pkgver=$PKGVER/" packaging/arch/PKGBUILD
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          useradd -m builder
+          chown -R builder: "$GITHUB_WORKSPACE"
+          su builder -c 'cd packaging/arch && makepkg -f --noconfirm'
+
+      - name: namcap
+        run: |
+          namcap packaging/arch/PKGBUILD
+          namcap packaging/arch/gp-client-*.pkg.tar.zst
+
+      - name: Install and smoke checks
+        run: |
+          pacman -U --noconfirm packaging/arch/gp-client-*.pkg.tar.zst
+          test "$(pacman -Q gp-client)" = "gp-client $PKGVER-1"
+          packaging/smoke/installed.sh "$VERSION"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-arch-x86_64
+          path: packaging/arch/gp-client-*.pkg.tar.zst
+          if-no-files-found: error
+
+  alpine:
+    name: Alpine (${{ matrix.arch }}, allowed to fail)
+    needs: version
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -310,56 +286,218 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: aarch64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      ARCH: ${{ matrix.arch }}
+      PKGVER: ${{ needs.version.outputs.apk }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - name: Build .apk in an Alpine container
+      # JavaScript actions cannot run in a musl container on arm64, so the build runs through docker.
+      - name: Build the package and run the capture tests on musl
         run: |
-          docker run --rm -v "$PWD:/src" -w /src alpine:latest sh -euc '
-            # Enable community (opensc / pcsc-lite live there) and refresh the index.
-            . /etc/os-release
-            v=$(echo "$VERSION_ID" | cut -d. -f1,2)
-            printf "%s\n" \
-              "https://dl-cdn.alpinelinux.org/alpine/v$v/main" \
-              "https://dl-cdn.alpinelinux.org/alpine/v$v/community" \
-              > /etc/apk/repositories
-            apk update
-            apk add --no-cache \
-              alpine-sdk git cargo nodejs npm \
-              webkit2gtk-4.1-dev gtk+3.0-dev libayatana-appindicator-dev \
-              librsvg-dev openssl-dev \
-              opensc pcsc-lite
-            npm install -g pnpm
-
+          docker run --rm -e ARCH -e PKGVER -v "$PWD:/src" -w /src alpine:3.25 sh -euc '
+            apk add --no-cache alpine-sdk cargo pkgconf dbus dbus-dev fontconfig-dev freetype-dev \
+              gtk4.0-dev libxcb-dev libxkbcommon-dev webkit2gtk-6.0-dev mesa-vulkan-swrast mesa-egl
             adduser -D builder
             addgroup builder abuild
             chown -R builder:builder /src
-            git config --global --add safe.directory /src
-
+            git config --system --add safe.directory /src
+            sed -i "s/^pkgver=.*/pkgver=$PKGVER/" packaging/alpine/APKBUILD
             su builder -c "abuild-keygen -a -n"
-            # Trust the freshly generated key so abuild can sign + index the repo.
             cp /home/builder/.abuild/*.rsa.pub /etc/apk/keys/
-            su builder -c "
-              cd /src/packaging/alpine
-              REPODEST=/src/apk-out abuild -r
-            "
-
-            # abuild names the .apk without the arch, so both matrix arches
-            # produce the same filename and would clobber on the release. Label
-            # per arch here, inside the container: abuild writes the output dir as
-            # the builder user, so the host runner can read the .apk but cannot
-            # rename it. Do it as root while we still can, then make it readable.
-            for f in /src/apk-out/*/*/*.apk; do
-              case "$f" in *-${{ matrix.arch }}.apk) continue ;; esac
-              mv "$f" "${f%.apk}-${{ matrix.arch }}.apk"
+            su builder -c "cd /src/packaging/alpine && REPODEST=/src/apk-out abuild -r"
+            su builder -c "cd /src && LANGUAGE=en cargo test -p gp-client --features capture --locked"
+            mkdir -p /src/dist
+            for apk in /src/apk-out/*/*/gp-client-[0-9]*.apk; do
+              name=${apk##*/}
+              cp "$apk" "/src/dist/${name%.apk}-$ARCH.apk"
             done
-            chmod -R a+rX /src/apk-out
-            ls -la /src/apk-out/*/*/*.apk
+            chmod -R a+rX /src/dist
           '
 
-      - name: Publish to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v7
         with:
-          files: apk-out/**/*.apk
+          name: release-alpine-${{ matrix.arch }}
+          path: dist/*.apk
+          if-no-files-found: error
+
+  flatpak:
+    name: Flatpak (${{ matrix.arch }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      APPSTREAM: ${{ needs.version.outputs.appstream }}
+      DEVELOPMENT: ${{ needs.version.outputs.prerelease != '' }}
+      APP: io.github.techneut92.GPClient
+      HELPER: /app/libexec/gp-client/gp-client-sso
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Point the release manifest at this commit
+        run: |
+          git config --global --add safe.directory '*'
+          set -- "$GITHUB_WORKSPACE" "$GITHUB_SHA" build-manifest
+          if [ "$DEVELOPMENT" = true ]; then
+            set -- "$@" "$APPSTREAM"
+          fi
+          packaging/flatpak/manifest-for-commit.sh "$@"
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: build-manifest/io.github.techneut92.GPClient.yml
+          bundle: io.github.techneut92.GPClient-${{ matrix.arch }}.flatpak
+          arch: ${{ matrix.arch }}
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
+          upload-artifact: false
+
+      - name: Smoke checks
+        run: |
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          export XDG_RUNTIME_DIR
+          flatpak install --user -y --noninteractive "$APP-${{ matrix.arch }}.flatpak"
+          test "$(flatpak run "$APP" --version)" = "gp-client $VERSION"
+          flatpak run --command=grep "$APP" -m 1 '<release ' "/app/share/metainfo/$APP.metainfo.xml" |
+            grep -F "version=\"$APPSTREAM\""
+          flatpak run --command=test "$APP" -f "/app/share/licenses/$APP/OFL.txt"
+          flatpak run --command="$HELPER" "$APP" --version | grep -q "^gp-client-sso $VERSION (GTK "
+          status=0
+          out=$(printf '{"v":2}\n' | flatpak run --command="$HELPER" "$APP" 2>/dev/null) || status=$?
+          test "$status" -eq 3
+          printf '%s\n' "$out" | grep -q '"internal"'
+          flatpak run --command=desktop-file-validate --filesystem="$PWD" org.gnome.Sdk//51 \
+            "$PWD/packaging/linux/$APP.desktop"
+          flatpak run --command=appstreamcli --filesystem="$PWD" org.gnome.Sdk//51 \
+            validate --no-net "$PWD/packaging/linux/$APP.metainfo.xml"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-flatpak-${{ matrix.arch }}
+          path: io.github.techneut92.GPClient-${{ matrix.arch }}.flatpak
+          if-no-files-found: error
+
+  flatpak-flows:
+    name: sign-in helper flows in the Flatpak
+    needs: flatpak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      APP: io.github.techneut92.GPClient
+      HELPER: /app/libexec/gp-client/gp-client-sso
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-flatpak-x86_64
+
+      - name: Install packages
+        run: |
+          sudo scripts/ci-packages.sh app helper tests
+          sudo apt-get install -y --no-install-recommends flatpak
+
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # System-wide, because every test runs with a home of its own.
+      - name: Install the bundle
+        run: |
+          sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak install -y --noninteractive flathub org.gnome.Platform//51
+          sudo flatpak install -y --noninteractive "./$APP-x86_64.flatpak"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the flow tests
+        run: cargo test -p gp-client-sso --test flows --locked --no-run
+
+      # Cases 1, 8, 10, 12 and 16 of design 7.7, in the app sandbox and in a sub-sandbox of it, where
+      # WebKit starts its web process. The test desktops and files live under TMPDIR, which both see.
+      - name: Helper flows in the app sandbox
+        run: |
+          export TMPDIR="$RUNNER_TEMP/flows"
+          mkdir -p "$TMPDIR"
+          export GP_CLIENT_SSO_COMMAND="flatpak run --system --filesystem=$TMPDIR --command=$HELPER $APP"
+          cargo test -p gp-client-sso --test flows --locked -- --test-threads=1 flatpak::
+
+      - name: Helper flows in a sub-sandbox
+        run: |
+          export TMPDIR="$RUNNER_TEMP/flows"
+          mkdir -p "$TMPDIR"
+          export GP_CLIENT_SSO_COMMAND="flatpak run --system --filesystem=$TMPDIR --command=flatpak-spawn $APP
+            --sandbox --sandbox-flag=share-display --sandbox-flag=share-gpu --sandbox-flag=allow-dbus
+            --sandbox-expose-path=$TMPDIR --clear-env @env --env=GTK_A11Y=none $HELPER"
+          cargo test -p gp-client-sso --test flows --locked -- --test-threads=1 flatpak::
+
+  publish:
+    name: publish the release
+    # The Alpine job may fail; every other job must have passed.
+    if: >-
+      !cancelled() && github.ref_type == 'tag' && needs.version.result == 'success' &&
+      needs.release-checks.result == 'success' && needs.native.result == 'success' &&
+      needs.deb-smoke.result == 'success' && needs.rpm-smoke.result == 'success' &&
+      needs.arch.result == 'success' && needs.flatpak.result == 'success' &&
+      needs.flatpak-flows.result == 'success'
+    needs: [version, release-checks, native, deb-smoke, rpm-smoke, arch, alpine, flatpak, flatpak-flows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: assets
+          merge-multiple: true
+
+      # GP Client 1.6.1 updates its Flatpak bundle from io.github.techneut92.GPClient.flatpak.
+      - name: SHA256SUMS and the asset check
+        run: |
+          cp assets/io.github.techneut92.GPClient-x86_64.flatpak assets/io.github.techneut92.GPClient.flatpak
+          (cd assets && sha256sum -- * >SHA256SUMS)
+          scripts/release-assets-check.sh assets "$TAG"
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="$VERSION" '$0 ~ "^## \\[" v "\\]" { p = 1; next } /^## \[/ { if (p) exit } p' CHANGELOG.md >notes.md
+          [ -s notes.md ] || echo "GP Client $TAG" >notes.md
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: assets/*
+          body_path: notes.md
+          prerelease: ${{ contains(github.ref_name, '-rc.') }}
           fail_on_unmatched_files: true
+
+  # Only a release tag goes to COPR from here; an rc goes there only when copr.yaml is started by hand
+  # on its tag, which also needs this tag's GitHub release to exist. !cancelled(): the Alpine job
+  # upstream may have failed.
+  copr:
+    name: COPR
+    needs: publish
+    if: >-
+      !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-rc.')
+    uses: ./.github/workflows/copr.yaml
+    secrets:
+      COPR_CONFIG: ${{ secrets.COPR_CONFIG }}

@@ -25,9 +25,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: gp-protocol beside the checkout
-        run: scripts/ci-gp-protocol.sh
-
       - name: Install packages
         run: sudo scripts/ci-packages.sh app helper tests
 
@@ -54,9 +51,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: gp-protocol beside the checkout
-        run: scripts/ci-gp-protocol.sh
-
       - name: Install packages
         run: sudo scripts/ci-packages.sh app capture
 
@@ -67,8 +61,6 @@ jobs:
       - name: cargo test --features capture
         env:
           LANGUAGE: en
-          # Debian and Ubuntu name the lavapipe ICD without the architecture that tests/golden.rs looks for.
-          VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
         run: cargo test -p gp-client --features capture --locked
 
       - name: Upload the captures and report.html

@@ -24,14 +24,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: gp-protocol beside the checkout
-        run: scripts/ci-gp-protocol.sh
-
       - name: Test scripts/cargo-serial
         run: scripts/test-cargo-serial.sh
 
       - name: Test scripts/build-budget.sh
         run: scripts/test-build-budget.sh
+
+      - name: Test scripts/check-version.sh and scripts/release-assets-check.sh
+        run: scripts/test-release-scripts.sh
 
       - name: Install build packages
         run: sudo scripts/ci-packages.sh app helper
@@ -86,26 +86,15 @@ jobs:
     name: cargo deny
     runs-on: ubuntu-26.04
     steps:
-      # cargo-deny runs in a container that sees only the workspace, so gp-protocol has to sit inside it.
       - uses: actions/checkout@v7
-        with:
-          path: gp-client
-
-      - name: gp-protocol beside the checkout
-        run: gp-client/scripts/ci-gp-protocol.sh
 
       - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          manifest-path: gp-client/Cargo.toml
 
   build-budget:
     name: release build memory
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-
-      - name: gp-protocol beside the checkout
-        run: scripts/ci-gp-protocol.sh
 
       - name: Install build packages
         run: sudo scripts/ci-packages.sh app helper

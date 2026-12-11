@@ -1370,12 +1370,13 @@ fn test_desktops_leave_no_display_behind() {
 /// `cargo test -p gp-client-sso --test flows -- flatpak::`, with the app installed system-wide, as each test has a home
 /// of its own, and `GP_CLIENT_SSO_COMMAND` set for each of the two cases of the spike:
 ///
-/// - in the app sandbox: `flatpak run --filesystem=<TMPDIR> --command=gp-client-sso io.github.techneut92.GPClient`;
-/// - `sub`, in a sub-sandbox of the app, as WebKit starts its web process there: `flatpak run --filesystem=<TMPDIR>
-///   --command=flatpak-spawn io.github.techneut92.GPClient --sandbox --sandbox-flag=share-display
-///   --sandbox-flag=share-gpu --sandbox-flag=allow-dbus --sandbox-expose-path=<TMPDIR> --clear-env @env
-///   --env=GTK_A11Y=none gp-client-sso`, where `@env` passes the test desktop's display, bus and directories on, so
-///   the sub-sandbox runs on the test desktop and never on the user's.
+/// - in the app sandbox: `flatpak run --system --filesystem=<TMPDIR> --command=/app/libexec/gp-client/gp-client-sso
+///   io.github.techneut92.GPClient`;
+/// - `sub`, in a sub-sandbox of the app, as WebKit starts its web process there: `flatpak run --system
+///   --filesystem=<TMPDIR> --command=flatpak-spawn io.github.techneut92.GPClient --sandbox
+///   --sandbox-flag=share-display --sandbox-flag=share-gpu --sandbox-flag=allow-dbus --sandbox-expose-path=<TMPDIR>
+///   --clear-env @env --env=GTK_A11Y=none /app/libexec/gp-client/gp-client-sso`, where `@env` passes the test
+///   desktop's display, bus and directories on, so the sub-sandbox runs on the test desktop and never on the user's.
 ///
 /// Desktops, data and CA files live under `TMPDIR`, so the sandbox sees them at the same paths, and the test bus starts
 /// the machine's session services, so WebKit reaches the Flatpak portal.

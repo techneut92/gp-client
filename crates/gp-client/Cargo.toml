@@ -63,3 +63,56 @@ zbus.workspace = true
 
 [lints]
 workspace = true
+
+# The deb and rpm release assets (design 5.9), built from `cargo build --release -p gp-client -p gp-client-sso`.
+[package.metadata.deb]
+maintainer = "Dylan Westra <dylanwestra@gmail.com>"
+section = "net"
+extended-description = """\
+A graphical client for GlobalProtect VPN: smart card and PKCS#11, SAML single sign-on, certificate \
+file and password sign-in, identities in an encrypted vault, and a tray icon. The privileged backend \
+gpservice (globalprotect-openconnect-dw 1.7.0 or newer) is installed separately; the app installs \
+or updates it on request."""
+# Loaded at run time, so dpkg-shlibdeps cannot see them: Vulkan or EGL, Wayland, and the smart-card stack.
+depends = "$auto, libvulkan1, libegl1, libwayland-client0, opensc, pcscd"
+recommends = "mesa-vulkan-drivers, xdg-utils"
+assets = [
+  ["target/release/gp-client", "usr/bin/", "755"],
+  ["target/release/gp-client-sso", "usr/libexec/gp-client/", "755"],
+  ["../../packaging/linux/io.github.techneut92.GPClient.desktop", "usr/share/applications/", "644"],
+  ["../../packaging/linux/io.github.techneut92.GPClient.metainfo.xml", "usr/share/metainfo/", "644"],
+  ["../../assets/icons/io.github.techneut92.GPClient.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../../assets/icons/32x32/io.github.techneut92.GPClient.png", "usr/share/icons/hicolor/32x32/apps/", "644"],
+  ["../../assets/icons/128x128/io.github.techneut92.GPClient.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
+  ["../../assets/icons/256x256/io.github.techneut92.GPClient.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
+  ["../../assets/fonts/OFL.txt", "usr/share/doc/gp-client/", "644"],
+]
+
+[package.metadata.generate-rpm]
+summary = "GlobalProtect-compatible VPN client"
+# The app embeds the Adwaita fonts, which are under the OFL.
+license = "GPL-3.0-or-later AND OFL-1.1"
+# cargo generate-rpm -p crates/gp-client runs in the workspace root, which the sources are relative to.
+assets = [
+  { source = "target/release/gp-client", dest = "/usr/bin/gp-client", mode = "755" },
+  { source = "target/release/gp-client-sso", dest = "/usr/libexec/gp-client/gp-client-sso", mode = "755" },
+  { source = "packaging/linux/io.github.techneut92.GPClient.desktop", dest = "/usr/share/applications/io.github.techneut92.GPClient.desktop", mode = "644" },
+  { source = "packaging/linux/io.github.techneut92.GPClient.metainfo.xml", dest = "/usr/share/metainfo/io.github.techneut92.GPClient.metainfo.xml", mode = "644" },
+  { source = "assets/icons/io.github.techneut92.GPClient.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.techneut92.GPClient.svg", mode = "644" },
+  { source = "assets/icons/32x32/io.github.techneut92.GPClient.png", dest = "/usr/share/icons/hicolor/32x32/apps/io.github.techneut92.GPClient.png", mode = "644" },
+  { source = "assets/icons/128x128/io.github.techneut92.GPClient.png", dest = "/usr/share/icons/hicolor/128x128/apps/io.github.techneut92.GPClient.png", mode = "644" },
+  { source = "assets/icons/256x256/io.github.techneut92.GPClient.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.techneut92.GPClient.png", mode = "644" },
+  { source = "LICENSE", dest = "/usr/share/licenses/gp-client/LICENSE", mode = "644", doc = true },
+  { source = "assets/fonts/OFL.txt", dest = "/usr/share/licenses/gp-client/OFL.txt", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+vulkan-loader = "*"
+mesa-libEGL = "*"
+libwayland-client = "*"
+opensc = "*"
+pcsc-lite = "*"
+
+[package.metadata.generate-rpm.recommends]
+mesa-vulkan-drivers = "*"
+xdg-utils = "*"

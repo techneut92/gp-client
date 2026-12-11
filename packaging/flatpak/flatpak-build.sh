@@ -1,46 +1,29 @@
-#!/usr/bin/env bash
-# Build (and install) the GP Client Flatpak.
+#!/bin/sh
+# Builds the GP Client Flatpak bundle from the committed HEAD of this checkout, through the release
+# manifest with its source pointed at this clone. Uncommitted changes are not in the build.
 #
-# Prerequisites: flatpak on the host. flatpak-builder is used if present,
-# otherwise the org.flatpak.Builder flatpak is used automatically. On atomic
-# Fedora, install it once with:
-#   flatpak install -y flathub org.flatpak.Builder
+# Needs flatpak-builder (or the org.flatpak.Builder app) and the manifest's runtime and SDK:
+#   flatpak install --user flathub org.gnome.Platform//51 org.gnome.Sdk//51 \
+#     org.freedesktop.Sdk.Extension.rust-stable//26.08
 #
-# The frontend (ui/dist/) must already be built — run `pnpm -C ui build` (in the
-# gp-build distrobox) before this script. tauri-build embeds it at compile time.
-#
-# Usage: packaging/flatpak/flatpak-build.sh
-set -euo pipefail
+# Usage: packaging/flatpak/flatpak-build.sh [OUT_DIR]   (default: target/flatpak)
+set -eu
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-root="$(cd "$here/../.." && pwd)"             # gp-client repo root
-manifest="$here/io.github.techneut92.GPClient.yml"
-cd "$root"
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+out=${1:-$root/target/flatpak}
+arch=$(uname -m)
+app=io.github.techneut92.GPClient
 
-if [ ! -f ui/dist/index.html ]; then
-  echo "error: ui/dist/ not built. Run 'pnpm -C ui build' first (in the gp-build distrobox)." >&2
-  exit 1
+"$here/manifest-for-commit.sh" "$root" HEAD "$out"
+
+if command -v flatpak-builder >/dev/null 2>&1; then
+  set -- flatpak-builder
+else
+  set -- flatpak run org.flatpak.Builder
 fi
-
-builder=${FLATPAK_BUILDER:-flatpak-builder}
-command -v "$builder" >/dev/null 2>&1 || builder="flatpak run org.flatpak.Builder"
-
-# 1. Runtime, SDK and the matching rust-stable SDK extension. GNOME 50 is built
-#    on the freedesktop 25.08 base, so the rust-stable extension is //25.08.
-flatpak install -y --user flathub \
-  org.gnome.Platform//50 org.gnome.Sdk//50 \
-  org.freedesktop.Sdk.Extension.rust-stable//25.08 || true
-
-# 2. Vendor the cargo registry for the sandboxed (offline) build. The generator
-#    is a small upstream tool; fetch it if it isn't already here.
-gen="$here/flatpak-cargo-generator.py"
-[ -f "$gen" ] || curl -fsSL \
-  https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py \
-  -o "$gen"
-python3 "$gen" src-tauri/Cargo.lock -o "$here/cargo-sources.json"
-
-# 3. Build + install to the user installation.
-$builder --force-clean --user --install build-flatpak "$manifest"
-
-echo
-echo "Built. Run it with:  flatpak run io.github.techneut92.GPClient"
+"$@" --force-clean --disable-rofiles-fuse --state-dir="$out/state" --repo="$out/repo" \
+  "$out/build" "$out/$app.yml"
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+  "$out/repo" "$out/$app-$arch.flatpak" "$app" master
+echo "Built $out/$app-$arch.flatpak"

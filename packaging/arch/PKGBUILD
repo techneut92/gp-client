@@ -1,36 +1,48 @@
 # Maintainer: Dylan Westra <dylanwestra@gmail.com>
 #
-# Built in CI from the repo checkout (makepkg is run from the repo root, so the
-# sources are already in place — no source array). See .github/workflows/release.yaml.
+# Builds the checkout this file sits in: run makepkg in packaging/arch. The release workflow does so in
+# archlinux:base-devel.
 pkgname=gp-client
-pkgver=1.6.1
+pkgver=2.0.0
 pkgrel=1
-pkgdesc="GlobalProtect-compatible VPN client GUI (Svelte + Tauri)"
+pkgdesc="GlobalProtect-compatible VPN client"
 arch=('x86_64' 'aarch64')
 url="https://github.com/techneut92/gp-client"
-license=('GPL-3.0-or-later')
-depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'opensc' 'pcsclite')
-makedepends=('rust' 'nodejs' 'pnpm')
-# !lto: Arch enables LTO globally in makepkg.conf, but the `ring` crate's
-# precompiled assembly objects don't survive it — their ring_core_* symbols get
-# dropped and the final link fails with "undefined symbol". Disable LTO here.
-options=('!debug' '!lto')
+# OFL-1.1: the embedded Adwaita fonts.
+license=('GPL-3.0-or-later' 'OFL-1.1')
+# Vulkan or EGL, Wayland and the smart-card stack are loaded at run time.
+depends=('gtk4' 'webkitgtk-6.0' 'fontconfig' 'freetype2' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb'
+  'dbus' 'wayland' 'vulkan-icd-loader' 'libglvnd' 'opensc' 'pcsclite')
+makedepends=('rust>=1:1.100' 'pkgconf')
+optdepends=('vulkan-driver: GPU rendering'
+  'xdg-utils: browser sign-in')
+# !lto: makepkg's LTO drops the assembly objects of ring, and the link fails with undefined ring_core_*
+# symbols. !debug: the release profile strips the binaries.
+options=('!lto' '!debug')
+
+_root() { realpath "$startdir/../.."; }
 
 build() {
-  cd "$startdir"
-  pnpm -C ui install --frozen-lockfile
-  pnpm -C ui build
-  # --features custom-protocol: embed the frontend (production mode); otherwise
-  # the binary tries to load the UI from the Vite dev server at localhost:5173.
-  cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml
+  cd "$(_root)" || return 1
+  export CARGO_TARGET_DIR="$srcdir/target"
+  cargo build --release --locked -p gp-client -p gp-client-sso
+}
+
+# An rc build sets pkgver to X.Y.ZrcN; the binary prints X.Y.Z.
+check() {
+  test "$("$srcdir/target/release/gp-client" --version)" = "gp-client ${pkgver%rc*}"
 }
 
 package() {
-  cd "$startdir"
-  install -Dm755 src-tauri/target/release/gp-client "$pkgdir/usr/bin/gp-client"
-  install -Dm644 packaging/flatpak/io.github.techneut92.GPClient.desktop \
-    "$pkgdir/usr/share/applications/io.github.techneut92.GPClient.desktop"
-  install -Dm644 src-tauri/icons/128x128.png \
-    "$pkgdir/usr/share/icons/hicolor/128x128/apps/io.github.techneut92.GPClient.png"
-  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  cd "$(_root)" || return 1
+  install -Dm755 "$srcdir/target/release/gp-client" "$pkgdir/usr/bin/gp-client"
+  install -Dm755 "$srcdir/target/release/gp-client-sso" "$pkgdir/usr/libexec/gp-client/gp-client-sso"
+  install -Dm644 packaging/linux/io.github.techneut92.GPClient.desktop -t "$pkgdir/usr/share/applications/"
+  install -Dm644 packaging/linux/io.github.techneut92.GPClient.metainfo.xml -t "$pkgdir/usr/share/metainfo/"
+  install -Dm644 assets/icons/io.github.techneut92.GPClient.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
+  for size in 32 128 256; do
+    install -Dm644 "assets/icons/${size}x${size}/io.github.techneut92.GPClient.png" \
+      -t "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/"
+  done
+  install -Dm644 LICENSE assets/fonts/OFL.txt -t "$pkgdir/usr/share/licenses/$pkgname/"
 }

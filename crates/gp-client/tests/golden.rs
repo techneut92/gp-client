@@ -13,13 +13,20 @@ use image::{Rgba, RgbaImage};
 use serde::Deserialize;
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
-/// Mesa's software drivers, picked when present and the caller chose none: every machine renders
-/// alike, and the tests never touch the desktop's GPU.
-const SOFTWARE_DRIVERS: [(&str, &str); 2] = [
-  ("VK_DRIVER_FILES", "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"),
+/// Mesa's software drivers, the first present one picked when the caller chose none: every machine
+/// renders alike, and the tests never touch the desktop's GPU. Fedora names the lavapipe ICD with the
+/// architecture, Debian and Ubuntu without.
+const SOFTWARE_DRIVERS: [(&str, &[&str]); 2] = [
+  (
+    "VK_DRIVER_FILES",
+    &[
+      "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json",
+      "/usr/share/vulkan/icd.d/lvp_icd.json",
+    ],
+  ),
   (
     "__EGL_VENDOR_LIBRARY_FILENAMES",
-    "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+    &["/usr/share/glvnd/egl_vendor.d/50_mesa.json"],
   ),
 ];
 
@@ -501,9 +508,9 @@ fn capture_command() -> Command {
   // The English cases show the system language, as the 1.6.1 reshoot did.
   command.env("LANGUAGE", "en");
   let vulkan_chosen = std::env::var_os("VK_ICD_FILENAMES").is_some();
-  for (var, path) in SOFTWARE_DRIVERS {
+  for (var, paths) in SOFTWARE_DRIVERS {
     let chosen = std::env::var_os(var).is_some() || (var == "VK_DRIVER_FILES" && vulkan_chosen);
-    if !chosen && Path::new(path).exists() {
+    if !chosen && let Some(path) = paths.iter().find(|path| Path::new(path).exists()) {
       command.env(var, path);
     }
   }
