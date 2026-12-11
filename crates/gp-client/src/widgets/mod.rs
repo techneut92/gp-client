@@ -27,6 +27,7 @@ pub mod scroll;
 pub mod switch;
 pub mod toast;
 pub mod tooltip;
+pub mod wrap;
 
 #[cfg(all(test, feature = "capture"))]
 mod tests;

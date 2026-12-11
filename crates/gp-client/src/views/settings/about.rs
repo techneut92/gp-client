@@ -32,6 +32,7 @@ use crate::widgets::button::{Button, Kind};
 use crate::widgets::card::{self, DetailCard, DetailRow, Pill, Status, UpdateRow};
 use crate::widgets::focus_ring;
 use crate::widgets::icons::{self, Icon};
+use crate::widgets::wrap;
 
 pub(super) const RELEASES_URL: &str = "https://github.com/techneut92/gp-client/releases";
 /// What a row without a value shows.
@@ -122,7 +123,7 @@ pub(super) fn run_message(run: &UpdateRun) -> Option<(String, Status)> {
   let text = if done.is_empty() {
     i18n::settings_already_up_to_date().to_owned()
   } else {
-    done.join(&format!("  {DOT}  "))
+    done.join(&wrap::separator(DOT))
   };
   Some((text, Status::Ok))
 }
@@ -869,14 +870,36 @@ mod tests {
     run.app_finished(SelfUpdateOutcome::Installed);
     assert!(!run.running());
     assert_eq!(run.restart(), Some(RestartKind::App));
-    let done = format!(
-      "{}  {DOT}  {}",
+    let done = [
       i18n::settings_backend_updated("1.7.1"),
-      i18n::settings_updated()
-    );
-    assert_eq!(run_message(&run), Some((done, Status::Ok)));
+      i18n::settings_updated().to_owned(),
+    ];
+    assert_eq!(run_message(&run), Some((done.join(&wrap::separator(DOT)), Status::Ok)));
     run.reported = false;
     assert_eq!(run_message(&run), None, "Check again puts its own result there");
+  }
+
+  #[test]
+  fn the_dot_between_two_outcomes_wraps_with_the_second() {
+    let backends = [
+      InstallOutcome::Installed { reboot: false },
+      InstallOutcome::Installed { reboot: true },
+      InstallOutcome::RestartPending,
+    ];
+    for locale in i18n::Locale::ALL {
+      for backend in &backends {
+        for app in [SelfUpdateOutcome::Installed, SelfUpdateOutcome::OpenedReleasePage] {
+          let mut run = both();
+          assert!(run.backend_finished(backend.clone()));
+          run.app_finished(app);
+          let (text, _) = i18n::with_locale(locale, || run_message(&run)).expect("both outcomes show");
+          let dot = text.find(DOT).expect("a dot joins the outcomes");
+          let next = text[dot + DOT.len()..].trim_start();
+          let word_end = text.len() - next.len() + next.find(char::is_whitespace).unwrap_or(next.len());
+          wrap::tests::assert_kept_whole(&text, dot..word_end, 12.);
+        }
+      }
+    }
   }
 
   #[test]

@@ -60,13 +60,14 @@ fork).
   test that started it, and a GUI that leaves the bus while its sign-in
   request waits for a delayed answer is still reported as a lost controller.
   The scenario format is described in its README.
-- **App shell of GP Client 2.0.** The new app opens its three windows at the
-  1.6.1 sizes, colours, gradients, shadows and motion, and bundles Adwaita Sans
-  and Adwaita Mono, so text looks the same on every desktop, Frisian letters
-  included. Closing the main window keeps GP Client in the tray while the tray
-  runs and quits otherwise. Showing a window that is minimized or behind
-  another one opens it in front, also on COSMIC; on X11 it comes forward where
-  it was left, also past KDE Plasma's focus-stealing prevention. Starting GP
+- **App shell of GP Client 2.0.** The new app opens its main window at the
+  1.6.1 size, gives all three windows the 1.6.1 colours, gradients, shadows and
+  motion, and bundles Adwaita Sans and Adwaita Mono, so text looks the same on
+  every desktop, Frisian letters included. Closing the main window keeps GP
+  Client in the tray while the tray runs and quits otherwise. Showing a window
+  that is minimized or behind another one opens it in front, also on COSMIC;
+  on X11 it comes forward where it was left, also past KDE Plasma's
+  focus-stealing prevention. Starting GP
   Client again, or clicking the tray twice, while its window is still
   appearing no longer opens the window a second time. On X11 every window
   keeps its fixed size, as in 1.6.1, so it cannot be maximized and tiling

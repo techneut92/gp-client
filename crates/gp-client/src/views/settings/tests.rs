@@ -726,7 +726,7 @@ fn update_all_installs_the_backend_then_opens_the_release_page(cx: &mut TestAppC
     Some(format!("https://github.com/techneut92/gp-client/releases/tag/v{newer}"))
   );
   let done = format!(
-    "{}  \u{b7}  {}",
+    "{}  \u{b7}\u{a0}\u{a0}{}",
     i18n::settings_backend_updated("1.7.1"),
     i18n::settings_update_opened_release()
   );

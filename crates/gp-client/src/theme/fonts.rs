@@ -39,7 +39,7 @@ pub const FILES: [&[u8]; 11] = [
   font!("AdwaitaMono-Regular.ttf"),
 ];
 
-fn sources() -> Vec<Cow<'static, [u8]>> {
+pub fn sources() -> Vec<Cow<'static, [u8]>> {
   FILES.iter().map(|bytes| Cow::Borrowed(*bytes)).collect()
 }
 
