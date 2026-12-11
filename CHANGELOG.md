@@ -320,6 +320,14 @@ fork).
 - **The sign-in options of an identity are on the Authentication tab.** The
   method, Detect, each method's fields and the single sign-on note moved there
   from Details, above the SSO method; existing identities load as before.
+- **Every text of 2.0 is in Dutch and Frisian.** The new screens, errors,
+  connection steps, sign-in window, tray menu and notifications follow the
+  chosen language instead of showing English, and the 1.6.1 texts that 2.0
+  rewords follow too. Texts that stay English on purpose, such as product,
+  protocol and distribution names, are listed with their reason in
+  `i18n/same-as-english.txt`; the build warns only about texts still in
+  English that are not listed, and fails when a listed text has since been
+  translated.
 
 ### Fixed
 - **A damaged `config.json` no longer resets every setting.** GP Client runs

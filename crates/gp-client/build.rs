@@ -354,23 +354,43 @@ fn check(project: &Project, catalogs: &[Catalog]) -> Result<(), String> {
   }
 }
 
-fn warn(project: &Project, catalogs: &[Catalog]) {
+/// Per locale, the keys whose text is the English text and that `explained` does not list.
+fn untranslated<'a>(
+  project: &'a Project,
+  catalogs: &'a [Catalog],
+  explained: &BTreeSet<String>,
+) -> Vec<(&'a str, Vec<&'a str>)> {
+  let base = &catalogs[project.base];
+  project
+    .locales
+    .iter()
+    .zip(catalogs)
+    .enumerate()
+    .filter(|(i, _)| *i != project.base)
+    .map(|(_, (locale, catalog))| {
+      let keys: Vec<&str> = catalog
+        .iter()
+        .filter(|(k, m)| !explained.contains(k.as_str()) && base[k.as_str()].plain() == m.plain())
+        .map(|(k, _)| k.as_str())
+        .collect();
+      (locale.as_str(), keys)
+    })
+    .filter(|(_, keys)| !keys.is_empty())
+    .collect()
+}
+
+fn warn(project: &Project, catalogs: &[Catalog], explained: &BTreeSet<String>) {
+  for (locale, keys) in untranslated(project, catalogs, explained) {
+    println!(
+      "cargo:warning={locale}: {} values identical to English and not in {SAME_AS_ENGLISH}: {}",
+      keys.len(),
+      keys.join(", ")
+    );
+  }
   let base = &catalogs[project.base];
   for (i, (locale, catalog)) in project.locales.iter().zip(catalogs).enumerate() {
     if i == project.base {
       continue;
-    }
-    let same: Vec<&str> = catalog
-      .iter()
-      .filter(|(k, m)| base[k.as_str()].plain() == m.plain())
-      .map(|(k, _)| k.as_str())
-      .collect();
-    if !same.is_empty() {
-      println!(
-        "cargo:warning={locale}: {} values identical to English: {}",
-        same.len(),
-        same.join(", ")
-      );
     }
     let long: Vec<&str> = catalog
       .iter()
@@ -400,31 +420,76 @@ fn pending_attribute(key: &str) -> String {
   )
 }
 
-/// The keys of the pending list: one per line, sorted, each a key of the base catalog; blank lines and
-/// lines starting with `#` are skipped.
-fn pending(text: &str, base_name: &str, base: &Catalog) -> Result<BTreeSet<String>, String> {
-  let keys: Vec<&str> = text
+/// The list of keys whose nl or fy text is the English text on purpose, each with its reason.
+const SAME_AS_ENGLISH: &str = "same-as-english.txt";
+
+/// The lines of a key list next to the catalogs as the key and the rest of the line: one key per line,
+/// sorted, each a key of the base catalog; blank lines and lines starting with `#` are skipped.
+fn listed<'a>(file: &str, text: &'a str, base_name: &str, base: &Catalog) -> Result<Vec<(&'a str, &'a str)>, String> {
+  let entries: Vec<(&str, &str)> = text
     .lines()
     .map(str::trim)
     .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    .map(|l| {
+      l.split_once(char::is_whitespace)
+        .map_or((l, ""), |(k, rest)| (k, rest.trim()))
+    })
     .collect();
-  let mut errors: Vec<String> = keys
+  let mut errors: Vec<String> = entries
     .iter()
-    .filter(|k| !base.contains_key(**k))
-    .map(|k| format!("{PENDING}: `{k}` is not in {base_name}.json"))
+    .filter(|(k, _)| !base.contains_key(*k))
+    .map(|(k, _)| format!("{file}: `{k}` is not in {base_name}.json"))
     .collect();
-  errors.extend(keys.windows(2).filter(|pair| pair[0] >= pair[1]).map(|pair| {
-    if pair[0] == pair[1] {
-      format!("{PENDING}: `{}` appears twice", pair[1])
+  errors.extend(entries.windows(2).filter(|pair| pair[0].0 >= pair[1].0).map(|pair| {
+    if pair[0].0 == pair[1].0 {
+      format!("{file}: `{}` appears twice", pair[1].0)
     } else {
       format!(
-        "{PENDING}: `{}` comes after `{}`; keep the keys sorted",
-        pair[1], pair[0]
+        "{file}: `{}` comes after `{}`; keep the keys sorted",
+        pair[1].0, pair[0].0
       )
     }
   }));
   if errors.is_empty() {
-    Ok(keys.into_iter().map(str::to_owned).collect())
+    Ok(entries)
+  } else {
+    Err(errors.join("\n"))
+  }
+}
+
+/// The keys of the pending list.
+fn pending(text: &str, base_name: &str, base: &Catalog) -> Result<BTreeSet<String>, String> {
+  Ok(
+    listed(PENDING, text, base_name, base)?
+      .into_iter()
+      .map(|(k, _)| k.to_owned())
+      .collect(),
+  )
+}
+
+/// The keys of the same-as-English list. Each needs its reason, and a key that differs from English in
+/// every locale fails, so the list never hides a text that has since been translated.
+fn same_as_english(text: &str, project: &Project, catalogs: &[Catalog]) -> Result<BTreeSet<String>, String> {
+  let base = &catalogs[project.base];
+  let entries = listed(SAME_AS_ENGLISH, text, &project.locales[project.base], base)?;
+  let mut errors = Vec::new();
+  for (key, reason) in &entries {
+    if reason.is_empty() {
+      errors.push(format!("{SAME_AS_ENGLISH}: `{key}` needs its reason"));
+    }
+    let english = base[*key].plain();
+    let same = catalogs
+      .iter()
+      .enumerate()
+      .any(|(i, catalog)| i != project.base && catalog[*key].plain() == english);
+    if !same {
+      errors.push(format!(
+        "{SAME_AS_ENGLISH}: `{key}` differs from English in every locale; take it off"
+      ));
+    }
+  }
+  if errors.is_empty() {
+    Ok(entries.into_iter().map(|(k, _)| k.to_owned()).collect())
   } else {
     Err(errors.join("\n"))
   }
@@ -567,8 +632,10 @@ fn main() {
   let i18n = manifest.join("../../i18n");
   let settings = i18n.join("project.inlang/settings.json");
   let pending_file = i18n.join(PENDING);
+  let same_file = i18n.join(SAME_AS_ENGLISH);
   println!("cargo:rerun-if-changed={}", settings.display());
   println!("cargo:rerun-if-changed={}", pending_file.display());
+  println!("cargo:rerun-if-changed={}", same_file.display());
   let result = project(&settings).and_then(|project| {
     for file in &project.files {
       println!("cargo:rerun-if-changed={}", file.display());
@@ -585,7 +652,8 @@ fn main() {
       &project.locales[project.base],
       &catalogs[project.base],
     )?;
-    warn(&project, &catalogs);
+    let explained = same_as_english(&read(&same_file)?, &project, &catalogs)?;
+    warn(&project, &catalogs, &explained);
     if !pending.is_empty() {
       println!("cargo:warning={PENDING}: {} keys no code calls yet", pending.len());
     }
@@ -679,12 +747,13 @@ mod tests {
     let i18n = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../i18n");
     let project = super::project(&i18n.join("project.inlang/settings.json")).unwrap();
     assert_eq!(project.locales, ["en", "nl", "fy"]);
+    let mut catalogs = Vec::new();
     for (locale, file) in project.locales.iter().zip(&project.files) {
       assert!(file.is_file(), "{} does not exist", file.display());
-      catalog(locale, file).unwrap();
+      catalogs.push(catalog(locale, file).unwrap());
     }
-    let base = catalog("en", &project.files[project.base]).unwrap();
-    pending(&read(&i18n.join(PENDING)).unwrap(), "en", &base).unwrap();
+    pending(&read(&i18n.join(PENDING)).unwrap(), "en", &catalogs[project.base]).unwrap();
+    same_as_english(&read(&i18n.join(SAME_AS_ENGLISH)).unwrap(), &project, &catalogs).unwrap();
   }
 
   fn base() -> Catalog {
@@ -713,6 +782,28 @@ mod tests {
     assert_eq!(
       pending("a\na\n", "en", &base),
       Err("pending-keys.txt: `a` appears twice".into())
+    );
+  }
+
+  #[test]
+  fn the_same_as_english_list_explains_texts_left_in_english() {
+    let en = entries("en", &json!({ "a": "GP", "b": "Back", "c": "Cut" })).unwrap();
+    let nl = entries("nl", &json!({ "a": "GP", "b": "Back", "c": "Knippen" })).unwrap();
+    let (project, catalogs) = (project(), [en, nl]);
+    let explained = same_as_english("# why\na product name\n", &project, &catalogs).unwrap();
+    assert_eq!(explained, keys(&["a"]));
+    assert_eq!(untranslated(&project, &catalogs, &explained), [("nl", vec!["b"])]);
+    assert_eq!(
+      same_as_english("a\n", &project, &catalogs),
+      Err("same-as-english.txt: `a` needs its reason".into())
+    );
+    assert_eq!(
+      same_as_english("c a reason\n", &project, &catalogs),
+      Err("same-as-english.txt: `c` differs from English in every locale; take it off".into())
+    );
+    assert_eq!(
+      same_as_english("b why\na why\n", &project, &catalogs),
+      Err("same-as-english.txt: `a` comes after `b`; keep the keys sorted".into())
     );
   }
 
@@ -774,6 +865,23 @@ mod tests {
       "i18n/{PENDING} still lists {keys:?}\nitems still expect to be dead code:\n{}",
       found.join("\n")
     );
+  }
+
+  /// No text is left in English unless i18n/same-as-english.txt says why (design 1.12, 8.6).
+  #[test]
+  #[ignore = "release check: cargo test -p gp-client at_release -- --ignored"]
+  fn at_release_every_text_is_translated_or_explained() {
+    let i18n = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../i18n");
+    let project = super::project(&i18n.join("project.inlang/settings.json")).unwrap();
+    let catalogs: Vec<Catalog> = project
+      .locales
+      .iter()
+      .zip(&project.files)
+      .map(|(locale, file)| catalog(locale, file).unwrap())
+      .collect();
+    let explained = same_as_english(&read(&i18n.join(SAME_AS_ENGLISH)).unwrap(), &project, &catalogs).unwrap();
+    let left = untranslated(&project, &catalogs, &explained);
+    assert!(left.is_empty(), "texts identical to English: {left:?}");
   }
 
   #[test]

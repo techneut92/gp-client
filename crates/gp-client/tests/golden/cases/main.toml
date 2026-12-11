@@ -130,11 +130,19 @@ window = "main"
 app = "backend-too-old"
 pending_review = true
 
+[[case.clip]]
+rect = [0, 52, 460, 770]
+reason = "the backend screen scrolls; in nl and fy the install commands continue below the fold"
+
 [[case]]
 name = "backend-too-new"
 window = "main"
 app = "backend-too-new"
 pending_review = true
+
+[[case.clip]]
+rect = [0, 52, 460, 770]
+reason = "the backend screen scrolls; text cut at the fold is reachable by scrolling"
 
 [[case]]
 name = "boot"
