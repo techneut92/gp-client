@@ -335,11 +335,13 @@ jobs:
               gtk4.0-dev libxcb-dev libxkbcommon-dev webkit2gtk-6.0-dev mesa-vulkan-swrast mesa-egl
             adduser -D builder
             addgroup builder abuild
+            owner=$(stat -c %u:%g /src)
+            trap "chown -R $owner /src" EXIT
             chown -R builder:builder /src
             git config --system --add safe.directory /src
             sed -i "s/^pkgver=.*/pkgver=$PKGVER/" packaging/alpine/APKBUILD
             su builder -c "abuild-keygen -a -n"
-            cp /home/builder/.abuild/*.rsa.pub /etc/apk/keys/
+            cp /home/builder/.config/abuild/*.rsa.pub /etc/apk/keys/
             su builder -c "cd /src/packaging/alpine && REPODEST=/src/apk-out abuild -r"
             su builder -c "cd /src && LANGUAGE=en cargo test -p gp-client --features capture --locked"
             mkdir -p /src/dist
