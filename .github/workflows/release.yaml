@@ -491,7 +491,7 @@ jobs:
           mkdir -p "$TMPDIR"
           export GP_CLIENT_SSO_COMMAND="flatpak run --system --filesystem=$TMPDIR --command=flatpak-spawn $APP
             --sandbox --sandbox-flag=share-display --sandbox-flag=share-gpu --sandbox-flag=allow-dbus
-            --sandbox-expose-path=$TMPDIR --clear-env @env --env=GTK_A11Y=none $HELPER"
+            --sandbox-expose-path=$TMPDIR @env --env=GTK_A11Y=none $HELPER"
           cargo test -p gp-client-sso --test flows --locked -- --test-threads=1 flatpak::
 
   publish:
