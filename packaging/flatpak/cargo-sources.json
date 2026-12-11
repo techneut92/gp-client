@@ -3419,7 +3419,7 @@
     },
     {
         "type": "inline",
-        "contents": "[package]\nname = \"gp-protocol\"\nversion = \"1.7.0\"\nedition = \"2021\"\nrust-version = \"1.85\"\nlicense = \"MIT OR Apache-2.0\"\nauthors = [\"Dylan Westra <dylanwestra@gmail.com>\"]\ndescription = \"Versioned wire protocol between the GP Client GUI and the gpservice backend (GlobalProtect-compatible VPN client).\"\nrepository = \"https://github.com/techneut92/gp-protocol\"\nkeywords = [\"globalprotect\", \"vpn\", \"protocol\"]\ncategories = [\"network-programming\"]\n\n[dependencies]\njiff = \"1.1.1\"\nserde_json = \"1.0.157\"\n[dependencies.base64]\nversion = \"0.23.1\"\ndefault-features = false\nfeatures = [\"alloc\"]\n\n[dependencies.serde]\nversion = \"1.0.230\"\nfeatures = [\"derive\"]\n\n[dependencies.zeroize]\nversion = \"1.9.2\"\nfeatures = [\"derive\"]\n",
+        "contents": "[package]\nname = \"gp-protocol\"\nversion = \"1.7.0\"\nedition = \"2021\"\nrust-version = \"1.85\"\nlicense = \"MIT OR Apache-2.0\"\nauthors = [\"Dylan Westra <dylanwestra@gmail.com>\"]\ndescription = \"Versioned wire protocol between the GP Client GUI and the gpservice backend (GlobalProtect-compatible VPN client).\"\nrepository = \"https://github.com/techneut92/gp-protocol\"\nkeywords = [\"globalprotect\", \"vpn\", \"protocol\"]\ncategories = [\"network-programming\"]\n\n[dependencies]\njiff = \"1.1.1\"\nserde_json = \"1.0.157\"\n\n[dependencies.base64]\nversion = \"0.23.1\"\ndefault-features = false\nfeatures = [\"alloc\"]\n\n[dependencies.serde]\nversion = \"1.0.230\"\nfeatures = [\"derive\"]\n\n[dependencies.zeroize]\nversion = \"1.9.2\"\nfeatures = [\"derive\"]\n",
         "dest": "cargo/vendor/gp-protocol",
         "dest-filename": "Cargo.toml"
     },

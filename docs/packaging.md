@@ -107,8 +107,19 @@ packaging/flatpak/cargo-sources.sh           # after every Cargo.lock change
 packaging/flatpak/cargo-sources.sh --check   # regenerated equals committed
 ```
 
-It needs Python with aiohttp, PyYAML and tomlkit. `flatpak-cargo-generator.py`
-is a copy of the one in
+It needs Python with aiohttp, PyYAML and exactly tomlkit 0.13.3, the version
+Ubuntu 26.04 ships and the release checks use: tomlkit writes the vendored
+`Cargo.toml` of the gp-protocol git dependency, and other versions lay it out
+differently, so `--check` would fail. Where the system has another version, a
+virtual environment outside the checkout does:
+
+```bash
+python3 -m venv ~/.cache/gp-cargo-sources
+~/.cache/gp-cargo-sources/bin/pip install aiohttp PyYAML tomlkit==0.13.3
+PYTHON=~/.cache/gp-cargo-sources/bin/python packaging/flatpak/cargo-sources.sh
+```
+
+`flatpak-cargo-generator.py` is a copy of the one in
 [flatpak-builder-tools](https://github.com/flatpak/flatpak-builder-tools).
 
 The manifest names the release tag. `manifest-for-commit.sh` writes a copy
