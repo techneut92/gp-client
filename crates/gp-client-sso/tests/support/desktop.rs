@@ -154,6 +154,9 @@ impl Desktop {
       Backend::X11 => start_xvfb(),
       Backend::Wayland => start_compositor(compositor, program, root.path()),
     };
+    if super::helper::wrapped() {
+      share_display(&bus_address, backend, &display);
+    }
     let desktop = Self {
       backend,
       compositor: (backend == Backend::Wayland).then_some(compositor),
@@ -508,7 +511,7 @@ fn start_bus(root: &Path) -> (Running, String) {
   std::fs::create_dir(&dir).unwrap();
   let config = dir.join("bus.conf");
   // A helper started through another command, such as `flatpak run`, may need the machine's session services. They
-  // start with the bus's environment, which holds no display.
+  // start with the bus's environment, which holds no display but this desktop's (`share_display`).
   let services = if super::helper::wrapped() {
     "<standard_session_servicedirs/>"
   } else {
@@ -534,6 +537,26 @@ fn start_bus(root: &Path) -> (Running, String) {
   std::io::BufRead::read_line(&mut std::io::BufReader::new(bus.0.stdout.take().unwrap()), &mut address).unwrap();
   assert!(!address.trim().is_empty(), "dbus-daemon printed no address");
   (bus, address.trim().to_owned())
+}
+
+/// Gives the services the bus starts this desktop's display. The Flatpak portal starts a sub-sandbox's `flatpak run` in
+/// its own environment, so its display flag shares only the display the portal knows.
+fn share_display(bus_address: &str, backend: Backend, display: &str) {
+  let name = match backend {
+    Backend::X11 => "DISPLAY",
+    Backend::Wayland => "WAYLAND_DISPLAY",
+  };
+  let status = Command::new("dbus-update-activation-environment")
+    .arg(format!("{name}={display}"))
+    .env_clear()
+    .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+    .env("DBUS_SESSION_BUS_ADDRESS", bus_address)
+    .status()
+    .unwrap_or_else(|err| panic!("a wrapped helper needs dbus-update-activation-environment on PATH: {err}"));
+  assert!(
+    status.success(),
+    "dbus-update-activation-environment {name}={display}: {status}"
+  );
 }
 
 fn on_path(program: &str) -> bool {
