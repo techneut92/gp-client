@@ -1,5 +1,5 @@
-// Modified for GP Client: a window that is not resizable gets its window geometry size as its
-// minimum and maximum size, see PATCHES.md.
+// Modified for GP Client: a window that is not resizable keeps its own size while it floats and
+// gets its window geometry size as its minimum and maximum size, see PATCHES.md.
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     ffi::c_void,
@@ -34,7 +34,7 @@ use wayland_protocols::{
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
-use crate::linux::size_limits::{Extent, SizeLimits};
+use crate::linux::size_limits::{Extent, SizeLimits, configured_size};
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
 use crate::linux::{Globals, Output, PendingActivation, WaylandClientStatePtr, get_window};
 use gpui::{
@@ -132,6 +132,9 @@ pub struct WaylandWindowState {
     visibility: WindowVisibility,
     tiling: Tiling,
     window_bounds: Bounds<Pixels>,
+    /// The size the window was opened or last resized at, which `window_bounds` is not while the
+    /// compositor tiles the window.
+    own_size: Size<Pixels>,
     size_limits: SizeLimits,
     client: WaylandClientStatePtr,
     handle: AnyWindowHandle,
@@ -602,13 +605,13 @@ impl WaylandWindowState {
         // Max window size based on the GPU's maximum texture dimension.
         // This prevents the window from being resized larger than what the GPU can render.
         let max_texture_size = renderer.max_texture_size() as i32;
+        // A popup or layer surface takes the size it is configured with.
+        let resizable = options.is_resizable || surface_state.toplevel().is_none();
         let size_limits = SizeLimits::new(
-            options.is_resizable,
+            resizable,
             options.window_min_size.map(extent),
             (max_texture_size, max_texture_size),
         );
-        // Until a client inset is set, the window geometry is the whole surface.
-        let geometry = extent(options.bounds.size);
 
         let mut state = Self {
             surface_state,
@@ -633,6 +636,7 @@ impl WaylandWindowState {
             visibility: WindowVisibility::Visible,
             tiling: Tiling::default(),
             window_bounds: options.bounds,
+            own_size: options.bounds.size,
             size_limits,
             in_progress_configure: None,
             resize_throttle: false,
@@ -650,20 +654,24 @@ impl WaylandWindowState {
             client_corner_radii: Corners::default(),
             accesskit_adapter: None,
         };
-        state.update_size_limits(geometry);
+        state.update_size_limits();
         Ok(state)
     }
 
-    /// Sends the size limits of a toplevel whose window geometry is `size`. The size the
-    /// compositor gives a maximized, fullscreen or tiled window leaves them as they are.
-    fn update_size_limits(&mut self, size: Extent) {
+    /// Sends the size limits of a toplevel, from the window geometry of its own size. They are
+    /// left as they are while the window is maximized, fullscreen or tiled.
+    fn update_size_limits(&mut self) {
         if self.maximized || self.fullscreen || self.tiling.is_tiled() {
             return;
         }
+        let geometry = window_geometry_of(self.own_size, self.inset(), self.tiling);
         let Some(toplevel) = self.surface_state.toplevel() else {
             return;
         };
-        if let Some((min, max)) = self.size_limits.update(size) {
+        if let Some((min, max)) = self
+            .size_limits
+            .update((geometry.size.width, geometry.size.height))
+        {
             if let Some((width, height)) = min {
                 toplevel.set_min_size(width, height);
             }
@@ -1154,11 +1162,17 @@ impl WaylandWindowStatePtr {
                             state.resize_throttle = true;
                         }
                         if !configure.fullscreen && !configure.maximized {
-                            configure.size = if got_unmaximized {
+                            let configured = if got_unmaximized {
                                 Some(state.window_bounds.size)
                             } else {
                                 compute_outer_size(state.inset(), configure.size, state.tiling)
                             };
+                            configure.size = configured_size(
+                                state.size_limits.resizable(),
+                                !state.tiling.is_tiled(),
+                                state.own_size,
+                                configured,
+                            );
                             if let Some(size) = configure.size {
                                 state.window_bounds = Bounds {
                                     origin: Point::default(),
@@ -1194,13 +1208,8 @@ impl WaylandWindowStatePtr {
             let mut state = self.state.borrow_mut();
             state.surface_state.ack_configure(serial);
 
-            let window_geometry = inset_by_tiling(
-                state.bounds.map_origin(|_| px(0.0)),
-                state.inset(),
-                state.tiling,
-            )
-            .map(|v| f32::from(v) as i32)
-            .map_size(|v| if v <= 0 { 1 } else { v });
+            let window_geometry =
+                window_geometry_of(state.bounds.size, state.inset(), state.tiling);
 
             state.surface_state.set_geometry(
                 window_geometry.origin.x,
@@ -1208,7 +1217,7 @@ impl WaylandWindowStatePtr {
                 window_geometry.size.width,
                 window_geometry.size.height,
             );
-            state.update_size_limits((window_geometry.size.width, window_geometry.size.height));
+            state.update_size_limits();
 
             let initial_configure = self.frame_loop.get() == FrameLoop::Unconfigured;
             update_window(state);
@@ -1828,19 +1837,12 @@ impl PlatformWindow for WaylandWindow {
             return;
         }
 
+        state.own_size = size;
+
         // Keep window geometry consistent with configure handling. On Wayland, window geometry is
         // surface-local: resizing should not attempt to translate the window; the compositor
         // controls placement. We also account for client-side decoration insets and tiling.
-        let window_geometry = inset_by_tiling(
-            Bounds {
-                origin: Point::default(),
-                size,
-            },
-            state.inset(),
-            state.tiling,
-        )
-        .map(|v| f32::from(v) as i32)
-        .map_size(|v| if v <= 0 { 1 } else { v });
+        let window_geometry = window_geometry_of(size, state.inset(), state.tiling);
 
         state.surface_state.set_geometry(
             window_geometry.origin.x,
@@ -1848,7 +1850,7 @@ impl PlatformWindow for WaylandWindow {
             window_geometry.size.width,
             window_geometry.size.height,
         );
-        state.update_size_limits((window_geometry.size.width, window_geometry.size.height));
+        state.update_size_limits();
 
         state
             .globals
@@ -2650,6 +2652,20 @@ fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) ->
     }
 
     bounds
+}
+
+/// The window geometry of a surface of `size`, as `xdg_surface.set_window_geometry` takes it.
+fn window_geometry_of(size: Size<Pixels>, inset: Pixels, tiling: Tiling) -> Bounds<i32> {
+    inset_by_tiling(
+        Bounds {
+            origin: Point::default(),
+            size,
+        },
+        inset,
+        tiling,
+    )
+    .map(|v| f32::from(v) as i32)
+    .map_size(|v| if v <= 0 { 1 } else { v })
 }
 
 fn extent(size: Size<Pixels>) -> Extent {
