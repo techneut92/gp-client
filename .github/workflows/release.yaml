@@ -394,6 +394,15 @@ jobs:
           fi
           packaging/flatpak/manifest-for-commit.sh "$@"
 
+      # The image's runtimes sit in a lower overlayfs layer, where flatpak cannot rename their
+      # directories when flatpak-builder updates them ("Invalid cross-device link",
+      # flatpak/flatpak-github-actions#267). A copy moves them into the container's own layer.
+      - name: Make the image's runtimes updatable
+        run: |
+          cp -a /var/lib/flatpak /var/lib/flatpak.copy
+          rm -rf /var/lib/flatpak
+          mv /var/lib/flatpak.copy /var/lib/flatpak
+
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: build-manifest/io.github.techneut92.GPClient.yml
