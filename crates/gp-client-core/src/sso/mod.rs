@@ -31,6 +31,11 @@ pub fn set_strings(lang: impl Into<String>, strings: SsoStrings) {
   });
 }
 
+/// The language `set_strings` last set, `None` before the app set the texts.
+pub fn strings_language() -> Option<String> {
+  texts().map(|texts| texts.lang)
+}
+
 pub(crate) fn texts() -> Option<Texts> {
   TEXTS.read().unwrap_or_else(PoisonError::into_inner).clone()
 }

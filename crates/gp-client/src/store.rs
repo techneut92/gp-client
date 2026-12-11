@@ -550,6 +550,7 @@ pub(crate) fn start(
   let conn = conn_rx.borrow_and_update().clone();
   let app = app_rx.borrow_and_update().clone();
   i18n::apply(app.config.locale.as_deref());
+  i18n::share_sso_strings();
   let store = cx.new(|_| Store {
     conn: ConnSnapshot::default(),
     app: AppSnapshot::default(),
@@ -664,6 +665,7 @@ impl Store {
     self.ui.on_app(&app);
     self.app = app;
     if relocalized {
+      i18n::share_sso_strings();
       windows::relocalize(cx);
       cx.emit(StoreEvent::LocaleChanged);
     }
