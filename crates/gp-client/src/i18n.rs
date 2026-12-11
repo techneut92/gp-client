@@ -886,6 +886,6 @@ mod tests {
       assert_eq!(settings_disable_ipv6_desc(), "Use only IPv4 inside the tunnel");
       assert!(!manager_sso_note().contains("Advanced settings"));
     });
-    with_locale(Locale::Fy, || assert_eq!(gw_auto(), "Automatic"));
+    with_locale(Locale::Fy, || assert_eq!(gw_auto(), "Automatysk"));
   }
 }
