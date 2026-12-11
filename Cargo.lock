@@ -2768,12 +2768,12 @@ dependencies = [
 [[package]]
 name = "gp-protocol"
 version = "1.7.0"
-source = "git+https://github.com/techneut92/gp-protocol?rev=0c00fa4b0545e2b84f058012e6c9fded44a41dec#0c00fa4b0545e2b84f058012e6c9fded44a41dec"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd5f095fa65f1825e7a4cf5f43338932037c3cc03164967c975442b8fc019626"
 dependencies = [
  "base64 0.23.1",
  "jiff 1.1.1",
  "serde",
- "serde_json",
  "zeroize",
 ]
 

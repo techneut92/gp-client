@@ -109,7 +109,7 @@ packaging/flatpak/cargo-sources.sh --check   # regenerated equals committed
 
 It needs Python with aiohttp, PyYAML and exactly tomlkit 0.13.3, the version
 Ubuntu 26.04 ships and the release checks use: tomlkit writes the vendored
-`Cargo.toml` of the gp-protocol git dependency, and other versions lay it out
+`Cargo.toml` of a git dependency, and other versions lay it out
 differently, so `--check` would fail. Where the system has another version, a
 virtual environment outside the checkout does:
 
