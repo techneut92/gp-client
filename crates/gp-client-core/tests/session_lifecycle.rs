@@ -1953,35 +1953,42 @@ fn s12f_gbm_failure_then_the_window_closed() {
   );
 }
 
-/// Without a render failure on stderr, a crash, a closed window and a lost web process end the attempt
-/// as the helper reported them, after one launch each and with the default graphics.
+/// Without a render failure on stderr the graphics stay the default. A crash and a lost web process open the window
+/// once more, with a fresh SAML request; a second crash ends the attempt, and a closed window ends it at once.
 #[test]
-fn s12g_no_render_failure_no_relaunch() {
-  const SCRIPT: &str = r#"[{"stderr":"Gtk-WARNING: unrelated"},{"exit":134}]
-[{"stderr":"Gtk-WARNING: unrelated"},{"result":{"result":"cancelled"}}]
+fn s12g_a_crash_opens_the_window_once_more() {
+  const SCRIPT: &str = r#"[{"stderr":"Gtk-WARNING: unrelated"},{"result":{"result":"cancelled"}}]
+[{"stderr":"Gtk-WARNING: unrelated"},{"exit":134}]
+[{"stderr":"Gtk-WARNING: unrelated"},{"exit":134}]
 [{"stderr":"Gtk-WARNING: unrelated"},{"result":{"result":"failed","failure":{"kind":{"code":"signInCrashed"},"detail":"the web process ended"}}}]
+[{"result":{"result":"cancelled"}}]
 "#;
   isolated_with(
-    "s12g_no_render_failure_no_relaunch",
+    "s12g_a_crash_opens_the_window_once_more",
     Setup {
       sso_script: Some(SCRIPT),
       ..Setup::default()
     },
     || async {
       let probe = [expect("Probe"), saml_prompt("saml-request-SENTINEL")].join("\n");
-      let mut s = Session::start_text(&[probe.as_str(); 3].join("\n")).await;
+      let mut s = Session::start_text(&[probe.as_str(); 5].join("\n")).await;
       s.save(identity(AuthMethod::Saml)).await;
       s.core.connect(NAME);
+      s.ended_by_user().await;
+      assert_eq!(sso_starts().len(), 1, "a closed window is not a crash");
+      s.core.connect(NAME);
       s.ended("ended = signInCrashed", failed(FailureKind::SignInCrashed))
         .await;
+      assert_eq!(sso_starts().len(), 3, "one relaunch");
+      assert!(
+        !s.core.app().borrow().system.updated_while_running,
+        "nothing was updated here"
+      );
       s.core.connect(NAME);
       s.ended_by_user().await;
-      s.core.connect(NAME);
-      s.ended("ended = signInCrashed", failed(FailureKind::SignInCrashed))
-        .await;
       let launches = sso_starts();
-      assert_eq!(launches.len(), 3, "{launches:?}");
-      for launch in &launches {
+      assert_eq!(launches.len(), 5, "{launches:?}");
+      for (launch, attempt) in launches.iter().zip([1, 1, 2, 1, 2]) {
         let SsoRecord::Start {
           request: Some(request),
           env,
@@ -1990,7 +1997,7 @@ fn s12g_no_render_failure_no_relaunch() {
         else {
           panic!("{launch:?}")
         };
-        assert_eq!(request["attempt"], 1);
+        assert_eq!(request["attempt"], attempt);
         assert!(env.is_empty(), "{env:?}");
       }
       assert_eq!(s.core.app().borrow().config.sso_graphics, SsoGraphics::Default);

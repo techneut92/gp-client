@@ -3,10 +3,11 @@
 
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::protocol::{
-  ConnectedInfo, DisconnectReason, Extension, SkipReason, TunnelAddress, TunnelConfiguration, TunnelStatistics,
-  TunnelTransport,
+  ConnectedInfo, DisconnectReason, Extension, FailureKind, SkipReason, TunnelAddress, TunnelConfiguration,
+  TunnelStatistics, TunnelTransport,
 };
 use gp_client_core::session::snapshot::{AppSnapshot, ConnSnapshot, IdentitySummary, Phase};
+use gp_client_core::system::RestartKind;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
@@ -36,7 +37,7 @@ impl MainView {
   pub(super) fn unlocked(&mut self, conn: &ConnSnapshot, app: &AppSnapshot, cx: &mut Context<Self>) -> AnyElement {
     let kind = conn.kind();
     let challenge = if kind == 1 { self.challenge(conn, cx) } else { None };
-    let hero = hero(conn, challenge.is_some());
+    let hero = hero(conn, app, challenge.is_some());
     let banner = banner(app);
     let details = self.store.read(cx).ui.main_route == MainRoute::Details && matches!(kind, 2 | 4);
     if details {
@@ -306,6 +307,11 @@ impl MainView {
           .label(i18n::main_connect())
           .on_click(move |window, cx| connect(window, cx)),
       ),
+      (3, _) if restart_helps(conn, app) => Some(
+        Button::new("action", Kind::Action)
+          .label(i18n::settings_restart_app())
+          .on_click(|_, cx| store::core(cx).restart(RestartKind::App)),
+      ),
       (3, _) => Some(
         Button::new("action", Kind::Action)
           .label(i18n::main_try_again())
@@ -388,8 +394,14 @@ impl MainView {
   }
 }
 
+/// The sign-in window crashed twice in an app that was updated while it ran.
+fn restart_helps(conn: &ConnSnapshot, app: &AppSnapshot) -> bool {
+  app.system.updated_while_running
+    && matches!(&conn.ended, Some(DisconnectReason::Failed { failure }) if failure.kind == FailureKind::SignInCrashed)
+}
+
 /// The hero's title and sub-line per state (ui-main 6.3, 1.18, Q1).
-fn hero(conn: &ConnSnapshot, compact: bool) -> Hero {
+fn hero(conn: &ConnSnapshot, app: &AppSnapshot, compact: bool) -> Hero {
   let kind = conn.kind();
   let (title, sub): (SharedString, Option<SharedString>) = match (kind, &conn.phase, &conn.ended) {
     (1, Phase::Disconnecting { .. }, _) => (i18n::status_disconnecting().into(), None),
@@ -413,6 +425,10 @@ fn hero(conn: &ConnSnapshot, compact: bool) -> Hero {
     (3, _, Some(DisconnectReason::Dropped { retries, failure })) => (
       i18n::main_status_dropped().into(),
       i18n::dropped_sub(*retries, failure.as_ref().map(|f| &f.kind)),
+    ),
+    (3, _, _) if restart_helps(conn, app) => (
+      i18n::main_status_failed().into(),
+      Some(i18n::err_sign_in_crashed_updated().into()),
     ),
     (3, _, Some(DisconnectReason::Failed { failure })) => {
       (i18n::main_status_failed().into(), Some(i18n::failure(&failure.kind)))

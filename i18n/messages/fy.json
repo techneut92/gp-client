@@ -36,6 +36,7 @@
   "err_saml_rejected": "De identiteitsprovider hat de oanmelding net foltôge",
   "err_saved_sign_in_rejected": "De bewarre oanmelding is net mear jildich. Meld jo opnij oan.",
   "err_sign_in_crashed": "It oanmeldfinster koe net werjûn wurde",
+  "err_sign_in_crashed_updated": "It oanmeldfinster koe net werjûn wurde. Start GP Client opnij om de fernijing ôf te meitsjen.",
   "err_sign_in_load_failed": "De oanmeldside koe net laden wurde",
   "err_sign_in_timed_out": "Oanmelden fia de browser duorre te lang",
   "err_token_error": "De smartcard koe net lêzen wurde",

@@ -55,6 +55,8 @@ pub(crate) struct Tries {
   pub relaunched: bool,
   /// The one automatic retry is used.
   pub auto_retried: bool,
+  /// The one relaunch after a crash is used.
+  pub crash_retried: bool,
   /// The render recovery in effect, at most once per sign-in.
   pub recovery: Option<SsoGraphics>,
   /// Origins the next launch forgets, from a user-requested retry.
@@ -163,6 +165,40 @@ pub(crate) fn recovery(result: Option<&SsoResult>, stderr: &[String]) -> Option<
   }
 }
 
+/// How much of a crashed helper's stderr the log gets.
+const LOGGED_LINES: usize = 20;
+const LOGGED_LINE_MAX: usize = 300;
+const LOGGED_WORD_MAX: usize = 80;
+
+/// The end of the helper's stderr for the log. The helper itself writes no secrets there, but GTK, WebKit and a web
+/// process may: a URI keeps only its scheme and host, and a word too long to be prose keeps only its length.
+pub(crate) fn last_lines(stderr: &[String]) -> impl Iterator<Item = String> + '_ {
+  stderr[stderr.len().saturating_sub(LOGGED_LINES)..]
+    .iter()
+    .filter(|line| !line.trim().is_empty())
+    .map(|line| {
+      let words: Vec<String> = line.split_whitespace().map(logged_word).collect();
+      words.join(" ").chars().take(LOGGED_LINE_MAX).collect()
+    })
+}
+
+fn logged_word(word: &str) -> String {
+  let callback = word.to_ascii_lowercase().contains("globalprotectcallback:");
+  if callback {
+    return format!("<callback, {} bytes>", word.len());
+  }
+  if let Some((scheme, rest)) = word.split_once("://") {
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host = rest[..end].rsplit('@').next().unwrap_or_default();
+    if scheme.len() + host.len() <= LOGGED_WORD_MAX {
+      return format!("{scheme}://{host}");
+    }
+  } else if word.len() <= LOGGED_WORD_MAX {
+    return word.to_owned();
+  }
+  format!("<{} bytes>", word.len())
+}
+
 const GP_USER_AGENT: &str = "PAN GlobalProtect";
 const WINDOWS_DEFAULT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
                                Chrome/144.0.0.0 Safari/537.36 Edg/144.0.0.0";
@@ -267,6 +303,27 @@ mod tests {
 
   use super::*;
   use crate::protocol::Secret;
+
+  #[test]
+  fn logged_stderr_keeps_the_reason_and_drops_what_could_be_secret() {
+    let logged = |line: &str| last_lines(&[line.to_owned()]).collect::<Vec<_>>();
+    let reason = "bwrap: Can't find source path /run/user/1000/doc: No such file or directory";
+    assert_eq!(logged(reason), [reason]);
+    assert_eq!(
+      logged("load of https://user:pw@idp.example.com:8443/sso?SAMLRequest=abc#x failed"),
+      ["load of https://idp.example.com:8443 failed"]
+    );
+    for callback in ["globalprotectcallback:c2VjcmV0", "'GlobalProtectCallback://c2VjcmV0'"] {
+      assert_eq!(logged(callback), [format!("<callback, {} bytes>", callback.len())]);
+    }
+    assert_eq!(logged(&format!("cookie {}", "x".repeat(81))), ["cookie <81 bytes>"]);
+    assert_eq!(logged(&"word ".repeat(200))[0].len(), LOGGED_LINE_MAX);
+    assert!(logged("  ").is_empty());
+
+    let many: Vec<String> = (0..50).map(|n| n.to_string()).collect();
+    let kept: Vec<String> = last_lines(&many).collect();
+    assert_eq!((kept.len(), kept[0].as_str(), kept[19].as_str()), (20, "30", "49"));
+  }
 
   #[test]
   fn one_mapping() {

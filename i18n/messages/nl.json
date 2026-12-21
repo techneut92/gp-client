@@ -36,6 +36,7 @@
   "err_saml_rejected": "De identiteitsprovider heeft de aanmelding niet voltooid",
   "err_saved_sign_in_rejected": "De opgeslagen aanmelding is niet meer geldig. Meld je opnieuw aan.",
   "err_sign_in_crashed": "Het aanmeldvenster kon niet worden weergegeven",
+  "err_sign_in_crashed_updated": "Het aanmeldvenster kon niet worden weergegeven. Herstart GP Client om de update af te ronden.",
   "err_sign_in_load_failed": "De aanmeldpagina kon niet worden geladen",
   "err_sign_in_timed_out": "Aanmelden via de browser duurde te lang",
   "err_token_error": "De smartcard kon niet worden gelezen",

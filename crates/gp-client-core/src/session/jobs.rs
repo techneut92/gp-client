@@ -317,6 +317,24 @@ impl JobCtx {
       tries.relaunched = true;
       return Ok(Signed::Fresh);
     }
+    if let Some(stderr) = crash(&run) {
+      for line in sso::last_lines(stderr) {
+        tracing::warn!("sign-in helper: {line}");
+      }
+      if !tries.crash_retried {
+        tracing::info!("the sign-in window crashed; opening it once more");
+        tries.crash_retried = true;
+        tries.relaunched = true;
+        return Ok(Signed::Fresh);
+      }
+      if self.core.env.flatpak && paths::flatpak_updated() {
+        tracing::warn!("the Flatpak or its runtime was updated since GP Client started");
+        self
+          .core
+          .app
+          .send_if_modified(|s| !std::mem::replace(&mut s.system.updated_while_running, true));
+      }
+    }
     match run {
       Run::Cancelled => Err(DisconnectReason::User),
       Run::Abnormal(_) => Err(failed(
@@ -532,6 +550,16 @@ impl JobCtx {
         },
       }
     }
+  }
+}
+
+/// The helper's last stderr lines when the sign-in window crashed: the helper ended without a result, or its web
+/// process did.
+fn crash(run: &Run) -> Option<&[String]> {
+  match run {
+    Run::Abnormal(stderr) => Some(stderr),
+    Run::Result(SsoResult::Failed { failure }, stderr) if failure.kind == FailureKind::SignInCrashed => Some(stderr),
+    _ => None,
   }
 }
 

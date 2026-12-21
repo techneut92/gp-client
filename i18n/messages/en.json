@@ -36,6 +36,7 @@
   "err_saml_rejected": "The identity provider did not complete the sign-in",
   "err_saved_sign_in_rejected": "The saved sign-in is no longer valid. Sign in again.",
   "err_sign_in_crashed": "The sign-in window could not be displayed",
+  "err_sign_in_crashed_updated": "The sign-in window could not be displayed. Restart GP Client to finish its update.",
   "err_sign_in_load_failed": "The sign-in page could not be loaded",
   "err_sign_in_timed_out": "Browser sign-in timed out",
   "err_token_error": "The smart card could not be read",
