@@ -168,6 +168,7 @@ impl Machine {
       Ok(data) => Action::Finish(Box::new(SsoResult::Success {
         data,
         origins: self.origins.clone(),
+        session_cookies: Vec::new(),
       })),
       Err(ParseError::NotFound) => match stage {
         Stage::Partial => Action::None,

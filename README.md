@@ -195,8 +195,11 @@ in a `target/release/` build. A package must keep that layout.
 
 The website data of the sign-in window, such as the identity provider's
 cookies, stays in the same place as in 1.6, so a session you kept signs in
-without a window right after the upgrade. Forget sign-in in the identity
-editor removes what the sites of that identity kept.
+without a window right after the upgrade. Session cookies, which have no
+expiry date, are not written there: GP Client keeps them in memory per identity
+until it quits, so a new connect does not ask for the sign-in again while the
+identity provider's session lasts. Forget sign-in in the identity editor
+removes what the sites of that identity kept, in both places.
 
 `gp-client-sso --version` prints its version with the GTK and WebKitGTK it
 runs on.

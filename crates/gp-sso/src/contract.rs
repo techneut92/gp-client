@@ -36,6 +36,32 @@ pub struct SsoRequest {
   pub ca_files: Vec<PathBuf>,
   pub lang: String,
   pub strings: SsoStrings,
+  /// The session cookies an earlier sign-in returned.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub session_cookies: Vec<SessionCookie>,
+}
+
+/// A cookie without an expiry date. The cookie file does not keep these, so the GUI holds them in memory for the next
+/// sign-in: an identity provider then recognises the user for as long as the GUI runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionCookie {
+  pub name: String,
+  pub value: Secret,
+  /// With a leading dot when the cookie is valid for subdomains too.
+  pub domain: String,
+  pub path: String,
+  pub secure: bool,
+  pub http_only: bool,
+  pub same_site: SameSite,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SameSite {
+  None,
+  Lax,
+  Strict,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +100,9 @@ pub enum SsoResult {
   Success {
     data: SsoData,
     origins: Vec<String>,
+    /// Every session cookie the window holds, for the next sign-in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    session_cookies: Vec<SessionCookie>,
   },
   Cancelled,
   /// `saml-auth-status` was not 1 and the user chose Cancel.
@@ -147,6 +176,7 @@ impl fmt::Debug for SsoRequest {
       .field("ca_files", &self.ca_files)
       .field("lang", &self.lang)
       .field("strings", &self.strings)
+      .field("session_cookies", &self.session_cookies.len())
       .finish()
   }
 }

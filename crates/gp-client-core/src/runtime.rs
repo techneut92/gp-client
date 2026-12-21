@@ -2,10 +2,12 @@
 //! [`AppSnapshot`]. One router task hands each [`Command`] to the store, the session actor or the system
 //! task. Argon2, the keyring and file I/O run in `spawn_blocking`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use anyhow::Context as _;
+use gp_sso::contract::SessionCookie;
 use tokio::sync::{broadcast, mpsc, watch};
 use zeroize::Zeroizing;
 
@@ -114,6 +116,9 @@ pub(crate) struct CoreState {
   config: Mutex<ConfigStore>,
   /// The backend's `VpncScripts()` list, once known; `None` flags no script.
   allowed_vpnc_scripts: Mutex<Option<Vec<String>>>,
+  /// The identity provider's session cookies per identity, kept while the app runs and never written to disk: the
+  /// sign-in helper ends after each sign-in, and its cookie file only keeps cookies with an expiry date.
+  session_cookies: Mutex<HashMap<String, Vec<SessionCookie>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -156,6 +161,18 @@ impl CoreState {
     tokio::task::spawn_blocking(move || op(&state))
       .await
       .expect("blocking operation panicked")
+  }
+
+  pub(crate) fn session_cookies(&self, identity: &str) -> Vec<SessionCookie> {
+    lock(&self.session_cookies).get(identity).cloned().unwrap_or_default()
+  }
+
+  pub(crate) fn keep_session_cookies(&self, identity: &str, cookies: Vec<SessionCookie>) {
+    lock(&self.session_cookies).insert(identity.to_owned(), cookies);
+  }
+
+  pub(crate) fn drop_session_cookies(&self, identity: &str) {
+    lock(&self.session_cookies).remove(identity);
   }
 
   pub(crate) fn config(&self) -> Config {
@@ -269,6 +286,7 @@ pub(crate) fn build(options: CoreOptions, env: Env, runtime: &tokio::runtime::Ha
     vault: Arc::new(tokio::sync::Mutex::new(vault)),
     config: Mutex::new(config),
     allowed_vpnc_scripts: Mutex::new(None),
+    session_cookies: Mutex::default(),
   });
 
   let (commands, commands_rx) = mpsc::unbounded_channel();
@@ -393,6 +411,7 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
         let result = state
           .vault_op(|vault, state| {
             vault.reset()?;
+            lock(&state.session_cookies).clear();
             state.env.pins.clear();
             state.update_selection(|selected| *selected = None);
             probe_keyring(state);
@@ -413,6 +432,7 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
           .vault_op(move |vault, state| {
             let name = identity.name.clone();
             vault.save_identity(previous_name.as_deref(), *identity)?;
+            state.drop_session_cookies(previous_name.as_deref().unwrap_or(&name));
             if let Some(previous) = previous_name {
               follow_selection(state, &previous, Some(name));
             }
@@ -425,6 +445,7 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
         let result = state
           .vault_op(move |vault, state| {
             vault.delete_identity(&name)?;
+            state.drop_session_cookies(&name);
             follow_selection(state, &name, None);
             Ok(())
           })
@@ -433,8 +454,9 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
       }
       StoreCommand::ForgetSignIn { name, reply } => {
         let result = state
-          .vault_op(move |vault, _| {
+          .vault_op(move |vault, state| {
             vault.identity(&name)?;
+            state.drop_session_cookies(&name);
             vault
               .modify(&name, |identity| {
                 identity.saved_sign_in = None;

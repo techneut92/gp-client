@@ -97,6 +97,13 @@ fn debug_never_shows_a_secret() {
   let result = SsoResult::Success {
     data,
     origins: Vec::new(),
+    session_cookies: vec![
+      serde_json::from_value(json!({
+        "name": "idp_session", "value": "cookie-ABCDEF", "domain": "idp.example.com", "path": "/", "secure": true,
+        "httpOnly": true, "sameSite": "none"
+      }))
+      .unwrap(),
+    ],
   };
   assert_clean("SsoResult", &format!("{result:?}"));
   let request: SsoRequest = serde_json::from_value(json!({

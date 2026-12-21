@@ -273,6 +273,7 @@ pub(crate) fn outcome(url: &str) -> Option<SsoResult> {
     Ok(data) => Some(SsoResult::Success {
       data,
       origins: Vec::new(),
+      session_cookies: Vec::new(),
     }),
     Err(ParseError::Rejected(status)) => Some(SsoResult::Rejected {
       status,

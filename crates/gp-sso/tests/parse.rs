@@ -626,10 +626,12 @@ fn largest_accepted_result_fits_the_result_line() {
     SsoResult::Success {
       data: header_data,
       origins: Vec::new(),
+      session_cookies: Vec::new(),
     },
     SsoResult::Success {
       data: cas,
       origins: Vec::new(),
+      session_cookies: Vec::new(),
     },
     SsoResult::Rejected {
       status,
@@ -694,7 +696,8 @@ fn errors_and_debug_never_show_values() {
     "{:?}",
     SsoResult::Success {
       data: cas,
-      origins: vec![]
+      origins: vec![],
+      session_cookies: vec![],
     }
   );
   assert!(

@@ -412,6 +412,16 @@ impl JobCtx {
     if identity.sso_forget_pending {
       forget.extend(identity.sso_origins.iter().cloned());
     }
+    if !forget.is_empty() {
+      self.core.drop_session_cookies(&identity.name);
+    }
+    // A sign-in that ignores certificate errors keeps nothing and gets nothing of one that checks them.
+    let keeps_cookies = !identity.ignore_tls_errors;
+    let session_cookies = if keeps_cookies {
+      self.core.session_cookies(&identity.name)
+    } else {
+      Vec::new()
+    };
     let request = sso::request(Launch {
       identity,
       server,
@@ -419,6 +429,7 @@ impl JobCtx {
       prompt,
       attempt: tries.attempt(),
       forget_origins: forget,
+      session_cookies,
       data_dir: &data_dir,
       flatpak: self.core.env.flatpak,
       texts,
@@ -440,8 +451,18 @@ impl JobCtx {
         .send_if_modified(|s| s.system.sso_helper_exit.replace(code) != Some(code));
     }
     Ok(match ended {
-      Ended::Result(result, stderr) => {
+      Ended::Result(mut result, stderr) => {
         self.forgotten(identity, &result, tries).await;
+        match &mut result {
+          SsoResult::Success { session_cookies, .. } if keeps_cookies => {
+            self
+              .core
+              .keep_session_cookies(&identity.name, std::mem::take(session_cookies));
+          }
+          // The next sign-in must be able to use another account.
+          SsoResult::Rejected { .. } => self.core.drop_session_cookies(&identity.name),
+          _ => {}
+        }
         Run::Result(result, stderr)
       }
       Ended::Abnormal(stderr) => Run::Abnormal(stderr),

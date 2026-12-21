@@ -1825,6 +1825,79 @@ fn s12c_forget_survives_a_crashed_launch() {
   );
 }
 
+/// Disconnect and connect again needs no new sign-in: the identity provider's session cookies go to the next sign-in
+/// of the same identity, and only from memory. Forget sign-in and a rejected sign-in end that.
+#[test]
+fn s12h_session_cookies_reach_the_next_sign_in() {
+  const COOKIE: &str = r#"{"name":"idp_session","value":"session-SENTINEL","domain":"idp.example.com","path":"/","secure":true,"httpOnly":true,"sameSite":"none"}"#;
+  let signed_in = format!(
+    r#"[{{"result":{{"result":"success","data":{{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"}},"origins":["https://idp.example.com"],"sessionCookies":[{COOKIE}]}}}}]"#
+  );
+  let rejected = r#"[{"result":{"result":"rejected","status":"-1","origins":["https://idp.example.com"]}}]"#;
+  let script = [&signed_in, &signed_in, &signed_in, &signed_in, rejected, &signed_in].join("\n") + "\n";
+  isolated_with(
+    "s12h_session_cookies_reach_the_next_sign_in",
+    Setup {
+      sso_script: Some(&script),
+      ..Setup::default()
+    },
+    || async {
+      let sign_in = || [expect("Probe"), saml_prompt("saml-request-SENTINEL")];
+      let connected = |n: u64| {
+        [
+          expect("ConnectAuth"),
+          reply(json!(n), 0),
+          emit(n, connected_state(session_info(), "interactive")),
+          user_disconnect(n),
+        ]
+      };
+      let mut scenario = Vec::new();
+      for n in 1..=4 {
+        scenario.extend(sign_in());
+        scenario.extend(connected(n));
+      }
+      scenario.extend(sign_in());
+      scenario.extend(sign_in());
+      scenario.extend(connected(5));
+      let mut s = Session::start_text(&scenario.join("\n")).await;
+      s.save(identity(AuthMethod::Saml)).await;
+      for run in 1..=4 {
+        if run == 3 {
+          s.core.forget_sign_in(NAME).await.unwrap().unwrap();
+        }
+        s.connect_and_wait().await;
+        s.disconnect_and_wait().await;
+      }
+      s.core.connect(NAME);
+      s.ended(
+        "ended = samlRejected",
+        failed(FailureKind::SamlRejected { status: "-1".into() }),
+      )
+      .await;
+      s.connect_and_wait().await;
+      s.disconnect_and_wait().await;
+
+      let cookie: serde_json::Value = serde_json::from_str(COOKIE).unwrap();
+      let handed_over: Vec<_> = sso_starts()
+        .iter()
+        .map(|launch| match launch {
+          SsoRecord::Start {
+            request: Some(request), ..
+          } => request.get("sessionCookies").cloned().unwrap_or(json!([])),
+          other => panic!("{other:?}"),
+        })
+        .collect();
+      let (none, kept) = (json!([]), json!([cookie]));
+      assert_eq!(
+        handed_over,
+        [&none, &kept, &none, &kept, &kept, &none].map(Clone::clone),
+        "first, again, after forget sign-in, again, rejected, after the rejection"
+      );
+      s.finish().await;
+    },
+  );
+}
+
 /// What WebKit's web process writes when its DMA-BUF renderer gets no GBM buffer: the window stays blank.
 const GBM_LINE: &str = "(WebKitWebProcess:42): Failed to create GBM buffer of size 280x404: Invalid argument";
 const SIGNED_IN: &str = r#"[{"sleepMs":100},{"result":{"result":"success","data":{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"},"origins":["https://idp.example.com"]}}]"#;

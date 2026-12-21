@@ -4,16 +4,16 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gp_protocol::{CertificateReason, FailureKind, SamlMethod};
+use gp_protocol::{CertificateReason, FailureKind, SamlMethod, Secret};
 use gp_sso::ParseError;
-use gp_sso::contract::{SsoData, SsoRequest, SsoResult, SsoStrings};
+use gp_sso::contract::{MAX_RESULT_LEN, SameSite, SessionCookie, SsoData, SsoRequest, SsoResult, SsoStrings};
 use gtk::{gio, glib, pango};
 use gtk4 as gtk;
 use webkit6::prelude::*;
 use webkit6::{
   AuthenticationRequest, AuthenticationScheme, CookiePersistentStorage, LoadEvent, NavigationPolicyDecision,
   NetworkError, NetworkSession, PolicyDecisionType, PolicyError, TLSErrorsPolicy, URIRequest, WebContext, WebView,
-  WebsiteData, WebsiteDataTypes,
+  WebsiteData, WebsiteDataTypes, soup,
 };
 
 use crate::end::{self, failed, note};
@@ -28,6 +28,8 @@ const SETTLE: Duration = Duration::from_millis(1000);
 const REVEAL_CAP: Duration = Duration::from_secs(10);
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 const FIRST_LOAD_BOUND: Duration = Duration::from_secs(30);
+/// How long a completed sign-in waits for its session cookies, which are only a convenience for the next one.
+const COOKIES_BOUND: Duration = Duration::from_secs(1);
 const PAGE_SCRIPT: &str = "document.documentElement.outerHTML";
 const SCRIPT_WORLD: &str = "gp-client-sso";
 const OKTA_SCHEME: &str = "com-okta-authenticator";
@@ -82,6 +84,8 @@ struct Flow {
   settle: Cell<u64>,
   /// The latest main-frame request, redirects included: the load in flight, or the one that brought the page.
   requested: RefCell<Option<String>>,
+  /// The completed sign-in while its session cookies are read; whatever ends the helper meanwhile reports it.
+  completed: RefCell<Option<SsoResult>>,
 }
 
 impl Flow {
@@ -140,6 +144,7 @@ impl Flow {
       generation: Cell::new(0),
       settle: Cell::new(0),
       requested: RefCell::default(),
+      completed: RefCell::default(),
     });
     flow.connect();
     flow.render();
@@ -160,11 +165,68 @@ impl Flow {
     if request.attempt > 1 {
       self.present("a relaunch starts visible", false);
     }
-    self.forget_then_load();
+    let flow = Rc::clone(self);
+    glib::spawn_future_local(async move {
+      flow.restore_session_cookies().await;
+      flow.forget_then_load();
+    });
+  }
+
+  /// Gives the page the session cookies of an earlier sign-in. A run that ignores certificate errors gets none.
+  async fn restore_session_cookies(&self) {
+    let cookies = &self.request.session_cookies;
+    if cookies.is_empty() || self.session.is_ephemeral() {
+      return;
+    }
+    let Some(manager) = self.session.cookie_manager() else {
+      return;
+    };
+    let mut restored = 0;
+    for cookie in cookies {
+      match manager.add_cookie_future(&soup_cookie(cookie)).await {
+        Ok(()) => restored += 1,
+        Err(err) => note!("a session cookie could not be restored: {err}"),
+      }
+    }
+    note!("{restored} session cookies restored");
+  }
+
+  /// Ends with `result`, a completed sign-in with the session cookies the window holds by now.
+  fn complete(self: &Rc<Self>, result: SsoResult) {
+    self.completed.replace(Some(result));
+    let manager = self.session.cookie_manager().filter(|_| !self.session.is_ephemeral());
+    let Some(manager) = manager else {
+      self.end(SsoResult::Cancelled)
+    };
+    let flow = Rc::clone(self);
+    glib::timeout_add_local_once(COOKIES_BOUND, move || {
+      note!("the session cookies were not read in time");
+      flow.end(SsoResult::Cancelled);
+    });
+    let flow = Rc::clone(self);
+    manager.all_cookies(None::<&gio::Cancellable>, move |cookies| {
+      match cookies {
+        Ok(cookies) => {
+          if let Some(result) = flow.completed.borrow_mut().as_mut() {
+            add_session_cookies(result, cookies.into_iter().filter_map(session_cookie).collect());
+          }
+        }
+        Err(err) => note!("the session cookies could not be read: {err}"),
+      }
+      flow.end(SsoResult::Cancelled);
+    });
+  }
+
+  /// Ends the helper with the completed sign-in if there is one, `otherwise` with the given result.
+  fn end(&self, otherwise: SsoResult) -> ! {
+    end::finish(self.completed.take().unwrap_or(otherwise))
   }
 
   fn connect(self: &Rc<Self>) {
-    self.window.connect_close_request(|_| end::finish(SsoResult::Cancelled));
+    let flow = Rc::clone(self);
+    self
+      .window
+      .connect_close_request(move |_| flow.end(SsoResult::Cancelled));
     let flow = Rc::clone(self);
     self
       .row
@@ -228,9 +290,10 @@ impl Flow {
       .connect_load_failed_with_tls_errors(move |_, failing, certificate, errors| {
         flow.tls_failed(failing, certificate, errors)
       });
-    self.web.connect_web_process_terminated(|web, reason| {
+    let flow = Rc::clone(self);
+    self.web.connect_web_process_terminated(move |web, reason| {
       let server = web.uri().and_then(|current| uri::server(&current));
-      end::finish(failed(
+      flow.end(failed(
         FailureKind::SignInCrashed,
         format!("the web process ended: {reason:?}"),
         server,
@@ -566,6 +629,9 @@ impl Flow {
   }
 
   fn apply(self: &Rc<Self>, action: Action) {
+    if self.completed.borrow().is_some() {
+      return;
+    }
     match action {
       Action::None => {}
       Action::Render => self.render(),
@@ -596,7 +662,8 @@ impl Flow {
         self.render();
         self.load_request();
       }
-      Action::Finish(result) => end::finish(*result),
+      Action::Finish(result) if matches!(*result, SsoResult::Success { .. }) => self.complete(*result),
+      Action::Finish(result) => self.end(*result),
     }
   }
 
@@ -640,7 +707,7 @@ impl Flow {
   /// Shows the hidden window. A shown one is raised again only for a decision (`raise`), not for a settled page.
   fn present(&self, why: &str, raise: bool) {
     let shown = self.window.is_visible();
-    if shown && !raise {
+    if self.completed.borrow().is_some() || shown && !raise {
       return;
     }
     if !shown {
@@ -792,6 +859,56 @@ fn stored_session(request: &SsoRequest) -> NetworkSession {
     cookies.set_persistent_storage(jar.to_str().unwrap_or_default(), CookiePersistentStorage::Text);
   }
   session
+}
+
+/// The cookie for the GUI when it has no expiry date; the cookie file keeps the others.
+fn session_cookie(mut cookie: soup::Cookie) -> Option<SessionCookie> {
+  if cookie.expires().is_some() {
+    return None;
+  }
+  Some(SessionCookie {
+    name: cookie.name()?.into(),
+    value: Secret::new(cookie.value()?),
+    domain: cookie.domain()?.into(),
+    path: cookie.path()?.into(),
+    secure: cookie.is_secure(),
+    http_only: cookie.is_http_only(),
+    same_site: match cookie.same_site_policy() {
+      soup::SameSitePolicy::Strict => SameSite::Strict,
+      soup::SameSitePolicy::Lax => SameSite::Lax,
+      _ => SameSite::None,
+    },
+  })
+}
+
+fn soup_cookie(cookie: &SessionCookie) -> soup::Cookie {
+  let mut restored = soup::Cookie::new(&cookie.name, cookie.value.expose(), &cookie.domain, &cookie.path, -1);
+  restored.set_secure(cookie.secure);
+  restored.set_http_only(cookie.http_only);
+  restored.set_same_site_policy(match cookie.same_site {
+    SameSite::Strict => soup::SameSitePolicy::Strict,
+    SameSite::Lax => soup::SameSitePolicy::Lax,
+    SameSite::None => soup::SameSitePolicy::None,
+  });
+  restored
+}
+
+/// Adds the cookies to a success, unless its line would then be longer than the GUI reads.
+fn add_session_cookies(result: &mut SsoResult, cookies: Vec<SessionCookie>) {
+  let SsoResult::Success { session_cookies, .. } = result else {
+    return;
+  };
+  *session_cookies = cookies;
+  let fits = serde_json::to_vec(result).is_ok_and(|line| line.len() < MAX_RESULT_LEN);
+  if let SsoResult::Success { session_cookies, .. } = result
+    && !fits
+  {
+    note!(
+      "{} session cookies are too long to keep for the next sign-in",
+      session_cookies.len()
+    );
+    session_cookies.clear();
+  }
 }
 
 const fn reason_text(strings: &SsoStrings, reason: CertificateReason) -> &String {
