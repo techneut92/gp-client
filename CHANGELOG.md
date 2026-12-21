@@ -11,7 +11,7 @@ versions **independently** of the backend (which the GUI updates from the
 [GlobalProtect-openconnect-dw](https://github.com/techneut92/GlobalProtect-openconnect-dw)
 fork).
 
-## [Unreleased]
+## [2.0.1] - 2026-12-21
 
 ### Fixed
 - **A sign-in window that crashes no longer ends the connect at once.** GP
