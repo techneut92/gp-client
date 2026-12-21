@@ -42,6 +42,16 @@ pub fn is_flatpak() -> bool {
   *FLATPAK.get_or_init(|| Path::new("/.flatpak-info").exists())
 }
 
+/// Whether the app or its runtime was replaced since this instance started: Flatpak marks the deployment it runs
+/// from, which it keeps until the last instance ends.
+pub fn flatpak_updated() -> bool {
+  marked_updated(&[Path::new("/app"), Path::new("/usr")])
+}
+
+fn marked_updated(deployments: &[&Path]) -> bool {
+  deployments.iter().any(|root| root.join(".updated").exists())
+}
+
 /// `<exe dir>/../libexec/gp-client/gp-client-sso` in an installed layout (`/usr` and `/app` alike),
 /// else `gp-client-sso` next to the executable, as in a `target/<profile>/` dev build.
 pub fn helper_binary() -> PathBuf {
@@ -143,6 +153,17 @@ mod tests {
   use std::os::unix::fs::PermissionsExt;
 
   use super::*;
+
+  #[test]
+  fn an_updated_deployment_is_recognised_by_its_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, runtime) = (dir.path().join("app"), dir.path().join("usr"));
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&runtime).unwrap();
+    assert!(!marked_updated(&[&app, &runtime]));
+    std::fs::write(runtime.join(".updated"), "").unwrap();
+    assert!(marked_updated(&[&app, &runtime]));
+  }
 
   #[test]
   fn atomic_write_replaces_the_file_with_the_mode_and_leaves_no_temp() {

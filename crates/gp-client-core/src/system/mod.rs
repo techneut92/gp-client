@@ -52,6 +52,9 @@ pub struct SystemInfo {
   pub running_as: Option<RunningAs>,
   /// The sign-in helper's last exit code, written by the session.
   pub sso_helper_exit: Option<i32>,
+  /// The sign-in window keeps crashing and the Flatpak or its runtime was updated since the app started, so a
+  /// restart may help. Written by the session.
+  pub updated_while_running: bool,
 }
 
 impl Default for SystemInfo {
@@ -64,6 +67,7 @@ impl Default for SystemInfo {
       os_name: None,
       running_as: None,
       sso_helper_exit: None,
+      updated_while_running: false,
     }
   }
 }

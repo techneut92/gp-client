@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use gp_client_core::Sent;
 use gp_client_core::identity::AuthMethod;
-use gp_client_core::protocol::{ConnectedInfo, Gateway, SignInUse, TunnelConfiguration, TunnelTransport};
+use gp_client_core::protocol::{
+  ConnectedInfo, DisconnectReason, Failure, FailureKind, Gateway, SignInUse, TunnelConfiguration, TunnelTransport,
+};
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, IdentitySummary, Phase};
 use gp_client_core::system::{BackendGate, InstallOutcome};
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
@@ -169,6 +171,37 @@ fn text(vcx: &mut VisualTestContext, secret: Secret) -> (String, String) {
     let kept = secret.typed(&view.store.read(cx).ui.typed).to_string();
     (shown, kept)
   })
+}
+
+/// Only a sign-in window that crashed in an app updated meanwhile offers a restart instead of another try.
+#[gpui_kit::test]
+fn a_crashed_sign_in_after_an_update_offers_a_restart(cx: &mut TestAppContext) {
+  let ended = |kind| ConnSnapshot {
+    seq: 1,
+    identity: Some("Work".into()),
+    ended: Some(DisconnectReason::Failed {
+      failure: Failure {
+        kind,
+        detail: String::new(),
+        server: None,
+      },
+    }),
+    ..ConnSnapshot::default()
+  };
+  let (mut core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
+  for (updated, kind, command) in [
+    (true, FailureKind::SignInCrashed, "restart"),
+    (false, FailureKind::SignInCrashed, "connect"),
+    (true, FailureKind::Network, "connect"),
+  ] {
+    let case = format!("{kind:?}, updated: {updated}");
+    core.app.send_modify(|app| app.system.updated_while_running = updated);
+    core.conn.send_replace(ended(kind));
+    draw(&mut vcx);
+    sent(&mut core.sent);
+    click(&mut vcx, "button-action");
+    assert_eq!(sent(&mut core.sent), [command], "{case}");
+  }
 }
 
 #[gpui_kit::test]

@@ -11,6 +11,16 @@ versions **independently** of the backend (which the GUI updates from the
 [GlobalProtect-openconnect-dw](https://github.com/techneut92/GlobalProtect-openconnect-dw)
 fork).
 
+## [Unreleased]
+
+### Fixed
+- **A sign-in window that crashes no longer ends the connect at once.** GP
+  Client opens it once more by itself. When it crashes again and the Flatpak
+  or its runtime was updated since GP Client started, the main window offers a
+  restart. The last lines the window wrote before the crash are now in the
+  log, without addresses, callbacks and other long values that could hold
+  sign-in data ([#40](https://github.com/techneut92/gp-client/issues/40)).
+
 ## [2.0.0] - 2026-12-11
 
 ### Added
