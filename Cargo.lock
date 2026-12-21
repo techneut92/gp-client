@@ -2675,7 +2675,7 @@ dependencies = [
 
 [[package]]
 name = "gp-client"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
@@ -2703,7 +2703,7 @@ dependencies = [
 
 [[package]]
 name = "gp-client-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2733,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "gp-client-sso"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "gp-protocol",
  "gp-sso",
@@ -2753,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "gp-mock-service"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "futures",
  "gp-protocol",
@@ -2779,7 +2779,7 @@ dependencies = [
 
 [[package]]
 name = "gp-sso"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "base64 0.23.1",
  "gp-protocol",

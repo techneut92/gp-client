@@ -3,7 +3,7 @@
 
 Name:           gp-client
 # packaging/rpm/srpm.sh sets prerelease for an rc tag: 2.0.0~rc.1 sorts before 2.0.0.
-Version:        2.0.0%{?prerelease:~%{prerelease}}
+Version:        2.0.1%{?prerelease:~%{prerelease}}
 Release:        1%{?dist}
 Summary:        GlobalProtect-compatible VPN client
 
@@ -86,6 +86,11 @@ test "$(%{buildroot}%{_bindir}/gp-client --version)" = "gp-client $(sed -n 's/^v
 %{_datadir}/icons/hicolor/256x256/apps/io.github.techneut92.GPClient.png
 
 %changelog
+* Mon Dec 21 2026 Dylan Westra <dylanwestra@gmail.com> - 2.0.1-1
+- Connecting again no longer asks for the full sign-in: the identity
+  provider's session cookies last until the app quits, as in 1.6.1.
+- A sign-in window that crashes opens once more by itself, and the log says why.
+
 * Fri Dec 11 2026 Dylan Westra <dylanwestra@gmail.com> - 2.0.0-1
 - GP Client 2.0: rebuilt in Rust on GPUI with the look of 1.6.1, and the
   sign-in window in a separate helper, /usr/libexec/gp-client/gp-client-sso.
