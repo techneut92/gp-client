@@ -51,11 +51,16 @@ pub fn finish(result: SsoResult) -> ! {
   claim();
   let code = result.exit_code();
   match &result {
-    SsoResult::Success { data, origins } => {
+    SsoResult::Success {
+      data,
+      origins,
+      session_cookies,
+    } => {
       note!(
-        "result success from the {:?}, {} origins (exit {code})",
+        "result success from the {:?}, {} origins, {} session cookies (exit {code})",
         data.source,
-        origins.len()
+        origins.len(),
+        session_cookies.len()
       );
     }
     SsoResult::Cancelled => note!("result cancelled (exit {code})"),

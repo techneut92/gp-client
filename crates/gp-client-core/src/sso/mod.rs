@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock};
 
 pub use gp_sso::contract::SsoStrings;
-use gp_sso::contract::{CONTRACT_VERSION, RetryReason, SsoData, SsoRequest, SsoResult, UserAgent};
+use gp_sso::contract::{CONTRACT_VERSION, RetryReason, SessionCookie, SsoData, SsoRequest, SsoResult, UserAgent};
 
 use crate::config::SsoGraphics;
 use crate::identity::Identity;
@@ -90,7 +90,7 @@ pub(crate) enum Next {
 /// The only place a sign-in result becomes the attempt's next step (design 2.8 step 7).
 pub(crate) fn finish(result: SsoResult) -> Next {
   match result {
-    SsoResult::Success { data, origins } => Next::Continue {
+    SsoResult::Success { data, origins, .. } => Next::Continue {
       credential: credential(data),
       origins,
     },
@@ -273,6 +273,7 @@ pub(crate) struct Launch<'a> {
   pub prompt: &'a Prompt,
   pub attempt: u8,
   pub forget_origins: Vec<String>,
+  pub session_cookies: Vec<SessionCookie>,
   pub data_dir: &'a Path,
   pub flatpak: bool,
   pub texts: Texts,
@@ -294,6 +295,7 @@ pub(crate) fn request(launch: Launch<'_>) -> SsoRequest {
     ca_files: ca_files(launch.flatpak),
     lang: launch.texts.lang,
     strings: launch.texts.strings,
+    session_cookies: launch.session_cookies,
   }
 }
 
@@ -338,7 +340,8 @@ mod tests {
     assert_eq!(
       finish(SsoResult::Success {
         data,
-        origins: origins.clone()
+        origins: origins.clone(),
+        session_cookies: Vec::new(),
       }),
       Next::Continue {
         credential: AuthCredential::Saml {

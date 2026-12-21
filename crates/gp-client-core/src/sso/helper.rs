@@ -374,6 +374,7 @@ mod tests {
       cache_dir: "/nonexistent".into(),
       ca_files: Vec::new(),
       lang: "en".into(),
+      session_cookies: Vec::new(),
       strings: SsoStrings {
         window_title: text(),
         address_loading: text(),

@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use gp_protocol::{CertificateReason, Failure, FailureKind, SamlMethod, Secret};
-use gp_sso::contract::{CompletionSource, MAX_REQUEST_LEN, RetryReason, SsoResult};
+use gp_sso::contract::{CompletionSource, MAX_REQUEST_LEN, RetryReason, SameSite, SessionCookie, SsoResult};
 use gtk4::glib;
 
 use support::desktop::{Backend, Desktop, Key, WmRequest, backends};
@@ -69,12 +69,19 @@ fn cookie_gated(
 
 fn success(ended: &Ended, source: CompletionSource) -> Vec<String> {
   match ended.result() {
-    SsoResult::Success { data, origins } => {
+    SsoResult::Success { data, origins, .. } => {
       assert_eq!(data.username, "tester");
       assert_eq!(data.prelogin_cookie.as_ref().map(Secret::expose), Some("cookie-ABCDEF"));
       assert_eq!(data.source, source, "{}", ended.stderr);
       origins
     }
+    other => panic!("not a success: {other:?}\n{}", ended.stderr),
+  }
+}
+
+fn session_cookies(ended: &Ended) -> Vec<SessionCookie> {
+  match ended.result() {
+    SsoResult::Success { session_cookies, .. } => session_cookies,
     other => panic!("not a success: {other:?}\n{}", ended.stderr),
   }
 }
@@ -714,26 +721,45 @@ fn web_process_crash_is_reported_and_the_web_process_is_sandboxed() {
   }
 }
 
-/// Case 16 with a cookie that ends with the browser session: the cookie file keeps only cookies that expire, so this
-/// one lasts one run.
+/// Case 16 with a cookie that ends with the browser session: the cookie file does not keep it, so it reaches the next
+/// run only through the result and the next request, as GP Client passes it on.
 #[test]
-fn session_only_cookies_last_one_run() {
+fn session_only_cookies_reach_the_next_run_through_the_result() {
   let _gui = gui();
   for backend in backends() {
     let desktop = Desktop::new(backend);
     let data = desktop.dir("data");
     let server = Server::http(LOCAL, cookie_gated("idp_session", "session-1", SESSION_ONLY));
-    for run_number in 1..=2 {
-      let (ended, mapped) = run(&desktop, &server, &data);
+    let signed_in = |cookies: Vec<SessionCookie>| {
+      let mut request = request(SamlMethod::Redirect, server.url("/saml"), &data);
+      request.session_cookies = cookies;
+      let mut helper = Helper::start(&desktop, &request);
+      let ended = helper.wait(LONG);
       success(&ended, CompletionSource::Callback);
-      assert!(
-        mapped,
-        "{backend:?}: run {run_number} signed in silently\n{}",
-        ended.stderr
-      );
-    }
+      assert!(!ended.stderr.contains("session-1"), "{}", ended.stderr);
+      (session_cookies(&ended), helper.mapped(&desktop), ended.stderr)
+    };
+
+    let (cookies, mapped, _) = signed_in(Vec::new());
+    assert!(mapped, "{backend:?}: the first run signed in silently");
+    assert_eq!(cookies.len(), 1, "{cookies:?}");
+    let cookie = &cookies[0];
+    assert_eq!(
+      (cookie.name.as_str(), cookie.value.expose(), cookie.domain.clone()),
+      ("idp_session", "session-1", LOCAL.to_string())
+    );
+    assert!(cookie.http_only && !cookie.secure, "{cookie:?}");
     let jar = std::fs::read_to_string(data.join("cookies")).unwrap_or_default();
     assert!(!jar.contains("\tidp_session\t"), "{jar}");
+
+    let (again, mapped, stderr) = signed_in(cookies.clone());
+    assert!(!mapped, "{backend:?}: the session cookie was not used\n{stderr}");
+    assert_eq!(again, cookies, "{backend:?}: the cookie is handed on unchanged");
+    let jar = std::fs::read_to_string(data.join("cookies")).unwrap_or_default();
+    assert!(!jar.contains("\tidp_session\t"), "{jar}");
+
+    let (_, mapped, _) = signed_in(Vec::new());
+    assert!(mapped, "{backend:?}: a run without the cookie signed in silently");
   }
 }
 
@@ -1096,12 +1122,29 @@ fn a_sign_in_that_ignores_certificate_errors_keeps_nothing() {
     page(&format!("<p>Signed in</p><!-- {STATUS_OK} -->"))
       .header("cache-control", "public, max-age=31536000")
       .header("set-cookie", format!("idp_session=bypassed; {LASTING}"))
+      .header("set-cookie", format!("idp_run=bypassed; {SESSION_ONLY}"))
   });
   let mut bypass = request(SamlMethod::Redirect, server.url("/saml"), &data);
   bypass.ignore_tls_errors = true;
+  bypass.session_cookies = vec![SessionCookie {
+    name: "from_a_checked_sign_in".into(),
+    value: "session-1".into(),
+    domain: LOCAL.to_string(),
+    path: "/".into(),
+    secure: false,
+    http_only: true,
+    same_site: SameSite::Lax,
+  }];
   let mut helper = Helper::start(&desktop, &bypass);
   let ended = helper.wait(LONG);
   success(&ended, CompletionSource::Body);
+  assert_eq!(session_cookies(&ended), [], "the result carries session cookies");
+  assert!(
+    server
+      .requests()
+      .iter()
+      .all(|req| req.cookie("from_a_checked_sign_in").is_none())
+  );
   let kept: Vec<_> = std::fs::read_dir(&data)
     .unwrap()
     .map(|entry| entry.unwrap().file_name())

@@ -20,6 +20,14 @@ fork).
   restart. The last lines the window wrote before the crash are now in the
   log, without addresses, callbacks and other long values that could hold
   sign-in data ([#40](https://github.com/techneut92/gp-client/issues/40)).
+- **Connecting again no longer asks for the full sign-in every time.** Since
+  2.0.0 each sign-in runs in a process of its own, and the identity provider's
+  session cookies ended with it. GP Client now keeps them in memory per
+  identity until it quits and hands them to the next sign-in window, as 1.6.1
+  did in effect. They are never written to disk or to the log. Forget sign-in,
+  saving or deleting the identity and a rejected sign-in drop them, and a
+  sign-in that ignores certificate errors neither gets nor returns them
+  ([#41](https://github.com/techneut92/gp-client/issues/41)).
 
 ## [2.0.0] - 2026-12-11
 

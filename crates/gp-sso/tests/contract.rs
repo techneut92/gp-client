@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use gp_protocol::{CertificateReason, Failure, FailureKind, SamlMethod, Secret};
 use gp_sso::contract::{
-  CONTRACT_VERSION, CompletionSource, RetryReason, SsoData, SsoRequest, SsoResult, SsoStrings, UserAgent,
+  CONTRACT_VERSION, CompletionSource, RetryReason, SameSite, SessionCookie, SsoData, SsoRequest, SsoResult, SsoStrings,
+  UserAgent,
 };
 use serde_json::{Value, json};
 
@@ -50,6 +51,19 @@ fn request() -> SsoRequest {
     ca_files: vec![PathBuf::from("/run/host/etc/pki/tls/certs/ca-bundle.crt")],
     lang: "nl".into(),
     strings: strings(),
+    session_cookies: vec![session_cookie()],
+  }
+}
+
+fn session_cookie() -> SessionCookie {
+  SessionCookie {
+    name: "idp_session".into(),
+    value: Secret::new("session-SENTINEL"),
+    domain: ".idp.example.com".into(),
+    path: "/".into(),
+    secure: true,
+    http_only: true,
+    same_site: SameSite::None,
   }
 }
 
@@ -83,6 +97,7 @@ fn exit_code_for_every_result() {
       SsoResult::Success {
         data: data(),
         origins: origins.clone(),
+        session_cookies: vec![],
       },
       0,
     ),
@@ -115,6 +130,7 @@ fn result_wire_shapes_round_trip() {
       SsoResult::Success {
         data: data(),
         origins: vec!["https://idp.example.com".into()],
+        session_cookies: vec![session_cookie()],
       },
       json!({
         "result": "success",
@@ -126,6 +142,15 @@ fn result_wire_shapes_round_trip() {
           "source": "headers",
         },
         "origins": ["https://idp.example.com"],
+        "sessionCookies": [{
+          "name": "idp_session",
+          "value": "session-SENTINEL",
+          "domain": ".idp.example.com",
+          "path": "/",
+          "secure": true,
+          "httpOnly": true,
+          "sameSite": "none",
+        }],
       }),
     ),
     (SsoResult::Cancelled, json!({ "result": "cancelled" })),
@@ -198,6 +223,7 @@ fn request_round_trips_in_camel_case() {
     "caFiles",
     "lang",
     "strings",
+    "sessionCookies",
   ];
   expected.sort_unstable();
   assert_eq!(keys, expected);
@@ -230,6 +256,17 @@ fn request_denies_unknown_fields_at_every_level() {
   }
 }
 
+/// A GUI or helper that knows no session cookies still understands the other.
+#[test]
+fn session_cookies_may_be_left_out() {
+  let mut wire = serde_json::to_value(request()).unwrap();
+  wire.as_object_mut().unwrap().remove("sessionCookies");
+  let request = serde_json::from_value::<SsoRequest>(wire).unwrap();
+  assert!(request.session_cookies.is_empty());
+  let line = serde_json::to_string(&request).unwrap();
+  assert!(!line.contains("sessionCookies"), "{line}");
+}
+
 #[test]
 fn request_without_a_projected_default() {
   let mut wire = serde_json::to_value(request()).unwrap();
@@ -243,6 +280,10 @@ fn request_without_a_projected_default() {
 #[test]
 fn debug_hides_the_saml_request_and_sign_in_data() {
   let debug = format!("{:?}", request());
+  assert!(
+    !debug.contains("SENTINEL") && debug.contains("session_cookies: 1"),
+    "{debug}"
+  );
   assert!(!debug.contains("SAMLRequest") && debug.contains(&format!("saml_request_len: {}", SAML_REQUEST.len())));
 
   const VALUES: [&str; 4] = [
@@ -262,7 +303,15 @@ fn debug_hides_the_saml_request_and_sign_in_data() {
      portal_userauthcookie: Some(Secret(16)), token: Some(Secret(19)), source: Body }";
   assert_eq!(format!("{data:?}"), expected);
 
-  let debug = format!("{:?}", SsoResult::Success { data, origins: vec![] });
+  let debug = format!(
+    "{:?}",
+    SsoResult::Success {
+      data,
+      origins: vec![],
+      session_cookies: vec![session_cookie()],
+    }
+  );
+  assert!(!debug.contains("SENTINEL"), "{debug}");
   assert!(debug.contains(expected), "{debug}");
   assert!(VALUES.iter().all(|value| !debug.contains(value)), "{debug}");
 }
