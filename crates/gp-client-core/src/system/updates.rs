@@ -23,7 +23,7 @@ const MAX_PAGES: usize = 5;
 
 /// A repository this app installs releases from; every URL of it derives from its slug.
 pub(crate) struct Repo {
-  slug: &'static str,
+  pub(super) slug: &'static str,
   /// Whether this app can use a release of it.
   usable: fn(&semver::Version) -> bool,
   /// The assets of a version that an update or install downloads beside `SHA256SUMS`.
@@ -37,7 +37,7 @@ pub(crate) const APP: Repo = Repo {
 };
 
 pub(crate) const BACKEND: Repo = Repo {
-  slug: "techneut92/GlobalProtect-openconnect-dw",
+  slug: "techneut92/GlobalProtect-Service",
   usable: speaks_protocol_6,
   assets: install::assets,
 };
@@ -438,7 +438,7 @@ mod tests {
     assert_eq!(APP.releases(), "https://github.com/techneut92/gp-client/releases");
     assert_eq!(
       BACKEND.download("1.7.2"),
-      "https://github.com/techneut92/GlobalProtect-openconnect-dw/releases/download/v1.7.2"
+      "https://github.com/techneut92/GlobalProtect-Service/releases/download/v1.7.2"
     );
   }
 
@@ -587,7 +587,7 @@ mod tests {
       updates.latest(&BACKEND, false, Instant::now()).await,
       Ok(Release {
         version: "1.9.3".into(),
-        url: "https://github.com/techneut92/GlobalProtect-openconnect-dw/releases/tag/v1.9.3".into(),
+        url: "https://github.com/techneut92/GlobalProtect-Service/releases/tag/v1.9.3".into(),
       })
     );
 
@@ -625,7 +625,7 @@ mod tests {
       updates.latest(&BACKEND, false, Instant::now()).await,
       Ok(Release {
         version: "1.9.4".into(),
-        url: "https://github.com/techneut92/GlobalProtect-openconnect-dw/releases/tag/v1.9.4".into(),
+        url: "https://github.com/techneut92/GlobalProtect-Service/releases/tag/v1.9.4".into(),
       })
     );
     assert_eq!(server.hits(), 2);

@@ -432,7 +432,7 @@ mod tests {
 
   #[test]
   fn the_manual_steps_come_from_the_table() {
-    let base = "https://github.com/techneut92/GlobalProtect-openconnect-dw/releases/download/v1.7.2";
+    let base = "https://github.com/techneut92/GlobalProtect-Service/releases/download/v1.7.2";
     let rpm = format!("globalprotect-openconnect-dw-1.7.2-1.{ARCH}.rpm");
     assert_eq!(
       commands(InstallKind::RpmOstree),

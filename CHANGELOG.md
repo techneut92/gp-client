@@ -8,8 +8,15 @@ Releases up to and including **1.4.0** were published as the *gpgui* build of GP
 Client, where the GUI and the `gpservice` backend were released in lockstep. From
 **1.5.0** onward GP Client is a standalone application in its own repository and
 versions **independently** of the backend (which the GUI updates from the
-[GlobalProtect-openconnect-dw](https://github.com/techneut92/GlobalProtect-openconnect-dw)
+[GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)
 fork).
+
+## [Unreleased]
+
+### Changed
+- **The backend repository is now `techneut92/GlobalProtect-Service`.** The
+  update check, the install steps and the links use the new name. GitHub
+  still redirects the old name, so 2.0.1 keeps finding backend releases.
 
 ## [2.0.1] - 2026-12-21
 

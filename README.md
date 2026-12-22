@@ -14,7 +14,7 @@ connections in an encrypted vault; and run the tunnel from the tray.
 GP Client 2.0 is a native Rust app drawn with [GPUI](https://www.gpui.rs/). It
 keeps the look, the settings and the vault of 1.6, so an upgrade keeps every
 identity. The tunnel itself runs in the separate `gpservice` backend of
-[GlobalProtect-openconnect-dw](https://github.com/techneut92/GlobalProtect-openconnect-dw).
+[GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service).
 
 > **GlobalProtect** is a trademark of Palo Alto Networks. This is an independent,
 > compatible client and is not affiliated with or endorsed by Palo Alto Networks.
@@ -66,7 +66,7 @@ identity. The tunnel itself runs in the separate `gpservice` backend of
 ## How it fits together
 
 ```
-gp-client (this repository)              gpservice (GlobalProtect-openconnect-dw)
+gp-client (this repository)              gpservice (GlobalProtect-Service)
   the app: windows, tray, vault    <---->  runs as root: OpenConnect and the tunnel
   unprivileged                     D-Bus system bus, polkit, gp-protocol
      |
@@ -162,7 +162,7 @@ pinned again; the COPR and Arch packages already used the new name.
 ## The backend
 
 GP Client 2.0 needs `gpservice` **1.7.0 or a newer 1.x release** from
-[GlobalProtect-openconnect-dw](https://github.com/techneut92/GlobalProtect-openconnect-dw).
+[GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service).
 When it is missing, too old or too new, GP Client opens on a backend screen
 that names the problem, lists the install steps for your system and installs
 or updates the backend with one authentication prompt. Re-check reads the
@@ -176,7 +176,7 @@ sudo dnf install globalprotect-openconnect-dw
 ```
 
 Elsewhere, install the package for your distribution from the
-[backend releases](https://github.com/techneut92/GlobalProtect-openconnect-dw/releases).
+[backend releases](https://github.com/techneut92/GlobalProtect-Service/releases).
 
 ## The sign-in window
 
