@@ -917,7 +917,7 @@ mod tests {
 
   /// Backend 1.7.2 is the newest the app can use, and [`newer_app`] the newest GP Client.
   fn releases(path: &str) -> Reply {
-    let page = if path.contains("GlobalProtect-openconnect-dw") {
+    let page = if path.contains(updates::BACKEND.slug) {
       stub::listing(&updates::BACKEND, &["v2.0.0", "v1.7.2", "v1.6.9"])
     } else {
       let (newer, current) = (format!("v{}", newer_app()), format!("v{APP_VERSION}"));
