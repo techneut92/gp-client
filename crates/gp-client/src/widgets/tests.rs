@@ -22,6 +22,7 @@ use super::dropdown::{Choice, Dropdown, DropdownEvent, DropdownState, Look};
 use super::field::{self as field_mod, Field, FieldState};
 use super::gallery::{self, Gallery, GalleryPage};
 use super::header::{self, Header, WindowButton, WindowKind};
+use super::hero::Hero;
 use super::icons::{self, Art, Icon};
 use super::language::{self, LanguagePicker};
 use super::rail::{Entry, Rail, Tab};
@@ -29,7 +30,9 @@ use super::scroll::{self, ScrollArea};
 use super::switch::{self as switch_mod, CheckRow, OptinRow, Switch, SwitchRow};
 use super::toast::{Toast, ToastState};
 use crate::theme::motion;
-use crate::theme::tokens::{BG, DISABLED_BG, HINT, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE};
+use crate::theme::tokens::{
+  BG, DISABLED_BG, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
+};
 
 type Build<S> = Rc<dyn Fn(&S, &mut Window, &mut Context<Host<S>>) -> AnyElement>;
 
@@ -966,6 +969,52 @@ fn each_field_draws_its_placeholder_in_the_colour_it_was_given() {
       for glyph in inside {
         assert_colour(glyph, TEXT.into(), &format!("{look:?} value, in the text colour"));
       }
+    }
+  }
+}
+
+/// Every line of the hero's sub-line lies in the middle of the main window, however many it takes.
+#[test]
+fn the_hero_centres_every_line_of_its_sub_line() {
+  let long = "The sign-in window could not be displayed. Restart GP Client to finish its update.";
+  for (sub, lines) in [("Your traffic is not encrypted", 1), (long, 2)] {
+    let (mut hcx, glyphs, _) = recording(Arc::new(()));
+    let window = hcx
+      .open_window(size(px(MAIN_SIZE.0), px(400.)), move |_, cx| {
+        cx.new(|_| Host {
+          state: (),
+          build: Rc::new(move |(), _: &mut Window, _: &mut Context<Host<()>>| {
+            crate::theme::text_root(div().size_full())
+              .px(px(18.))
+              .child(Hero::new(3, "Connection failed").sub(sub))
+              .into_any_element()
+          }),
+        })
+      })
+      .expect("a headless window");
+    hcx.run_until_parked();
+    hcx
+      .capture_screenshot(window.into())
+      .expect("the frame reaches the renderer");
+    let scale = hcx
+      .update_window(window.into(), |_, window, _| window.scale_factor())
+      .expect("the window");
+    let muted: Hsla = MUTED.into();
+    let mut drawn: Vec<Bounds<f32>> = glyphs
+      .lock()
+      .expect("the glyph list")
+      .iter()
+      .filter(|(_, color)| *color == muted)
+      .map(|(bounds, _)| bounds.map(|at| at.as_f32() / scale))
+      .collect();
+    drawn.sort_by(|a, b| a.center().y.total_cmp(&b.center().y));
+    let rows: Vec<_> = drawn.chunk_by(|a, b| b.center().y - a.center().y < 6.).collect();
+    assert_eq!(rows.len(), lines, "{sub:?}");
+    for row in rows {
+      let left = row.iter().map(Bounds::left).fold(f32::MAX, f32::min);
+      let right = row.iter().map(Bounds::right).fold(0., f32::max);
+      let off = f32::midpoint(left, right) - MAIN_SIZE.0 / 2.;
+      assert!(off.abs() < 3., "{sub:?}: a line lies {off} px off the middle");
     }
   }
 }

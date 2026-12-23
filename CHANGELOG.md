@@ -39,6 +39,8 @@ versions **independently** of the backend (which the GUI updates from
 - **Notifications show text from a server literally.** On desktops that read
   markup in notifications, a message from a portal or gateway could change
   how the notification looked, or lose characters such as `<` and `&`.
+- **A longer status text is centred.** A text under the status title that
+  takes more than one line was aligned to the left, below a centred title.
 
 ## [2.0.1] - 2026-12-21
 
