@@ -213,9 +213,14 @@ An identity can connect through a proxy, with a backend that supports it. Fill
 in **Proxy** on the Connection tab of the identity, as `http://host:port` (a
 proxy that allows `CONNECT`) or `socks5://host:port`. A username and password
 go in their own fields, never in the address, and are stored encrypted. An
-HTTP proxy gets them as Basic authentication. For a proxy that wants NTLM or
-Kerberos, run a relay for it on this machine and fill in the address of the
-relay.
+HTTP proxy gets them as Basic authentication. They should then be plain ASCII:
+the sign-in window and the backend can encode any other character differently,
+and the proxy would refuse one of the two.
+
+For a proxy that wants NTLM or Kerberos, run a relay for it on this machine and
+fill in the address of the relay. When the VPN takes all traffic, the proxy
+behind the relay needs a route outside the tunnel. Without one, the relay's own
+connection goes into the tunnel and the tunnel stops.
 
 The proxy carries the calls to the portal and the gateway, the tunnel and the
 built-in sign-in window, and it resolves their names. An identity with a proxy
