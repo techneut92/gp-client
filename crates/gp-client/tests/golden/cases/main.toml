@@ -486,14 +486,12 @@ name = "engine-unsupported"
 window = "main"
 conn = "unsupported"
 app = "reshoot"
-pending_review = true
 
 [[case]]
 name = "engine-skipped"
 window = "main"
 conn = "engine"
 app = "reshoot"
-pending_review = true
 
 [[case]]
 name = "details-engine"
@@ -501,7 +499,6 @@ window = "main"
 conn = "engine"
 app = "reshoot"
 ui = "details"
-pending_review = true
 
 [[case.clip]]
 rect = [18, 360, 424, 347]
@@ -514,7 +511,6 @@ conn = "engine"
 app = "reshoot"
 ui = "details"
 stage = ["scroll:details-view-list"]
-pending_review = true
 
 [[case.clip]]
 rect = [18, 360, 424, 347]
