@@ -7,16 +7,38 @@ All notable changes to GP Client are documented here. The format is based on
 Releases up to and including **1.4.0** were published as the *gpgui* build of GP
 Client, where the GUI and the `gpservice` backend were released in lockstep. From
 **1.5.0** onward GP Client is a standalone application in its own repository and
-versions **independently** of the backend (which the GUI updates from the
-[GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)
-fork).
+versions **independently** of the backend (which the GUI updates from
+[GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)).
 
 ## [Unreleased]
+
+### Added
+- **Tunnel engine and rekey policy per identity.** With a backend that offers
+  the choice, the Connection tab of an identity has two more menus: the engine
+  that runs the tunnel (Native or openconnect) and when the native engine
+  renews the tunnel's keys. "Default" leaves both to the backend. With an
+  older backend the tab stays as it was and a stored choice is kept
+  ([#47](https://github.com/techneut92/gp-client/issues/47)).
+- **The engine in the connection details.** The details name the engine that
+  runs the tunnel. The diagnostics add the engine, the rekey policy and the
+  features the backend lists
+  ([#47](https://github.com/techneut92/gp-client/issues/47)).
+- **A clear message when the native engine cannot serve a gateway.** The
+  window and the notification give the reason and advise the openconnect
+  engine. GP Client never switches engines by itself. When automatic
+  selection skipped such a gateway and connected to another one, the main
+  window says so once per connection and the details give the reason
+  ([#47](https://github.com/techneut92/gp-client/issues/47)).
 
 ### Changed
 - **The backend repository is now `techneut92/GlobalProtect-Service`.** The
   update check, the install steps and the links use the new name. GitHub
   still redirects the old name, so 2.0.1 keeps finding backend releases.
+
+### Fixed
+- **Notifications show text from a server literally.** On desktops that read
+  markup in notifications, a message from a portal or gateway could change
+  how the notification looked, or lose characters such as `<` and `&`.
 
 ## [2.0.1] - 2026-12-21
 
