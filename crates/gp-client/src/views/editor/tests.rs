@@ -562,7 +562,8 @@ fn dns_entries_become_chips_and_bad_tokens_stay(cx: &mut TestAppContext) {
 fn numbers_and_the_script_are_checked_from_the_first_render(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-connection-invalid"), cx);
   assert!(h.drawn("editor-numeric-error"));
-  assert!(h.drawn("editor-script-error"));
+  let script = ["editor-script", "editor-script-error"].map(|selector| h.drawn(selector));
+  assert_eq!(script, [!cfg!(windows); 2], "Windows has no script");
   assert_eq!(form::numeric_errors(&h.draft(), false).len(), 2);
 
   h.click("rail-details");
@@ -593,10 +594,8 @@ fn numbers_and_the_script_are_checked_from_the_first_render(cx: &mut TestAppCont
   assert_eq!(h.draft().mtu, 1400);
   assert_eq!(form::numeric_errors(&h.draft(), false).len(), 1);
   h.update(|e| e.draft.as_mut().expect("a form").reconnect_timeout = 30);
-  assert_eq!(
-    footer(&mut h).as_deref(),
-    Some("VPNC script: Only scripts in /etc/vpnc, /usr/libexec/vpnc-scripts can be used")
-  );
+  let refused = "VPNC script: Only scripts in /etc/vpnc, /usr/libexec/vpnc-scripts can be used";
+  assert_eq!(footer(&mut h).as_deref(), (!cfg!(windows)).then_some(refused));
   h.update(|e| e.draft.as_mut().expect("a form").vpnc_script.clear());
   assert_eq!(footer(&mut h), None);
   h.click("button-editor-save");
@@ -604,6 +603,7 @@ fn numbers_and_the_script_are_checked_from_the_first_render(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+#[cfg_attr(windows, ignore = "Windows has no engine to choose")]
 fn the_engine_and_the_rekey_policy_follow_the_backend_and_the_engine(cx: &mut TestAppContext) {
   const SHOWN: [&str; 2] = ["dropdown-editor-engine", "dropdown-editor-rekey"];
   let mut h = open(None, Some("editor-new-connection"), cx);
@@ -784,6 +784,7 @@ fn a_stored_proxy_can_always_be_seen_and_removed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+#[cfg_attr(windows, ignore = "Windows has no engine to choose")]
 fn openconnect_with_a_proxy_is_not_saved(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-proxy-openconnect"), cx);
   h.backend(&[features::PROXY]);
@@ -820,6 +821,7 @@ fn detect_never_goes_past_the_proxy(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+#[cfg_attr(windows, ignore = "Windows has no VPNC script")]
 fn save_checks_the_script_with_the_backend_first(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-auto"), cx);
   h.update(|e| e.draft.as_mut().expect("a form").vpnc_script = "/etc/vpnc/vpnc-script".into());
@@ -845,6 +847,48 @@ fn save_checks_the_script_with_the_backend_first(cx: &mut TestAppContext) {
   save.answer_vault(Ok(()));
   h.settle();
   assert!(!h.editor_open());
+}
+
+/// An identity made on Linux: the form shows none of what only Linux has, and a save keeps it without a
+/// question to the backend.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn the_parts_of_linux_are_not_shown_and_survive_a_save(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-proxy-openconnect"), cx);
+  h.update(|e| {
+    e.session.scripts = Some(Vec::new());
+    let draft = e.draft.as_mut().expect("a form");
+    draft.os = "Linux".into();
+    draft.vpnc_script = "/etc/vpnc/vpnc-script".into();
+  });
+  h.backend(&[features::TUNNEL_ENGINE, features::PROXY]);
+  for selector in [
+    "dropdown-editor-os",
+    "dropdown-editor-engine",
+    "editor-engine-deprecated",
+    "editor-rekey-native",
+    "editor-proxy-error",
+    "editor-script",
+    "editor-script-error",
+  ] {
+    assert!(!h.drawn(selector), "{selector}");
+  }
+  h.click("dropdown-editor-rekey");
+  h.click("editor-rekey-option-3");
+  h.type_into(Text::OsVersion, "Test 1");
+  h.click("button-editor-save");
+  let save = h.next("save_identity");
+  let (_, identity) = save.saved().expect("an identity");
+  assert_eq!(identity.rekey_policy(), RekeySetting::Minutes);
+  assert_eq!(
+    [
+      &identity.os_version,
+      &identity.os,
+      &identity.tunnel_engine,
+      &identity.vpnc_script
+    ],
+    ["Test 1", "Linux", "openconnect", "/etc/vpnc/vpnc-script"]
+  );
 }
 
 #[test]

@@ -18,15 +18,37 @@ use gp_sso::proxy::{ProxyError, ProxyKind};
 use gpui_kit::SharedString;
 
 /// A key no code calls fails the build as dead code, unless `i18n/pending-keys.txt` lists it (1.12).
-#[cfg_attr(
-  windows,
-  allow(dead_code, reason = "the texts of the tray, which has no icon on Windows yet")
-)]
 mod generated {
   include!(concat!(env!("OUT_DIR"), "/i18n_gen.rs"));
 }
 
 pub(crate) use generated::*;
+
+/// The texts that Windows has in another form. Each function hides the generated one of the same name, so
+/// that no view can show the wrong text, and calls both keys on every system, so that neither is dead code.
+macro_rules! other_on_windows {
+  ($($key:ident => $windows:ident,)*) => {
+    $(
+      pub(crate) fn $key() -> &'static str {
+        if cfg!(windows) { generated::$windows() } else { generated::$key() }
+      }
+    )*
+  };
+}
+
+other_on_windows! {
+  main_auto_unlock_help => main_auto_unlock_help_windows,
+  main_auto_unlock_note => main_auto_unlock_note_windows,
+  main_auto_unlock_unavailable => main_auto_unlock_unavailable_windows,
+  main_backend_sub => main_backend_sub_windows,
+  main_backend_sub_update => main_backend_sub_update_windows,
+  main_bknew_sub => main_bknew_sub_windows,
+  manager_certfile_placeholder => manager_certfile_placeholder_windows,
+  manager_keyfile_placeholder => manager_keyfile_placeholder_windows,
+  settings_about_desc => settings_about_desc_windows,
+  settings_about_title => settings_nav_about,
+  settings_remember_unlock_desc => settings_remember_unlock_desc_windows,
+}
 
 #[cfg(test)]
 #[path = "../build.rs"]
@@ -236,10 +258,11 @@ pub(crate) fn reason(text: &str) -> Option<String> {
 }
 
 /// The text for a gateway the native engine cannot serve; `None` for every other failure. It advises
-/// openconnect, unless the identity has a proxy, which openconnect cannot use.
+/// openconnect, unless the identity has a proxy, which openconnect cannot use, or on Windows, which has no
+/// openconnect.
 pub(crate) fn unsupported(failure: &Failure, has_proxy: bool) -> Option<SharedString> {
   let reason = reason(failure.unsupported.as_deref()?)?;
-  let text = if has_proxy {
+  let text = if has_proxy || cfg!(windows) {
     err_engine_unsupported_proxy(reason)
   } else {
     err_engine_unsupported(reason)
@@ -700,6 +723,43 @@ mod tests {
     });
   }
 
+  #[test]
+  fn each_system_has_texts_that_name_its_own_parts() {
+    for locale in Locale::ALL {
+      with_locale(locale, || {
+        let texts = [
+          (main_auto_unlock_note(), "KWallet", "Windows"),
+          (settings_remember_unlock_desc(), "KWallet", "Windows"),
+          (
+            manager_certfile_placeholder(),
+            "/path/to/cert.pem",
+            r"C:\path\to\cert.pem",
+          ),
+          (manager_keyfile_placeholder(), "/path/to/key.pem", r"C:\path\to\key.pem"),
+        ];
+        for (text, linux, windows) in texts {
+          let (own, other) = if cfg!(windows) {
+            (windows, linux)
+          } else {
+            (linux, windows)
+          };
+          assert!(text.contains(own) && !text.contains(other), "{locale:?} {text}");
+        }
+        let with_an_installer = [
+          main_backend_sub(),
+          main_backend_sub_update(),
+          main_bknew_sub(),
+          settings_about_desc(),
+        ];
+        let installer = ["installer", "installatieprogramma", "ynstallaasjeprogramma"];
+        for text in with_an_installer {
+          let named = installer.iter().any(|word| text.contains(word));
+          assert_eq!(named, cfg!(windows), "{locale:?} {text}");
+        }
+      });
+    }
+  }
+
   fn a_failure(kind: FailureKind) -> Failure {
     Failure {
       kind,
@@ -893,6 +953,7 @@ mod tests {
     ];
     assert_eq!(expected.len(), Locale::ALL.len());
     let cases = expected.into_iter().flat_map(|(locale, why, advice)| {
+      let advice = if cfg!(windows) { "" } else { advice };
       [
         (locale, false, format!("{why}{advice}")),
         (locale, true, why.to_owned()),

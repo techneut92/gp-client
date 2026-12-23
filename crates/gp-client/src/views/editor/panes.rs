@@ -597,7 +597,8 @@ impl Editor {
       .child(self.input(Text::Password, ""))
   }
 
-  /// The tunnel engine with, beside it, the rekey policy that only the native engine uses.
+  /// The tunnel engine with, beside it, the rekey policy that only the native engine uses. Windows has only
+  /// the native engine, so there is nothing to choose.
   fn engine(&self, draft: &Identity) -> Div {
     let minutes = NumericField::RekeyMinutes;
     let openconnect = draft.tunnel_engine() == EngineSetting::Openconnect;
@@ -619,6 +620,9 @@ impl Editor {
             column.child(error(form::numeric_rule(minutes)).debug_selector(|| "editor-rekey-error".into()))
           })
       });
+    if cfg!(windows) {
+      return rekey;
+    }
     grid(
       12.,
       vec![
@@ -676,7 +680,18 @@ impl Editor {
     .into_iter()
     .map(|(text, name)| div().child(label(name)).child(self.input(text, "")))
     .collect();
-    let script_error = form::script_error(&draft.vpnc_script, frame.session.scripts.as_deref());
+    let os_version = div()
+      .child(label(i18n::settings_lbl_os_version()))
+      .child(self.input(Text::OsVersion, i18n::settings_ph_auto()));
+    let reported = if cfg!(windows) {
+      os_version
+    } else {
+      let os = div()
+        .child(label(i18n::settings_lbl_os()))
+        .child(self.menu("editor-os", Pick::Os));
+      grid(12., vec![os, os_version])
+    };
+    let script_error = form::script_error(draft.script(), frame.session.scripts.as_deref());
     let toggles = [
       (
         "editor-disable-ipv6",
@@ -722,20 +737,7 @@ impl Editor {
       .child(self.menu("editor-gateway-ip", Pick::GatewayIp))
       .when(frame.engine, |tab| tab.child(self.engine(draft).mt(px(14.))))
       .when(frame.proxy, |tab| tab.child(self.proxy(frame).mt(px(14.))))
-      .child(
-        grid(
-          12.,
-          vec![
-            div()
-              .child(label(i18n::settings_lbl_os()))
-              .child(self.menu("editor-os", Pick::Os)),
-            div()
-              .child(label(i18n::settings_lbl_os_version()))
-              .child(self.input(Text::OsVersion, i18n::settings_ph_auto())),
-          ],
-        )
-        .mt(px(14.)),
-      )
+      .child(reported.mt(px(14.)))
       .child(label(i18n::settings_lbl_user_agent()).mt(px(14.)))
       .child(self.input(Text::UserAgent, ""))
       .child(label(i18n::settings_lbl_client_version()).mt(px(14.)))
@@ -746,9 +748,16 @@ impl Editor {
           .into_iter()
           .map(|text| error(text).debug_selector(|| "editor-numeric-error".into())),
       )
-      .child(label(i18n::settings_lbl_vpnc_script()).mt(px(16.)))
-      .child(self.input(Text::VpncScript, VPNC_SCRIPT_PLACEHOLDER))
-      .children(script_error.map(|text| error(text).debug_selector(|| "editor-script-error".into())))
+      .when(!cfg!(windows), |tab| {
+        tab
+          .child(
+            label(i18n::settings_lbl_vpnc_script())
+              .mt(px(16.))
+              .debug_selector(|| "editor-script".into()),
+          )
+          .child(self.input(Text::VpncScript, VPNC_SCRIPT_PLACEHOLDER))
+          .children(script_error.map(|text| error(text).debug_selector(|| "editor-script-error".into())))
+      })
       .child(label(i18n::settings_lbl_local_hostname()).mt(px(14.)))
       .child(self.input(Text::LocalHostname, i18n::settings_ph_auto()))
       .child(

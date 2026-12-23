@@ -32,6 +32,7 @@ manager_auth_saml protocol names
 manager_dns_domains_placeholder example domain
 manager_hint_saml protocol names
 manager_keyfile_placeholder example path
+manager_keyfile_placeholder_windows example path
 manager_pin abbreviation (PIN)
 manager_portal_placeholder example host name
 manager_sso_title "single sign-on" is the term the Dutch and Frisian texts use

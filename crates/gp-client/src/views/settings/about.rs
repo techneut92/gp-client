@@ -4,7 +4,8 @@
 //! (S1), a missing backend reads "not installed" (S2), "Updated" and Restart follow only an app that
 //! installed itself (S3, S4), a backend-only update hides "Update all" (S5), a backend failure skips the
 //! app (S6), and "Check again" waits for the running check (S18). The run of "Update all" lives in the
-//! store, so a re-created window shows it where it is.
+//! store, so a re-created window shows it where it is. On Windows the tab has only the versions, the system
+//! and "Copy diagnostics", as [`UPDATES`] says.
 
 use std::pin::pin;
 
@@ -36,6 +37,8 @@ use crate::widgets::icons::{self, Icon};
 use crate::widgets::wrap;
 
 pub(super) const RELEASES_URL: &str = "https://github.com/techneut92/gp-client/releases";
+/// Whether this tab updates the app and the backend. On Windows one installer brings both.
+const UPDATES: bool = !cfg!(windows);
 /// What a row without a value shows.
 const NONE: &str = "-";
 const DOT: &str = "\u{b7}";
@@ -278,6 +281,36 @@ fn flatpak_runtime(app: &AppSnapshot) -> Option<String> {
     Some(RunningAs::Flatpak(install)) => install.runtime.clone(),
     _ => None,
   }
+}
+
+/// The app's rows: its version, and where it can be updated from here how it was installed and whether an
+/// update waits.
+fn app_rows(app: &AppSnapshot) -> Vec<DetailRow> {
+  let mut rows = vec![DetailRow::new(i18n::settings_lbl_version(), app_version())];
+  if UPDATES {
+    rows.push(DetailRow::new(i18n::settings_running_as(), running_as(app)));
+    rows.extend(flatpak_runtime(app).map(|runtime| DetailRow::new(i18n::settings_flatpak_runtime(), runtime)));
+    let (updates, color) = updates_value(&app_cell(app), app.updates.checking);
+    rows.push(DetailRow::new(i18n::settings_updates(), updates).color(color));
+  }
+  rows
+}
+
+/// The backend's rows, as [`app_rows`].
+fn backend_rows(app: &AppSnapshot) -> Vec<DetailRow> {
+  let version = DetailRow::new(i18n::settings_lbl_version(), backend_text(app));
+  let mut rows = vec![if app.system.gate == Some(BackendGate::Missing) {
+    version.color(RED)
+  } else {
+    version
+  }];
+  if UPDATES {
+    let kind = app.system.install_kind.map_or(NONE, InstallKind::as_str);
+    rows.push(DetailRow::new(i18n::settings_install_type(), kind));
+    let (updates, color) = updates_value(&backend_cell(app), app.updates.checking);
+    rows.push(DetailRow::new(i18n::settings_updates(), updates).color(color));
+  }
+  rows
 }
 
 /// The rail's update badge on About (7.6).
@@ -581,30 +614,6 @@ impl SettingsView {
               .child(check),
           ),
       );
-    let (app_updates, app_updates_color) = updates_value(&app_cell, checking);
-    let (backend_updates, backend_updates_color) = updates_value(&backend_cell, checking);
-    let mut app_rows = vec![
-      DetailRow::new(i18n::settings_lbl_version(), app_version()),
-      DetailRow::new(i18n::settings_running_as(), running_as(app)),
-    ];
-    if let Some(runtime) = flatpak_runtime(app) {
-      app_rows.push(DetailRow::new(i18n::settings_flatpak_runtime(), runtime));
-    }
-    app_rows.push(DetailRow::new(i18n::settings_updates(), app_updates).color(app_updates_color));
-    let backend_version = match app.system.gate {
-      Some(BackendGate::Missing) => {
-        DetailRow::new(i18n::settings_lbl_version(), i18n::settings_not_installed()).color(RED)
-      }
-      _ => DetailRow::new(i18n::settings_lbl_version(), backend_text(app)),
-    };
-    let backend_rows = vec![
-      backend_version,
-      DetailRow::new(
-        i18n::settings_install_type(),
-        app.system.install_kind.map_or(NONE, InstallKind::as_str),
-      ),
-      DetailRow::new(i18n::settings_updates(), backend_updates).color(backend_updates_color),
-    ];
     let os = app.system.os_name.clone().unwrap_or_else(|| NONE.to_owned());
     let copied = self.about.copied;
     let diagnostics = Button::new("settings-copy-diagnostics", Kind::Secondary)
@@ -618,11 +627,15 @@ impl SettingsView {
       .on_click(handler(cx, |this, _, cx| this.copy_diagnostics(cx)));
     card::section(i18n::settings_about_title(), Some(i18n::settings_about_desc().into()))
       .child(hero_block(hero([&app_cell, &backend_cell], checking)))
-      .child(update_box)
-      .child(div().mt(px(18.)).child(card::label(i18n::settings_app_section())))
-      .child(DetailCard::new(app_rows))
+      .when(UPDATES, |tab| tab.child(update_box))
+      .child(
+        div()
+          .when(UPDATES, |section| section.mt(px(18.)))
+          .child(card::label(i18n::settings_app_section())),
+      )
+      .child(DetailCard::new(app_rows(app)))
       .child(div().mt(px(16.)).child(card::label(i18n::settings_backend_section())))
-      .child(DetailCard::new(backend_rows))
+      .child(DetailCard::new(backend_rows(app)))
       .child(div().mt(px(16.)).child(card::label(i18n::settings_system_section())))
       .child(DetailCard::new(vec![DetailRow::new(i18n::settings_lbl_os(), os)]))
       .child(div().mt(px(12.)).child(diagnostics))

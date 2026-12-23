@@ -574,7 +574,29 @@ fn re_check_asks_core_for_the_gate(cx: &mut TestAppContext) {
   assert_eq!(backend(&mut vcx), (false, None), "and rests");
 }
 
+/// One installer brings the app and the service, so the screens say to run it and offer nothing to install.
+#[cfg(windows)]
 #[gpui_kit::test]
+fn the_backend_screens_offer_only_to_check_again(cx: &mut TestAppContext) {
+  let (core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
+  assert!(!core.app.borrow().system.install_options.is_empty());
+  for gate in [BackendGate::Missing, BackendGate::TooOld, BackendGate::TooNew] {
+    core.app.send_modify(|app| app.system.gate = Some(gate));
+    draw(&mut vcx);
+    assert!(vcx.debug_bounds("button-recheck").is_some(), "{gate:?}");
+    for id in [
+      "dropdown-system-type",
+      "button-install",
+      "button-copy-all",
+      "button-update-app",
+    ] {
+      assert!(vcx.debug_bounds(id).is_none(), "{gate:?} {id}");
+    }
+  }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "the installer of Windows brings the service")]
 fn an_install_keeps_running_and_shows_its_outcome_in_a_new_window(cx: &mut TestAppContext) {
   let mut app = unlocked();
   app.system.gate = Some(BackendGate::Missing);

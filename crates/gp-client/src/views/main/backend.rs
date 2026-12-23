@@ -1,5 +1,6 @@
 //! The backend screens (ui-main 11, 12, 1.16, 1.18): install or update the backend from C3's install
-//! table, or update this app when the backend is newer; Re-check asks the gate again.
+//! table, or update this app when the backend is newer; Re-check asks the gate again. On Windows one
+//! installer brings both, so the screens say to run it and offer only Re-check.
 
 use gp_client_core::session::snapshot::AppSnapshot;
 use gp_client_core::system::{InstallKind, InstallOption, InstallOutcome, ManualUpdate, SelfUpdateOutcome};
@@ -38,6 +39,24 @@ impl MainView {
 
   /// Backend missing, or too old to talk to (ui-main 11).
   pub(super) fn backend(&mut self, outdated: bool, app: &AppSnapshot, cx: &mut Context<Self>) -> AnyElement {
+    let (title, sub) = if outdated {
+      (i18n::main_backend_title_update(), i18n::main_backend_sub_update())
+    } else {
+      (i18n::main_backend_title(), i18n::main_backend_sub())
+    };
+    let mut content =
+      wrap()
+        .child(LanguagePicker::new(&self.language))
+        .child(hero(Icon::ServerRack, Icon::Exclaim, title, sub));
+    if !cfg!(windows) {
+      content = self.with_install(content, outdated, app, cx);
+    }
+    content = content.child(self.recheck(false, cx));
+    scrolled("backend", &self.scroll, content)
+  }
+
+  /// `content` with the system type, the install button and the commands to install by hand.
+  fn with_install(&mut self, content: Div, outdated: bool, app: &AppSnapshot, cx: &mut Context<Self>) -> Div {
     let option = self.install_option(app, cx).cloned();
     let choices: Vec<Choice> = app
       .system
@@ -63,22 +82,7 @@ impl MainView {
       (false, false) => i18n::main_install_backend(),
     };
     let install = self.act(cx, Self::install);
-    let mut content = wrap()
-      .child(LanguagePicker::new(&self.language))
-      .child(hero(
-        Icon::ServerRack,
-        Icon::Exclaim,
-        if outdated {
-          i18n::main_backend_title_update()
-        } else {
-          i18n::main_backend_title()
-        },
-        if outdated {
-          i18n::main_backend_sub_update()
-        } else {
-          i18n::main_backend_sub()
-        },
-      ))
+    let mut content = content
       .child(
         div()
           .mt(px(26.))
@@ -141,8 +145,7 @@ impl MainView {
         )
         .child(self.copy_all(all, cx));
     }
-    content = content.child(self.recheck(false, cx));
-    scrolled("backend", &self.scroll, content)
+    content
   }
 
   fn copy_all(&self, all: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -184,11 +187,6 @@ impl MainView {
 
   /// The backend is newer than this app (ui-main 12).
   pub(super) fn too_new(&mut self, app: &AppSnapshot, cx: &mut Context<Self>) -> AnyElement {
-    let update_state = self.store.read(cx).ui.backend.update.clone();
-    let updating = matches!(update_state, Some(AppUpdate::Running(_)));
-    let update = self.act(cx, |this, _, cx| {
-      this.store.update(cx, |store, cx| store.update_app(cx))
-    });
     let backend = app
       .system
       .backend
@@ -216,7 +214,22 @@ impl MainView {
               .child(icons::icon(Icon::ArrowRight, 18., 2., HINT)),
           )
           .child(version_card(i18n::main_bknew_backend(), backend, true)),
-      )
+      );
+    if !cfg!(windows) {
+      content = self.with_app_update(content, app, cx);
+    }
+    content = content.child(self.recheck(true, cx));
+    scrolled("backend-new", &self.scroll, content)
+  }
+
+  /// `content` with the button that updates this app, and the command that does it by hand.
+  fn with_app_update(&mut self, content: Div, app: &AppSnapshot, cx: &mut Context<Self>) -> Div {
+    let update_state = self.store.read(cx).ui.backend.update.clone();
+    let updating = matches!(update_state, Some(AppUpdate::Running(_)));
+    let update = self.act(cx, |this, _, cx| {
+      this.store.update(cx, |store, cx| store.update_app(cx))
+    });
+    let mut content = content
       .child(
         div().mt(px(18.)).child(
           Button::new("update-app", Kind::Action)
@@ -254,8 +267,7 @@ impl MainView {
         ),
       );
     }
-    content = content.child(self.recheck(true, cx));
-    scrolled("backend-new", &self.scroll, content)
+    content
   }
 
   /// `.svc-recheck`: asks the gate again; the screen follows the snapshot. On the backend screen the

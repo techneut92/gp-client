@@ -292,13 +292,13 @@ pub(super) fn save(store: &Entity<Store>, cx: &mut App) {
   let Some((id, previous, identity)) = request else {
     return;
   };
-  let scripts = (!identity.vpnc_script.is_empty()).then(|| store::core(cx).vpnc_scripts());
+  let scripts = (!identity.script().is_empty()).then(|| store::core(cx).vpnc_scripts());
   let target = store.clone();
   cx.spawn(async move |cx| {
     if let Some(scripts) = scripts {
       let listed = allowed(scripts.await);
       if apply(&target, id, cx, |editor| {
-        script_checked(editor, &identity.vpnc_script, listed)
+        script_checked(editor, identity.script(), listed)
       }) != Some(true)
       {
         return;

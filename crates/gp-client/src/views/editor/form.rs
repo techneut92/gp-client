@@ -254,7 +254,7 @@ pub(crate) fn invalid(draft: &Identity, scripts: Option<&[String]>, engine: bool
       .map(|error| format!("{}: {error}", i18n::settings_lbl_proxy()))
   };
   let script =
-    || script_error(&draft.vpnc_script, scripts).map(|error| format!("{}: {error}", i18n::settings_lbl_vpnc_script()));
+    || script_error(draft.script(), scripts).map(|error| format!("{}: {error}", i18n::settings_lbl_vpnc_script()));
   numeric_errors(draft, engine)
     .into_iter()
     .next()
@@ -597,7 +597,11 @@ mod tests {
       });
     }
     draft.tunnel_engine = EngineSetting::Openconnect.as_str().into();
-    assert_eq!(invalid(&draft, None, true), None, "openconnect has no minutes field");
+    assert_eq!(
+      invalid(&draft, None, true).is_some(),
+      cfg!(windows),
+      "openconnect has no minutes field, and Windows has no openconnect"
+    );
   }
 
   #[test]
@@ -702,6 +706,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg_attr(windows, ignore = "Windows has no openconnect")]
   fn openconnect_with_a_proxy_blocks_save_where_the_form_shows_the_engine() {
     let mut draft = proxied("http://proxy.example.com:3128", "", "");
     for engine in [EngineSetting::Default, EngineSetting::Native] {
@@ -756,6 +761,15 @@ mod tests {
         Some("Only scripts in /etc/vpnc, /usr/libexec/vpnc-scripts can be used")
       );
     });
+  }
+
+  #[test]
+  #[cfg_attr(windows, ignore = "Windows has no VPNC script")]
+  fn a_script_that_is_not_listed_blocks_save_after_a_number() {
+    let allowed = vec![
+      "/etc/vpnc/vpnc-script".to_owned(),
+      "/usr/libexec/vpnc-scripts/vpnc-script".to_owned(),
+    ];
     let mut draft = Identity {
       vpnc_script: "/tmp/evil".into(),
       ..blank(None)
@@ -775,6 +789,17 @@ mod tests {
       );
     });
     assert_eq!(invalid(&blank(None), Some(&allowed), false), None);
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn what_only_linux_has_never_blocks_save() {
+    let draft = Identity {
+      tunnel_engine: EngineSetting::Openconnect.as_str().into(),
+      vpnc_script: "/tmp/evil".into(),
+      ..proxied("http://proxy.example.com:3128", "", "")
+    };
+    assert_eq!(invalid(&draft, Some(&[]), true), None);
   }
 
   #[test]
