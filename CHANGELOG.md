@@ -16,8 +16,10 @@ versions **independently** of the backend (which the GUI updates from
 - **Tunnel engine and rekey policy per identity.** With a backend that offers
   the choice, the Connection tab of an identity has two more menus: the engine
   that runs the tunnel (Native or openconnect) and when the native engine
-  renews the tunnel's keys. "Default" leaves both to the backend. With an
-  older backend the tab stays as it was and a stored choice is kept
+  renews the tunnel's keys: at the interval the gateway gives, at the
+  session's lifetime, every so many minutes or never. "Default" leaves both to
+  the backend. With an older backend the tab stays as it was and a stored
+  choice is kept
   ([#47](https://github.com/techneut92/gp-client/issues/47)).
 - **The engine in the connection details.** The details name the engine that
   runs the tunnel. The diagnostics add the engine, the rekey policy and the
@@ -32,10 +34,21 @@ versions **independently** of the backend (which the GUI updates from
 - **HTTP and SOCKS5 proxy per identity.** With a backend that supports it, the
   Connection tab of an identity has a Proxy field, and a username and password
   once it is filled in. The portal and gateway calls, the tunnel and the
-  built-in sign-in window go through the proxy. An identity with a proxy never
-  connects without it: with a backend that does not support a proxy, the
-  connect ends with a message to update the backend. The diagnostics name only
-  the kind of proxy
+  built-in sign-in window go through the proxy. Only the native engine can use
+  one, so the editor does not save a proxy for an identity that asks for
+  openconnect. An identity with a proxy never connects without it: with
+  openconnect, or with a backend that does not support a proxy, the connect
+  ends with a message that says what to change. The diagnostics name only the
+  kind of proxy
+  ([#47](https://github.com/techneut92/gp-client/issues/47)).
+
+### Deprecated
+- **The openconnect engine.** The backend is going to remove it. When the
+  backend says so for a connection that still runs on openconnect, the main
+  window advises the native engine until you close the notice, once per
+  connection. The Connection tab says it at the engine of an identity that
+  asks for openconnect. GP Client does not switch by itself: choose Native as
+  the tunnel engine of the identity, and report it if that does not work
   ([#47](https://github.com/techneut92/gp-client/issues/47)).
 
 ### Changed
