@@ -1157,6 +1157,70 @@ fn an_identity_with_a_proxy_never_connects_past_it() {
   });
 }
 
+/// Nothing is sent and no PIN is asked for. The backend's own lack goes first: a backend without the
+/// feature offers no engine to choose. An identity that leaves the engine to the backend connects.
+#[test]
+fn an_identity_with_a_proxy_never_connects_on_openconnect() {
+  isolated(
+    "an_identity_with_a_proxy_never_connects_on_openconnect",
+    None,
+    || async {
+      let address = "http://proxy.example.com:3128";
+      let target = json!({"server": PORTAL, "proxy": {"url": address}});
+      let scenario = [
+        json!({"property": "Features", "value": ["tunnelEngine", "proxy"]}).to_string(),
+        expect_request("Probe", json!({"target": target})),
+        password_prompt(),
+        expect_request("ConnectAuth", json!({"target": target, "tunnel": {"engine": null}})),
+        reply(json!(1), 0),
+        emit(1, connected_state(session_info(), "interactive")),
+        user_disconnect(1),
+        json!({"property": "Features", "value": []}).to_string(),
+      ];
+      let mut s = Session::start_text(&scenario.join("\n")).await;
+      let on = |engine: EngineSetting, method: AuthMethod| {
+        let mut identity = proxied(method, address, PROXY_USER, PROXY_PASSWORD);
+        identity.tunnel_engine = engine.as_str().into();
+        identity
+      };
+      let mut count = 0;
+      for method in [AuthMethod::Password, AuthMethod::Saml, AuthMethod::SmartCard] {
+        let identity = on(EngineSetting::Openconnect, method);
+        s.save(identity.clone()).await;
+        s.core.connect(NAME);
+        count += 1;
+        proxy_refused(&mut s, ProxyRefusal::Engine, count).await;
+        let outcome = s.core.probe(ProbeForm { draft: identity }).await.unwrap();
+        assert_eq!(outcome, ProbeOutcome::ProxyRefused(ProxyRefusal::Engine));
+      }
+      assert!(s.calls("Probe").is_empty() && s.calls("ConnectAuth").is_empty());
+      assert!(s.seen().iter().all(|c| c.challenge.is_none()));
+      let report = s.core.diagnostics().await.unwrap();
+      assert!(
+        report.contains("\nLast failure: proxy not supported by openconnect\n"),
+        "{report}"
+      );
+
+      s.save(on(EngineSetting::Default, AuthMethod::Password)).await;
+      s.connect_and_wait().await;
+      s.disconnect_and_wait().await;
+
+      let replaced = s.mock().wait_for(WAIT, |r| r.event == Event::Finished).await;
+      assert!(replaced.is_some(), "the backend kept its features");
+      let identity = on(EngineSetting::Openconnect, AuthMethod::Password);
+      s.save(identity.clone()).await;
+      s.core.connect(NAME);
+      s.until("a backend without the feature", |c| {
+        c.phase == Phase::Idle && c.proxy_refused == Some(ProxyRefusal::Backend)
+      })
+      .await;
+      let outcome = s.core.probe(ProbeForm { draft: identity }).await.unwrap();
+      assert_eq!(outcome, ProbeOutcome::ProxyRefused(ProxyRefusal::Backend));
+      s.finish().await;
+    },
+  );
+}
+
 /// The backend is replaced by one without the feature while the helper runs: neither the connect nor the
 /// next probe goes out.
 fn refused_after_the_sign_in(name: &str, sso: &str) {

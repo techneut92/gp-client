@@ -246,6 +246,7 @@ pub(crate) fn failed(f: &Failure) -> SharedString {
 pub(crate) fn proxy_refused(refusal: &ProxyRefusal) -> &'static str {
   match refusal {
     ProxyRefusal::Backend => err_proxy_backend(),
+    ProxyRefusal::Engine => err_proxy_engine(),
     ProxyRefusal::Stored(_) => err_proxy_stored(),
   }
 }
@@ -732,6 +733,7 @@ mod tests {
       Notice::Ended(DisconnectReason::ExternalRequest),
       Notice::Ended(DisconnectReason::ControllerLost),
       Notice::ProxyRefused(ProxyRefusal::Backend),
+      Notice::ProxyRefused(ProxyRefusal::Engine),
       Notice::ProxyRefused(ProxyRefusal::Stored(ProxyError::Address)),
       expiring("", true),
       expiring("Save your work", false),
@@ -812,6 +814,10 @@ mod tests {
           text(
             "GP Client error",
             "This backend does not support a proxy. Update the backend to connect."
+          ),
+          text(
+            "GP Client error",
+            "The openconnect engine cannot use a proxy. Choose the Native engine in the settings to connect."
           ),
           text(
             "GP Client error",
@@ -904,26 +910,32 @@ mod tests {
       (
         Locale::En,
         "This backend does not support a proxy. Update the backend to connect.",
+        "The openconnect engine cannot use a proxy. Choose the Native engine in the settings to connect.",
         "The proxy of this identity cannot be used. Correct it in the identity's connection settings.",
       ),
       (
         Locale::Nl,
         "Deze backend ondersteunt geen proxy. Werk de backend bij om verbinding te maken.",
+        "De engine openconnect kan geen proxy gebruiken. Kies in de instellingen de engine Native om verbinding te \
+         maken.",
         "De proxy van deze identiteit kan niet worden gebruikt. Pas hem aan in de verbindingsinstellingen van de \
          identiteit.",
       ),
       (
         Locale::Fy,
         "Dizze backend stipet gjin proxy. Wurkje de backend by om ferbining te meitsjen.",
+        "De engine openconnect kin gjin proxy br\u{fb}ke. Kies yn de ynstellingen de engine Native om ferbining te \
+         meitsjen.",
         "De proxy fan dizze identiteit kin net br\u{fb}kt wurde. Pas him oan yn de ferbiningsynstellingen fan de \
          identiteit.",
       ),
     ];
     assert_eq!(expected.len(), Locale::ALL.len());
-    for (locale, backend, stored) in expected {
+    for (locale, backend, engine, stored) in expected {
       with_locale(locale, || {
         for (refusal, text) in [
           (ProxyRefusal::Backend, backend),
+          (ProxyRefusal::Engine, engine),
           (ProxyRefusal::Stored(ProxyError::LoginInAddress), stored),
         ] {
           assert_eq!(notice(&Notice::ProxyRefused(refusal), 0).body, text);
@@ -949,7 +961,8 @@ mod tests {
             assert_eq!(dropped_sub(2, Some(&failure)).unwrap(), main_sub_dropped(2));
           }
         }
-        for n in all_notices() {
+        let openconnect = Notice::ProxyRefused(ProxyRefusal::Engine);
+        for n in all_notices().into_iter().filter(|n| *n != openconnect) {
           assert!(!notice(&n, 1_000).body.contains("openconnect"), "{locale:?} {n:?}");
         }
       });

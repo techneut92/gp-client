@@ -50,6 +50,8 @@ pub enum ChallengeAnswer {
 pub enum ProxyRefusal {
   /// The backend does not list the feature `proxy`: it would drop the proxy and connect without it.
   Backend,
+  /// The identity asks for openconnect, which cannot use a proxy.
+  Engine,
   /// The stored proxy cannot be used.
   Stored(ProxyError),
 }
@@ -58,6 +60,7 @@ impl fmt::Display for ProxyRefusal {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Backend => f.write_str("the backend does not support a proxy"),
+      Self::Engine => f.write_str("the openconnect engine cannot use a proxy"),
       Self::Stored(error) => error.fmt(f),
     }
   }

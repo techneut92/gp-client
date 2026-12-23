@@ -517,6 +517,11 @@ impl Identity {
     !self.proxy.expose().trim().is_empty()
   }
 
+  /// Whether the identity has a proxy and asks for openconnect, which cannot use one.
+  pub fn engine_refuses_proxy(&self) -> bool {
+    self.has_proxy() && self.tunnel_engine() == EngineSetting::Openconnect
+  }
+
   /// The proxy for the probe, the connect and the sign-in window; `None` for an identity without one. An
   /// attempt whose proxy cannot be used must not go on without it.
   pub fn proxy_options(&self) -> Result<Option<ProxyOptions>, ProxyError> {
@@ -866,6 +871,18 @@ mod tests {
     let options = open.proxy_options().unwrap().unwrap();
     assert_eq!((options.username, options.password), (None, None));
     assert_eq!(open.summary(None).proxy, Ok(Some(ProxyKind::Socks5)));
+  }
+
+  #[test]
+  fn only_openconnect_refuses_a_proxy() {
+    for engine in EngineSetting::ALL {
+      for (address, has_proxy) in [("http://proxy.example.com:3128", true), ("  ", false)] {
+        let mut identity = proxied(address, "", "");
+        identity.tunnel_engine = engine.as_str().into();
+        let refuses = has_proxy && engine == EngineSetting::Openconnect;
+        assert_eq!(identity.engine_refuses_proxy(), refuses, "{engine:?} {address:?}");
+      }
+    }
   }
 
   /// A stored proxy that cannot be used is an error, never an identity without a proxy.

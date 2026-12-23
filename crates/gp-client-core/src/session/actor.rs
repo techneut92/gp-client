@@ -1577,6 +1577,10 @@ async fn editor_probe(backend: &Backend, draft: Identity) -> ProbeOutcome {
     Ok(target) => target,
     Err(error) => return ProbeOutcome::ProxyRefused(ProxyRefusal::Stored(error)),
   };
+  if draft.engine_refuses_proxy() {
+    let takes_proxy = backend.takes_proxy().await;
+    return takes_proxy.map_or_else(probe_refused, |_| ProbeOutcome::ProxyRefused(ProxyRefusal::Engine));
+  }
   target.client_certificate = match draft.auth_method() {
     AuthMethod::SmartCard => draft.cert_uri().map(|uri| ClientCertificate::Pkcs11 {
       uri,
@@ -1602,8 +1606,14 @@ async fn editor_probe(backend: &Backend, draft: Identity) -> ProbeOutcome {
       password_label,
     },
     Ok(ProbeReply::Error { failure }) => ProbeOutcome::Failed(failure),
-    Err(CallError::NoProxy) => ProbeOutcome::ProxyRefused(ProxyRefusal::Backend),
-    Err(e) => ProbeOutcome::Failed(e.into_failure()),
+    Err(error) => probe_refused(error),
+  }
+}
+
+fn probe_refused(error: CallError) -> ProbeOutcome {
+  match error {
+    CallError::NoProxy => ProbeOutcome::ProxyRefused(ProxyRefusal::Backend),
+    error => ProbeOutcome::Failed(error.into_failure()),
   }
 }
 

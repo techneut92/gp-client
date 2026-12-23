@@ -143,6 +143,9 @@ impl JobCtx {
     if target.proxy.is_some() {
       self.call(self.backend.takes_proxy()).await?;
     }
+    if identity.engine_refuses_proxy() {
+      return Err(Stopped::ProxyRefused(ProxyRefusal::Engine));
+    }
     target.client_certificate = self.client_certificate(&identity).await?;
     if use_saved
       && identity.remember_sign_in

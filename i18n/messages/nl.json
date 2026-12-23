@@ -31,6 +31,7 @@
   "err_portal_rejected": "Het portaal heeft de aanmelding niet geaccepteerd",
   "err_protocol": "De server stuurde een antwoord dat GP Client niet kan gebruiken",
   "err_proxy_backend": "Deze backend ondersteunt geen proxy. Werk de backend bij om verbinding te maken.",
+  "err_proxy_engine": "De engine openconnect kan geen proxy gebruiken. Kies in de instellingen de engine Native om verbinding te maken.",
   "err_proxy_stored": "De proxy van deze identiteit kan niet worden gebruikt. Pas hem aan in de verbindingsinstellingen van de identiteit.",
   "err_rejected_certificate": "Het certificaat kan niet worden gebruikt",
   "err_rejected_key": "De sleutel kan niet worden gebruikt",

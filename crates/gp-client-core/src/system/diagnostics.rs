@@ -173,6 +173,7 @@ fn engine(engine: TunnelEngine) -> &'static str {
 fn last_failure(conn: &ConnSnapshot) -> Option<String> {
   match conn.proxy_refused {
     Some(ProxyRefusal::Backend) => return Some("proxy not supported by the backend".into()),
+    Some(ProxyRefusal::Engine) => return Some("proxy not supported by openconnect".into()),
     Some(ProxyRefusal::Stored(_)) => return Some("proxy not valid".into()),
     None => {}
   }
@@ -485,6 +486,7 @@ mod tests {
       for (refused, failure) in [
         (None, "tlsHandshake at vpn.example.com"),
         (Some(ProxyRefusal::Backend), "proxy not supported by the backend"),
+        (Some(ProxyRefusal::Engine), "proxy not supported by openconnect"),
         (
           Some(ProxyRefusal::Stored(ProxyError::LoginInAddress)),
           "proxy not valid",
