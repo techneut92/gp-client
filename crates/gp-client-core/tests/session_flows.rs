@@ -1,4 +1,4 @@
-//! Design 7.4 scenarios 1 to 10, 21 and 22, R21 and `vpnc_script_rejected`: sign-in flows from connect to
+//! Design 7.4 scenarios 1 to 10, 21 and 22, the tunnel engine option, R21 and `vpnc_script_rejected`: sign-in flows from connect to
 //! disconnect against gp-mock-service and gp-fake-sso.
 
 #[path = "session_harness.rs"]
@@ -9,8 +9,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gp_client_core::Zeroizing;
 use gp_client_core::identity::Identity;
-use gp_client_core::identity::{AUTH_VIEW_BROWSER, AuthMethod, GatewayModeSetting, LastCert};
-use gp_client_core::protocol::{DisconnectReason, Extension, FailureKind, FileField, IpPreference, Secret, SignInUse};
+use gp_client_core::identity::{
+  AUTH_VIEW_BROWSER, AuthMethod, EngineSetting, GatewayModeSetting, LastCert, RekeySetting,
+};
+use gp_client_core::protocol::features::{PROXY, TUNNEL_ENGINE};
+use gp_client_core::protocol::{
+  DisconnectReason, Extension, FailureKind, FileField, IpPreference, Secret, SignInUse, TunnelEngine,
+};
 use gp_client_core::session::snapshot::{
   AppSnapshot, Challenge, ConnSnapshot, CoreEvent, GatewaySignInPrompt, HandlerStatus, Latency, Phase, Step,
 };
@@ -845,6 +850,58 @@ fn s21_hip() {
       s.connect_and_wait().await;
       s.disconnect_and_wait().await;
     }
+    s.finish().await;
+  });
+}
+
+/// The mock checks what each connect asks for; the snapshots carry what the backend answers.
+#[test]
+fn tunnel_engine_option() {
+  isolated("tunnel_engine_option", None, || async {
+    let mut s = Session::start("tunnel-engine.jsonl", &[]).await;
+    let reason = Some("no common TLS version");
+    let engine = |engine: EngineSetting, policy: RekeySetting| {
+      let mut chosen = identity(AuthMethod::Password);
+      chosen.tunnel_engine = engine.as_str().into();
+      chosen.rekey_policy = policy.as_str().into();
+      chosen.rekey_minutes = 90;
+      chosen
+    };
+
+    s.save(engine(EngineSetting::Native, RekeySetting::Minutes)).await;
+    let connected = s.connect_and_wait().await.connected.unwrap();
+    assert_eq!(connected.engine, Some(TunnelEngine::Native));
+    let backend = s.core.app().borrow().system.backend.clone().unwrap();
+    assert!(backend.has(TUNNEL_ENGINE) && !backend.has(PROXY));
+    let report = s.core.diagnostics().await.unwrap();
+    assert!(
+      report.contains("protocol 5-6, features tunnelEngine, gate ok\nState: connected, engine native, transport esp")
+        && report.contains("\nTunnel options: engine native, rekey every 5400 s\n"),
+      "{report}"
+    );
+    s.disconnect_and_wait().await;
+
+    s.save(engine(EngineSetting::Openconnect, RekeySetting::Off)).await;
+    let connected = s.connect_and_wait().await.connected.unwrap();
+    assert_eq!(connected.engine, Some(TunnelEngine::Openconnect));
+    s.disconnect_and_wait().await;
+
+    let mut auto = engine(EngineSetting::Default, RekeySetting::Default);
+    auto.set_gateway_mode(GatewayModeSetting::Auto);
+    s.save(auto).await;
+    let connected = s.connect_and_wait().await.connected.unwrap();
+    assert_eq!(connected.skipped[0].unsupported.as_deref(), reason);
+    s.disconnect_and_wait().await;
+
+    s.save(engine(EngineSetting::Default, RekeySetting::Lifetime)).await;
+    s.core.connect(NAME);
+    let unsupported = |r: &DisconnectReason| matches!(r, DisconnectReason::Failed { failure } if failure.unsupported.as_deref() == reason);
+    s.ended("an unsupported gateway", unsupported).await;
+    s.notice(
+      "an unsupported gateway",
+      |n| matches!(n, Notice::Ended(ended) if unsupported(ended)),
+    )
+    .await;
     s.finish().await;
   });
 }

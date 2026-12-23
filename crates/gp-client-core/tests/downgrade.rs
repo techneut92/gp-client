@@ -42,6 +42,9 @@ fn a_downgraded_1_6_1_reads_the_vault_2_0_writes() {
         address: "gw1.example.com".into(),
       });
       i.gateway_ip = "ipv6".into();
+      i.tunnel_engine = "native".into();
+      i.rekey_policy = "minutes".into();
+      i.rekey_minutes = 90;
       i.remember_sign_in = true;
       i.saved_sign_in = Some(StoredSignIn {
         server: "vpn.example.com".into(),

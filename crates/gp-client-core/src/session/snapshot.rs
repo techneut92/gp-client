@@ -179,6 +179,9 @@ pub struct IdentitySummary {
   pub cert_file_name: Option<String>,
   pub smart_card: Option<SmartCardRef>,
   pub vpnc_script_rejected: bool,
+  /// The choices of [`crate::identity::Identity::tunnel_options`], for diagnostics.
+  pub tunnel_engine: Option<protocol::TunnelEngine>,
+  pub tunnel_rekey: Option<protocol::TunnelRekey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
