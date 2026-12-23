@@ -2,6 +2,8 @@
 //! [`finish`], the one mapping of a sign-in result to the attempt's next step.
 
 pub(crate) mod browser;
+#[cfg_attr(windows, path = "../windows/handler.rs")]
+pub(crate) mod handler;
 pub(crate) mod helper;
 
 use std::path::{Path, PathBuf};

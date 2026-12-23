@@ -25,7 +25,8 @@ use crate::protocol::{
   Gateway, ProbeReply, ProbeRequest, PromptAnswer, Secret, SecretBytes, SsoMode, Target,
 };
 use crate::runtime::CoreState;
-use crate::sso::browser::{self, HandlerEnv, Loopback, Page};
+use crate::sso::browser::{self, Loopback, Page};
+use crate::sso::handler::{self, HandlerEnv};
 use crate::sso::helper::{self, Ended, OneHelper};
 use crate::sso::{self, Launch, Next, Prompt, Tries, failed, failure};
 
@@ -555,7 +556,7 @@ impl JobCtx {
     let handler = tokio::select! {
       biased;
       () = self.cancel.cancelled() => return Run::Cancelled,
-      handler = browser::register(&env) => handler,
+      handler = handler::register(&env) => handler,
     };
     let page = Page::new(prompt.saml_method, prompt.saml_request.clone());
     let server = match Loopback::start(page, browser::WAIT).await {
