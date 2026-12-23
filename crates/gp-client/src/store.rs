@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gp_client_core::config::ConfigError;
 use gp_client_core::identity::Identity;
+#[cfg(unix)]
 use gp_client_core::notify::Notifier;
 use gp_client_core::protocol::{DisconnectReason, Extension};
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, CoreEvent, Phase};
@@ -19,6 +20,8 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{oneshot, watch};
 use zeroize::{Zeroize as _, Zeroizing};
 
+#[cfg(windows)]
+use crate::platform::notify::Notifier;
 use crate::theme::motion::{EXTENSION_RESULT_VISIBLE, RECHECK_RESET, T_RECHECK_ROTATE};
 use crate::{i18n, platform, windows};
 
@@ -551,11 +554,19 @@ pub(crate) fn try_core(cx: &App) -> Option<CoreHandle> {
   cx.try_global::<CoreGlobal>().map(|core| core.0.clone())
 }
 
+/// Shows core's notices on the desktop.
+pub(crate) fn notifier(core: &CoreHandle, _cx: &App) -> Notifier {
+  #[cfg(unix)]
+  return Notifier::start(core);
+  #[cfg(windows)]
+  return Notifier::start(core, _cx);
+}
+
 /// Creates the store from the core's current snapshots, bridges the core's receivers into it and
 /// starts the one notifier.
 pub(crate) fn init(core: CoreHandle, cx: &mut App) -> Entity<Store> {
   let (conn, app, events) = (core.conn(), core.app(), core.events());
-  let notifier = Notifier::start(&core);
+  let notifier = notifier(&core, cx);
   cx.set_global(CoreGlobal(core));
   start(conn, app, events, Some(notifier), cx)
 }
@@ -698,7 +709,11 @@ impl Store {
       // Core sends each notice once per backend owner and attempt (1.14); the store adds none.
       CoreEvent::Notify(notice) => {
         if let Some(notifier) = &self.notifier {
-          notifier.show(&notice, i18n::notice(&notice, unix_now(), self.conn.has_proxy));
+          let text = i18n::notice(&notice, unix_now(), self.conn.has_proxy);
+          #[cfg(unix)]
+          notifier.show(&notice, text);
+          #[cfg(windows)]
+          notifier.show(&notice, text, cx);
         }
       }
       CoreEvent::OpenUrl(url) => platform::open_url(&url, cx),
@@ -864,7 +879,7 @@ impl Store {
   }
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
   SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 

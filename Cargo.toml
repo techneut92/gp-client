@@ -26,6 +26,7 @@ gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pr
 gpui-pre = "=0.3.16"
 gpui-pre-platform = "=0.3.16"
 ksni = { version = "=0.3.8", default-features = false, features = ["blocking", "async-io"] }
+tray-icon = { version = "0.29", default-features = false }
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "file_chooser", "raw_handle"] }
 sys-locale = "0.3"
 x11rb = "0.14"

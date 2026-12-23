@@ -6,6 +6,9 @@
 //! cargo run --locked -p gp-client --features demo --bin demo -- --pictures <folder>
 //! ```
 //!
+//! With `--tray` the demo has its icon in the tray, and closing the window leaves it there. With `--toast` it
+//! shows the warning before the end of a session.
+//!
 //! A state is one of [`SHORT`] or a case of `tests/golden/cases`, as `editor/editor-new`. With `--pictures`
 //! every named state, or else every case, is written to `<folder>/<window>/<case>.<language>.png` at
 //! the scale of the screen. What a case does with the mouse and the keys is left out there.
@@ -49,6 +52,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use gp_client_core::CoreHandle;
+use gp_client_core::session::Notice;
 use gp_client_core::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent};
 use gpui_kit::{App, AsyncApp, QuitMode};
 use serde::Deserialize;
@@ -164,6 +168,8 @@ struct Args {
   states: Vec<Case>,
   languages: Vec<String>,
   pictures: Option<PathBuf>,
+  tray: bool,
+  toast: bool,
 }
 
 fn args() -> Result<Args> {
@@ -172,6 +178,8 @@ fn args() -> Result<Args> {
     states: Vec::new(),
     languages: Vec::new(),
     pictures: None,
+    tray: false,
+    toast: false,
   };
   let mut given = std::env::args().skip(1);
   while let Some(arg) = given.next() {
@@ -187,7 +195,11 @@ fn args() -> Result<Args> {
         args.languages.push(language);
       }
       "--pictures" => args.pictures = Some(value()?.into()),
-      _ if arg.starts_with('-') => bail!("usage: demo [STATE]... [--lang en|nl|fy]... [--pictures FOLDER]"),
+      "--tray" => args.tray = true,
+      "--toast" => args.toast = true,
+      _ if arg.starts_with('-') => {
+        bail!("usage: demo [STATE]... [--lang en|nl|fy]... [--pictures FOLDER | --tray --toast]")
+      }
       _ => args.states.push(state(&arg, &cases)?),
     }
   }
@@ -210,23 +222,24 @@ fn args() -> Result<Args> {
 struct Feeds {
   _conn: watch::Sender<ConnSnapshot>,
   _app: watch::Sender<AppSnapshot>,
-  _events: broadcast::Sender<CoreEvent>,
+  events: broadcast::Sender<CoreEvent>,
 }
 
 /// Shows `case` in its window, with `language` for its texts.
-fn show(case: &Case, language: &str, cx: &mut App) -> Result<Feeds> {
+fn show(case: &Case, language: &str, args: &Args, cx: &mut App) -> Result<Feeds> {
   let (surface, _) = case.window.surface().context("the gallery is not shown here")?;
   let mut app = fixtures::app(&case.app)?;
   app.config.locale = Some(language.to_owned());
   // Without a tray, so closing the main window ends the demo.
-  app.tray_online = false;
+  app.tray_online = args.tray;
   let ui = fixtures::ui(&case.ui)?;
   let (conn_tx, conn_rx) = watch::channel(fixtures::conn(&case.conn)?);
   let (app_tx, app_rx) = watch::channel(app);
   let (events_tx, events_rx) = broadcast::channel(16);
   let (core, mut sent) = CoreHandle::unserved(conn_rx.clone(), app_rx.clone());
+  let notifier = args.toast.then(|| store::notifier(&core, cx));
   store::set_core(core, cx);
-  store::start(conn_rx, app_rx, events_rx, None, cx).update(cx, |store, cx| {
+  store::start(conn_rx, app_rx, events_rx, notifier, cx).update(cx, |store, cx| {
     store.ui = ui;
     cx.notify();
   });
@@ -244,13 +257,29 @@ fn show(case: &Case, language: &str, cx: &mut App) -> Result<Feeds> {
   Ok(Feeds {
     _conn: conn_tx,
     _app: app_tx,
-    _events: events_tx,
+    events: events_tx,
   })
 }
 
-async fn picture(case: &Case, language: &str, folder: &Path, cx: &mut AsyncApp) -> Result<()> {
+/// The parts of the app outside its windows.
+fn on_desktop(args: &Args, feeds: &Feeds, cx: &mut App) {
+  if args.tray {
+    app::listen(cx);
+    tray::start(store::core(cx), cx);
+  }
+  if args.toast {
+    let warning = Notice::SessionExpiring {
+      expires_at: store::unix_now() + 540,
+      message: String::new(),
+      can_extend: true,
+    };
+    let _ = feeds.events.send(CoreEvent::Notify(warning));
+  }
+}
+
+async fn picture(case: &Case, language: &str, args: &Args, folder: &Path, cx: &mut AsyncApp) -> Result<()> {
   let (surface, window) = case.window.surface().context("the gallery is not shown here")?;
-  let _feeds = cx.update(|cx| show(case, language, cx))?;
+  let _feeds = cx.update(|cx| show(case, language, args, cx))?;
   cx.background_executor().timer(LOOK).await;
   let handle = cx.update(|cx| cx.windows()).into_iter().next();
   let handle = handle.context("the window did not open")?;
@@ -274,7 +303,7 @@ async fn pictures(args: &Args, folder: &Path, cx: &mut AsyncApp) -> usize {
   let mut failed = 0;
   for language in &args.languages {
     for case in &args.states {
-      if let Err(e) = picture(case, language, folder, cx).await {
+      if let Err(e) = picture(case, language, args, folder, cx).await {
         eprintln!("{} in {language}: {e:#}", case.name);
         failed += 1;
       }
@@ -303,6 +332,8 @@ fn main() -> ExitCode {
     .with_assets(app::Assets)
     .with_quit_mode(QuitMode::Explicit)
     .run(move |cx| {
+      #[cfg(windows)]
+      cx.set_app_identity(&format!("{}.Demo", gp_client_core::APP_ID), "GP Client demo");
       app::init(cx);
       cx.spawn(async move |cx| {
         if let Some(folder) = &args.pictures {
@@ -317,9 +348,12 @@ fn main() -> ExitCode {
         let shown = cx.update(|cx| {
           let states = args.states.iter();
           states
-            .map(|case| show(case, &args.languages[0], cx))
+            .map(|case| show(case, &args.languages[0], &args, cx))
             .collect::<Result<Vec<_>>>()
         });
+        if let Ok([feeds, ..]) = shown.as_deref() {
+          cx.update(|cx| on_desktop(&args, feeds, cx));
+        }
         match shown {
           Ok(_feeds) => std::future::pending().await,
           Err(e) => {

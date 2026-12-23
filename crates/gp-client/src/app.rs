@@ -15,26 +15,14 @@ use crate::{store, theme, tray, widgets, windows};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UiCmd {
   Reveal,
-  #[cfg_attr(
-    windows,
-    allow(dead_code, reason = "nothing on Windows calls it before the tray has an icon")
-  )]
   Quit,
 }
 
-#[cfg_attr(
-  windows,
-  allow(dead_code, reason = "nothing on Windows calls it before the tray has an icon")
-)]
 struct Commands(UnboundedSender<UiCmd>);
 
 impl Global for Commands {}
 
 /// The sender the tray holds.
-#[cfg_attr(
-  windows,
-  allow(dead_code, reason = "nothing on Windows calls it before the tray has an icon")
-)]
 pub(crate) fn commands(cx: &App) -> UnboundedSender<UiCmd> {
   cx.global::<Commands>().0.clone()
 }
@@ -72,6 +60,14 @@ fn handle(command: UiCmd, cx: &mut App) {
   }
 }
 
+/// Opens the command channel and runs what comes in.
+pub(crate) fn listen(cx: &mut App) -> UnboundedSender<UiCmd> {
+  let (sender, receiver) = unbounded();
+  cx.set_global(Commands(sender.clone()));
+  drain(receiver, cx);
+  sender
+}
+
 fn drain(mut commands: UnboundedReceiver<UiCmd>, cx: &mut App) {
   cx.spawn(async move |cx| {
     while let Some(command) = commands.next().await {
@@ -91,22 +87,22 @@ pub(crate) fn init(cx: &mut App) {
 }
 
 pub(crate) fn run(start: Start) {
-  let (sender, receiver) = unbounded();
   gpui_kit::application()
     .with_assets(Assets)
     .with_quit_mode(QuitMode::Explicit)
     .run(move |cx| {
+      // The task bar and the notifications name the app by it.
+      #[cfg(windows)]
+      cx.set_app_identity(gp_client_core::APP_ID, crate::i18n::app_name());
       init(cx);
-      cx.set_global(Commands(sender.clone()));
+      let reveal = listen(cx);
       let store = store::init(start.core.clone(), cx);
       tray::start(start.core.clone(), cx);
       if let Some(listener) = start.listener {
-        let reveal = sender.clone();
         single_instance::serve(listener, &start.core, move || {
           let _ = reveal.unbounded_send(UiCmd::Reveal);
         });
       }
-      drain(receiver, cx);
       if start.hidden || store.read(cx).app.config.start_minimized {
         windows::start_hidden(cx);
       } else {

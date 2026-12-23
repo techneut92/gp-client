@@ -16,13 +16,13 @@ versions **independently** of the backend (which the GUI updates from
 
 - **GP Client builds and opens on Windows 11.** The program carries the C runtime
   with it. The window opens with the bundled fonts and says that the backend
-  service is missing. Not there yet on Windows: the service, the tray,
-  notifications and the built-in sign-in window. A second start shows the
-  window of the first, the remembered PIN is kept in the Credential Manager,
-  and GP Client starts at sign-in through the `Run` key of the user. For a look
-  at every screen without a
-  service there is a program with false data, `demo`, for developers. A
-  release build has no console window and writes its log to
+  service is missing. Not there yet on Windows: the service and the built-in
+  sign-in window. The tray and the notifications are those of Windows. A second
+  start shows the window of the first, the remembered PIN is kept in the
+  Credential Manager, and GP Client starts at sign-in through the `Run` key of
+  the user. For a look at every screen without a service there is a program
+  with false data, `demo`, for developers. A release build has no console
+  window and writes its log to
   `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`.
 
 ### Fixed

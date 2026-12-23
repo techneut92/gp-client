@@ -1,5 +1,8 @@
 //! Desktop specifics the toolkit does not cover.
 
+#[cfg(windows)]
+#[path = "windows/notify.rs"]
+pub mod notify;
 #[cfg(unix)]
 pub mod x11;
 
