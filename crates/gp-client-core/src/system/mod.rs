@@ -365,7 +365,7 @@ pub(crate) enum SystemCommand {
 
 /// The system task; runs for the life of the process. `router` takes its commands to the other tasks.
 pub(crate) async fn handle(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<SystemCommand>, router: CoreHandle) {
-  let lookup = release_lookup(core.options.bus);
+  let lookup = release_lookup(&core.options.bus);
   run(core, commands, router, Arc::new(host::RealHost::here()), lookup).await;
 }
 
@@ -374,7 +374,7 @@ pub(crate) async fn handle(core: Arc<CoreState>, commands: mpsc::UnboundedReceiv
 /// [`UpdateCheckError::Unreachable`] without a connection, so a test run never reaches GitHub or spends
 /// the rate limit the user's own GP Client shares. A test that needs releases serves them on loopback
 /// through [`run`]. On Windows the installer brings a new version, so nothing is looked up.
-fn release_lookup(bus: Bus) -> Lookup {
+fn release_lookup(bus: &Bus) -> Lookup {
   match bus {
     Bus::System if cfg!(windows) => Lookup::nowhere(),
     Bus::System => Lookup::at(updates::GITHUB_API),
@@ -897,14 +897,14 @@ mod tests {
   /// test run reaches GitHub. The app's core on the system bus asks GitHub over HTTPS.
   #[tokio::test]
   async fn a_test_core_never_looks_releases_up_on_github() {
-    let github = release_lookup(Bus::System);
+    let github = release_lookup(&Bus::System);
     if cfg!(windows) {
       assert_eq!(github.api, None);
     } else {
       assert_eq!(github.api.as_deref(), Some(updates::GITHUB_API));
       assert!(github.public);
     }
-    assert_eq!(release_lookup(Bus::Session).api, None);
+    assert_eq!(release_lookup(&Bus::Session).api, None);
 
     let root = tempfile::tempdir().unwrap();
     let started = test_support::build(root.path());

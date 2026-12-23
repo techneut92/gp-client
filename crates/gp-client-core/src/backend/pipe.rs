@@ -26,7 +26,7 @@ impl Events {
 pub(crate) struct Backend(Infallible);
 
 impl Backend {
-  pub(crate) async fn connect(_bus: Bus) -> std::io::Result<Self> {
+  pub(crate) async fn connect(_bus: &Bus) -> std::io::Result<Self> {
     Err(Error::new(
       ErrorKind::Unsupported,
       "there is no service for Windows yet",

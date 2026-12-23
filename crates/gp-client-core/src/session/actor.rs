@@ -369,7 +369,7 @@ pub(super) async fn run(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<
   let (events_tx, events_rx) = oneshot::channel();
   let cancels = Arc::new(AtomicU64::new(0));
   tokio::spawn(inbox(commands, events_rx, inbox_tx, Arc::clone(&cancels)));
-  let backend = Backend::connect(core.options.bus)
+  let backend = Backend::connect(&core.options.bus)
     .await
     .inspect_err(|e| tracing::error!("{NO_BACKEND}: {e}"))
     .ok();

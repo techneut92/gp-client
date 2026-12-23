@@ -142,7 +142,7 @@ pub(crate) struct Backend {
 }
 
 impl Backend {
-  pub(crate) async fn connect(bus: Bus) -> zbus::Result<Self> {
+  pub(crate) async fn connect(bus: &Bus) -> zbus::Result<Self> {
     let conn = match bus {
       Bus::System => Connection::system().await?,
       Bus::Session => Connection::session().await?,

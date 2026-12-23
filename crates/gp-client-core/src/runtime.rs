@@ -26,7 +26,7 @@ use crate::vault::{Vault, VaultError};
 use crate::{autostart, paths, pkcs11};
 
 /// The D-Bus bus the backend is reached on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Bus {
   System,
   /// Tests against the mock service.
