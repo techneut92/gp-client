@@ -492,7 +492,6 @@ name = "proxy-engine"
 window = "main"
 conn = "proxy-engine"
 app = "reshoot"
-pending_review = true
 
 [[case]]
 name = "proxy-stored"
@@ -514,7 +513,6 @@ name = "engine-unsupported-proxy"
 window = "main"
 conn = "unsupported-proxy"
 app = "reshoot"
-pending_review = true
 
 [[case]]
 name = "engine-skipped"
@@ -553,11 +551,9 @@ name = "engine-advice"
 window = "main"
 conn = "engine-advice"
 app = "reshoot"
-pending_review = true
 
 [[case]]
 name = "engine-both"
 window = "main"
 conn = "engine-both"
 app = "reshoot"
-pending_review = true
