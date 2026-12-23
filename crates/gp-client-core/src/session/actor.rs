@@ -1,25 +1,22 @@
 //! The session actor (design 1.7): one task for the life of the process that owns the backend connection,
 //! the current attempt and its job. It is the only writer of [`ConnSnapshot`] and of the backend gate.
 //! Calls that change the backend's state are awaited here, one at a time, so a cancel that arrives
-//! during `ConnectAuth` is handled after its reply (R2). Beside it, [`inbox`] reads the commands and both
-//! signal streams all the time and hands them over in order.
+//! during `ConnectAuth` is handled after its reply (R2). Beside it, [`inbox`] reads the commands and the
+//! backend's events all the time and hands them over in order.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use futures::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use zbus::message::Sequence;
-use zbus::{Message, MessageStream};
 
 use super::jobs::{self, Input, JobCtx, JobEnd, JobEvent, Prepared, write_back};
 use super::notices::{self, Edge, Edges, Key};
 use super::snapshot::{Challenge, ConnSnapshot, CoreEvent, GatewaySignInPrompt, IdentitySummary, Latency, Phase, Step};
 use super::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, ProxyRefusal, SessionCommand, view};
-use crate::backend::{Activation, Backend, CallError, GateRead, internal};
+use crate::backend::{Activation, Backend, BackendEvent, CallError, Events, GateRead, Position, internal};
 use crate::identity::{AuthMethod, GatewayModeSetting, Identity, StoredGateway, StoredSignIn};
 use crate::protocol::{
   AuthCredential, AuthPrompt, AuthPromptKind, ClientCertificate, ConnectedInfo, DisconnectReason, Extension, Failure,
@@ -246,7 +243,7 @@ struct Actor {
   warning: Option<Warning>,
   quit: Option<oneshot::Sender<()>>,
   vpnc_key: Option<Vec<IdentitySummary>>,
-  barrier: Option<Barrier<Sequence>>,
+  barrier: Option<Barrier<Position>>,
   /// An attempt of this app's ended before the backend gave it an id, while it ignored the states of
   /// any other; `State()` shows what runs now.
   resync_due: bool,
@@ -264,17 +261,8 @@ struct Actor {
 /// What [`inbox`] hands the actor, in the order it arrived.
 enum Inbox {
   Command(SessionCommand),
-  Owner {
-    old: String,
-    new: String,
-  },
-  /// A `StateChanged` from `owner`, the owner of the bus name then, received at `at`.
-  State {
-    owner: String,
-    at: Sequence,
-    state: ServiceState,
-  },
-  /// The connection to the bus closed.
+  Backend(BackendEvent),
+  /// The connection to the backend is gone for good.
   Lost,
 }
 
@@ -287,9 +275,9 @@ enum Wake {
   App,
 }
 
-async fn next(stream: &mut Option<MessageStream>) -> Option<zbus::Result<Message>> {
-  match stream {
-    Some(stream) => stream.next().await,
+async fn next(events: &mut Option<Events>) -> Option<BackendEvent> {
+  match events {
+    Some(events) => events.next().await,
     None => std::future::pending().await,
   }
 }
@@ -301,67 +289,30 @@ async fn at(instant: Option<Instant>) {
   }
 }
 
-/// The two signal streams and the owner of the bus name when they were set up; `None` for a stream
-/// that could not be set up.
-struct Streams {
-  signals: Option<MessageStream>,
-  owners: Option<MessageStream>,
-  owner: Option<String>,
-}
-
-/// Reads the commands and both streams for the life of the session, also while the actor awaits a
-/// call: a stream whose queue fills stops the connection's reader, and with it the reply the actor
-/// waits for. Starts before the bus connection, so a quit is bounded to [`QUIT_CAP`] also while the
-/// bus does not answer, and reads the streams once they arrive. Keeps only the owner's states and
-/// counts the cancels it hands over. A stream ends only with the connection, which zbus reports as an
-/// error first.
+/// Reads the commands and the events for the life of the session, also while the actor awaits a call:
+/// a queue of events that fills stops the connection's reader, and with it the reply the actor waits
+/// for. Starts before the connection, so a quit is bounded to [`QUIT_CAP`] also while the bus does not
+/// answer, and reads the events once they arrive. Counts the cancels it hands over.
 async fn inbox(
   mut commands: mpsc::UnboundedReceiver<SessionCommand>,
-  streams: oneshot::Receiver<Streams>,
+  arriving: oneshot::Receiver<Events>,
   actor: mpsc::UnboundedSender<Inbox>,
   cancels: Arc<AtomicU64>,
 ) {
-  let mut streams = Some(streams);
-  let (mut signals, mut owners, mut owner) = (None, None, None);
+  let mut arriving = Some(arriving);
+  let mut events = None;
   loop {
     let item = tokio::select! {
       biased;
-      arrived = async { streams.as_mut().expect("guarded").await }, if streams.is_some() => {
-        streams = None;
-        if let Ok(arrived) = arrived {
-          (signals, owners, owner) = (arrived.signals, arrived.owners, arrived.owner);
-        }
+      arrived = async { arriving.as_mut().expect("guarded").await }, if arriving.is_some() => {
+        arriving = None;
+        events = arrived.ok();
         continue;
       }
-      message = next(&mut owners) => match message {
-        Some(Ok(message)) => {
-          let Some((old, new)) = Backend::owner_change(&message) else { continue };
-          if !old.is_empty() && owner.as_deref() == Some(old.as_str()) {
-            owner = None;
-          }
-          if !new.is_empty() {
-            owner = Some(new.clone());
-          }
-          Inbox::Owner { old, new }
-        }
-        _ => {
-          (owners, signals) = (None, None);
-          Inbox::Lost
-        }
-      },
-      message = next(&mut signals) => match message {
-        Some(Ok(message)) => {
-          let (Some(from), Some(state)) = (owner.clone(), Backend::state_of(&message, owner.as_deref())) else {
-            continue;
-          };
-          Inbox::State {
-            owner: from,
-            at: message.recv_position(),
-            state,
-          }
-        }
-        _ => {
-          (owners, signals) = (None, None);
+      event = next(&mut events) => match event {
+        Some(event) => Inbox::Backend(event),
+        None => {
+          events = None;
           Inbox::Lost
         }
       },
@@ -394,45 +345,26 @@ fn capped(reply: oneshot::Sender<()>) -> oneshot::Sender<()> {
   done
 }
 
-async fn streams(backend: &Backend) -> Streams {
-  let signals = backend
-    .state_changes()
-    .await
-    .inspect_err(|e| tracing::error!("{e}"))
-    .ok();
-  let owners = backend
-    .owner_changes()
-    .await
-    .inspect_err(|e| tracing::error!("{e}"))
-    .ok();
-  Streams {
-    signals,
-    owners,
-    owner: backend.owner().await,
-  }
-}
-
 pub(super) async fn run(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<SessionCommand>) {
   let (job_tx, mut job_rx) = mpsc::unbounded_channel();
   let (ping_tx, mut ping_rx) = mpsc::unbounded_channel();
   let mut app = core.app.subscribe();
   let (inbox_tx, mut inbox_rx) = mpsc::unbounded_channel();
-  let (streams_tx, streams_rx) = oneshot::channel();
+  let (events_tx, events_rx) = oneshot::channel();
   let cancels = Arc::new(AtomicU64::new(0));
-  tokio::spawn(inbox(commands, streams_rx, inbox_tx, Arc::clone(&cancels)));
+  tokio::spawn(inbox(commands, events_rx, inbox_tx, Arc::clone(&cancels)));
   let backend = Backend::connect(core.options.bus)
     .await
     .inspect_err(|e| tracing::error!("no D-Bus connection for the backend: {e}"))
     .ok();
   let owner = match &backend {
     Some(backend) => {
-      let streams = streams(backend).await;
-      let owner = streams.owner.clone();
-      let _ = streams_tx.send(streams);
+      let (events, owner) = backend.events().await;
+      let _ = events_tx.send(events);
       owner
     }
     None => {
-      drop(streams_tx);
+      drop(events_tx);
       None
     }
   };
@@ -542,8 +474,8 @@ impl Actor {
   async fn wake(&mut self, wake: Wake) {
     match wake {
       Wake::Inbox(Inbox::Command(command)) => self.command(command).await,
-      Wake::Inbox(Inbox::Owner { old, new }) => self.on_owner(old, new).await,
-      Wake::Inbox(Inbox::State { owner, at, state }) => {
+      Wake::Inbox(Inbox::Backend(BackendEvent::Owner { old, new })) => self.on_owner(old, new).await,
+      Wake::Inbox(Inbox::Backend(BackendEvent::State { owner, at, state })) => {
         match Barrier::received(self.barrier.as_ref(), &owner, &at, &state) {
           Received::Apply => self.on_state(&owner, state.attempt, state.state).await,
           Received::Older => tracing::trace!("a state older than the last State() reply: skipped"),
