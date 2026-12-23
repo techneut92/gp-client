@@ -8,8 +8,9 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::time::Duration;
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use zbus::message::{Sequence, Type};
 use zbus::names::{BusName, WellKnownName};
 use zbus::proxy::{CacheProperties, MethodFlags};
@@ -19,7 +20,7 @@ use zeroize::Zeroizing;
 
 use crate::protocol::{
   self, AuthPrompt, Compat, ConnectAuthRequest, Failure, FailureKind, ProbeReply, ProbeRequest, PromptAnswer,
-  SavedSignIn, ServiceState, Target, TunnelStatistics, features,
+  SavedSignIn, ServiceState, Target, TunnelEngine, TunnelStatistics, features,
 };
 use crate::runtime::Bus;
 use crate::session::ProxyRefusal;
@@ -152,6 +153,20 @@ fn decode<R: DeserializeOwned + zbus::Type>(member: &str, reply: &Message) -> Re
 fn parse<T: DeserializeOwned>(member: &str, text: String) -> Result<T, CallError> {
   let text = Zeroizing::new(text);
   serde_json::from_str(&text).map_err(|e| undecodable(member, &e))
+}
+
+/// A state in which an engine that this version does not know is `None`. gp-protocol's own types refuse the
+/// whole state for such a name, and the window would miss the connection.
+fn service_state(text: &str) -> serde_json::Result<ServiceState> {
+  serde_json::from_str(text).or_else(|error| {
+    let mut state: Value = serde_json::from_str(text)?;
+    if let Some(info) = state.pointer_mut("/state/info").and_then(Value::as_object_mut) {
+      info.retain(|field, value| {
+        !matches!(field.as_str(), "engine" | "advisedEngine") || Option::<TunnelEngine>::deserialize(&*value).is_ok()
+      });
+    }
+    serde_json::from_value(state).map_err(|_| error)
+  })
 }
 
 /// Whether a call may start the service through D-Bus activation.
@@ -321,7 +336,8 @@ impl Backend {
         .call_method(Some(owner), OBJECT_PATH, Some(INTERFACE), "State", &())
         .await
         .map_err(|e| call_error(&e))?;
-      let state = parse("State", decode::<String>("State", &reply)?)?;
+      let text = Zeroizing::new(decode::<String>("State", &reply)?);
+      let state = service_state(&text).map_err(|e| undecodable("State", &e))?;
       Ok((state, reply.recv_position()))
     })
     .await
@@ -440,7 +456,7 @@ impl Backend {
       return None;
     }
     let text = Zeroizing::new(message.body().deserialize::<String>().ok()?);
-    serde_json::from_str(&text)
+    service_state(&text)
       .inspect_err(|e| tracing::warn!("StateChanged not decoded: {:?}", e.classify()))
       .ok()
   }
@@ -509,6 +525,8 @@ fn answered(mut properties: HashMap<String, OwnedVariant>) -> GateRead {
 
 #[cfg(test)]
 mod tests {
+  use serde_json::json;
+
   use super::*;
   use crate::protocol::RejectedField;
 
@@ -678,6 +696,48 @@ mod tests {
     };
     assert_eq!(change(DBUS), Some((":1.5".to_owned(), String::new())));
     assert_eq!(change(":1.9"), None);
+  }
+
+  #[test]
+  fn an_engine_of_a_later_backend_leaves_the_state_readable() {
+    use crate::protocol::VpnState;
+    let read = |kind: &str, engine: &str, advised: &str, mtu: Value| {
+      let gateway = json!({"name": "EU-West", "address": "gw1.example.com"});
+      let info = json!({
+        "portal": "vpn.example.com", "gateway": gateway, "gateways": [gateway], "establishedAt": 1, "session": null,
+        "tunnel": {"interface": "tun0", "ipv4": null, "ipv6": null, "gatewayIp": "192.0.2.10", "dns": [],
+          "searchDomains": [], "splitDns": [], "includedRoutes": [], "excludedRoutes": [], "mtu": mtu,
+          "truncated": false},
+        "transport": "esp", "skipped": [], "signIn": "interactive", "engine": engine, "advisedEngine": advised
+      });
+      let state = json!({"attempt": 3, "state": {"kind": kind, "retry": 1, "givesUpAt": 0, "info": info}});
+      let message = Message::signal(OBJECT_PATH, INTERFACE, "StateChanged")
+        .sender(":1.5")
+        .build(&(state.to_string(),))
+        .unwrap();
+      Backend::state_of(&message, Some(":1.5"))
+    };
+    let (native, openconnect) = (Some(TunnelEngine::Native), Some(TunnelEngine::Openconnect));
+    for kind in ["connected", "reconnecting"] {
+      for (engine, advised, expected) in [
+        ("openconnect", "native", (openconnect, native)),
+        ("openconnect", "other", (openconnect, None)),
+        ("other", "native", (None, native)),
+        ("other", "other", (None, None)),
+      ] {
+        let state = read(kind, engine, advised, json!(1400)).expect("a state");
+        let (VpnState::Connected { info } | VpnState::Reconnecting { info, .. }) = state.state else {
+          panic!("not {kind}");
+        };
+        assert_eq!((state.attempt, info.tunnel.mtu), (3, 1400));
+        assert_eq!(
+          (info.engine, info.advised_engine),
+          expected,
+          "{kind} {engine} {advised}"
+        );
+      }
+      assert_eq!(read(kind, "other", "other", json!("large")), None);
+    }
   }
 
   #[test]
