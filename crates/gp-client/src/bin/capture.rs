@@ -695,10 +695,20 @@ mod fixtures {
         }
         up(Phase::Connected, info)
       }
-      "engine" => {
+      "engine-advice" => {
+        let mut info = connected_info();
+        info.engine = Some(TunnelEngine::Openconnect);
+        info.advised_engine = Some(TunnelEngine::Native);
+        up(Phase::Connected, info)
+      }
+      "engine" | "engine-both" => {
         let mut info = connected_info();
         info.gateway = gateway("AP-South", "gw3.example.com");
         info.engine = Some(TunnelEngine::Native);
+        if name == "engine-both" {
+          info.engine = Some(TunnelEngine::Openconnect);
+          info.advised_engine = Some(TunnelEngine::Native);
+        }
         info.skipped = vec![
           SkippedGateway {
             gateway: gateway("EU-West", "gw1.example.com"),
