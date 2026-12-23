@@ -29,6 +29,14 @@ versions **independently** of the backend (which the GUI updates from
   selection skipped such a gateway and connected to another one, the main
   window says so once per connection and the details give the reason
   ([#47](https://github.com/techneut92/gp-client/issues/47)).
+- **HTTP and SOCKS5 proxy per identity.** With a backend that supports it, the
+  Connection tab of an identity has a Proxy field, and a username and password
+  once it is filled in. The portal and gateway calls, the tunnel and the
+  built-in sign-in window go through the proxy. An identity with a proxy never
+  connects without it: with a backend that does not support a proxy, the
+  connect ends with a message to update the backend. The diagnostics name only
+  the kind of proxy
+  ([#47](https://github.com/techneut92/gp-client/issues/47)).
 
 ### Changed
 - **The backend repository is now `techneut92/GlobalProtect-Service`.** The
