@@ -260,7 +260,10 @@ async fn call(clients: &Clients, name: &str, request: Request<Value>, frames: &F
     }
   };
   let outcome = shared.call(clients.generation, member, sender, args, invalid).await;
-  send(frames, &reply(id, outcome.map_err(refusal)));
+  // A backend that goes away answers nothing more.
+  if shared.live.load(Ordering::SeqCst) == clients.generation {
+    send(frames, &reply(id, outcome.map_err(refusal)));
+  }
 }
 
 type Arguments = (Member, Vec<(&'static str, Value)>, Option<String>);

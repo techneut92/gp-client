@@ -392,6 +392,26 @@ async fn a_controller_that_left_before_its_reply_is_lost() {
   assert_eq!(records.iter().filter(lost).count(), 1);
 }
 
+/// As a backend that dies: no answer comes before the end of the pipe.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mock_that_stops_leaves_a_waiting_call_without_an_answer() {
+  for _ in 0..20 {
+    let name = name();
+    let mock = mock(
+      &name,
+      "{\"expect\":\"GPService2.Disconnect\"}\n{\"reply\":{\"ok\":null},\"afterMs\":60000}",
+    )
+    .await;
+    let mut gui = Client::connect(&name).await;
+    gui.ask("Disconnect", Value::Null).await;
+    let called =
+      |record: &Record| matches!(&record.event, Event::Call { member, .. } if member == "GPService2.Disconnect");
+    mock.wait_for(WAIT, called).await.expect("Disconnect did not arrive");
+    mock.stop().await;
+    assert_eq!(gui.receive().await, None);
+  }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_name_that_is_served_stays_with_its_mock_and_stop_frees_it() {
   let name = name();

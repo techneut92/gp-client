@@ -422,9 +422,14 @@ struct Runner {
 
 impl Runner {
   async fn run(mut self, steps: Vec<Step>, stop: oneshot::Receiver<()>) {
+    let shared = Arc::clone(&self.shared);
     tokio::select! {
       () = self.play(steps) => {}
-      _ = stop => {}
+      () = async {
+        let _ = stop.await;
+        // Before the calls that wait are dropped, so that the pipe answers none of them.
+        shared.live.store(0, Ordering::SeqCst);
+      } => {}
     }
     self.leave().await;
   }
