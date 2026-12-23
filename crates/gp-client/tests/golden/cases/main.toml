@@ -477,3 +477,45 @@ ui = "details"
 [[case.clip]]
 rect = [18, 360, 424, 347]
 reason = "the details list scrolls; in nl and fy its last rows continue below the fold"
+
+# A gateway the native engine cannot serve: the attempt that failed on it, and the connection that
+# skipped it with its notice and its details.
+
+[[case]]
+name = "engine-unsupported"
+window = "main"
+conn = "unsupported"
+app = "reshoot"
+pending_review = true
+
+[[case]]
+name = "engine-skipped"
+window = "main"
+conn = "engine"
+app = "reshoot"
+pending_review = true
+
+[[case]]
+name = "details-engine"
+window = "main"
+conn = "engine"
+app = "reshoot"
+ui = "details"
+pending_review = true
+
+[[case.clip]]
+rect = [18, 360, 424, 347]
+reason = "the details list scrolls; its last rows continue below the fold"
+
+[[case]]
+name = "details-engine-end"
+window = "main"
+conn = "engine"
+app = "reshoot"
+ui = "details"
+stage = ["scroll:details-view-list"]
+pending_review = true
+
+[[case.clip]]
+rect = [18, 360, 424, 347]
+reason = "the details list scrolls; its first rows end above the fold"

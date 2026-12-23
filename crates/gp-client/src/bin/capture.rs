@@ -44,8 +44,9 @@
 //!
 //! A stage step is `click:<mark>` (a left click on the centre of the element marked so with
 //! `widgets::Mark`, such as `button-unlock` or `link-forgot`), `open:<dropdown id>` (a click on that
-//! dropdown's trigger), `type:<text>` (typed into the focused field) or `key:<keys>` (keystrokes as GPUI
-//! parses them, such as `enter` or `shift-tab`, separated by spaces). The window is drawn before every
+//! dropdown's trigger), `scroll:<mark>` (the wheel over the element marked so, down to its end),
+//! `type:<text>` (typed into the focused field) or `key:<keys>` (keystrokes as GPUI parses them, such as
+//! `enter` or `shift-tab`, separated by spaces). The window is drawn before every
 //! step, and the pointer leaves the window after the last, as in the 1.6.1 reshoot. No core serves the
 //! capture, so a step that calls core fails; a state that needs core's answer is a `ui` fixture.
 //!
@@ -96,8 +97,8 @@ use anyhow::{Context as _, Result, bail, ensure};
 use futures::FutureExt as _;
 use gpui_kit::{
   AnyWindowHandle, AppContext as _, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-  MouseUpEvent, Pixels, PlatformHeadlessRenderer, PlatformInput, PlatformTextSystem, Render, Size, Styled as _, px,
-  size,
+  MouseUpEvent, Pixels, PlatformHeadlessRenderer, PlatformInput, PlatformTextSystem, Render, ScrollDelta, ScrollEvent,
+  Size, Styled as _, px, size,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
@@ -237,6 +238,7 @@ struct Loaded {
 /// One step of a case's `stage`.
 enum Step<'a> {
   Click(String),
+  Scroll(String),
   Type(&'a str),
   Keys(Vec<gpui_kit::Keystroke>),
 }
@@ -250,6 +252,7 @@ impl<'a> Step<'a> {
     Ok(match verb {
       "click" => Step::Click(arg.to_owned()),
       "open" => Step::Click(format!("dropdown-{arg}")),
+      "scroll" => Step::Scroll(arg.to_owned()),
       "type" => Step::Type(arg),
       "key" => Step::Keys(
         arg
@@ -261,7 +264,7 @@ impl<'a> Step<'a> {
           })
           .collect::<Result<_>>()?,
       ),
-      _ => bail!("the stage step {step:?} is not click, open, type or key"),
+      _ => bail!("the stage step {step:?} is not click, open, scroll, type or key"),
     })
   }
 }
@@ -379,7 +382,8 @@ mod fixtures {
   use gp_client_core::identity::AuthMethod;
   use gp_client_core::protocol::{
     ConnectedInfo, DisconnectReason, Extension, Failure, FailureKind, Gateway, SessionInfo, SessionWarning, SignInUse,
-    SkipReason, SkippedGateway, TunnelAddress, TunnelConfiguration, TunnelStatistics, TunnelTransport,
+    SkipReason, SkippedGateway, TunnelAddress, TunnelConfiguration, TunnelEngine, TunnelStatistics, TunnelTransport,
+    features,
   };
   use gp_client_core::session::snapshot::{
     AppSnapshot, Challenge, ConnSnapshot, GatewayRow, GatewaySignInPrompt, HandlerStatus, IdentitySummary, Latency,
@@ -616,6 +620,17 @@ mod fixtures {
           unsupported: None,
         },
       }),
+      "unsupported" => ended(DisconnectReason::Failed {
+        failure: Failure {
+          kind: FailureKind::TunnelFailed,
+          detail: "The native tunnel engine cannot serve this gateway: client key: no signature scheme the gateway \
+                   accepts. To connect, choose the openconnect engine (engine = openconnect in \
+                   /etc/gpservice/tunnel.conf)"
+            .into(),
+          server: Some("gw1.example.com".into()),
+          unsupported: Some("client key: no signature scheme the gateway accepts".into()),
+        },
+      }),
       "dropped" => ended(DisconnectReason::Dropped {
         retries: 4,
         failure: Some(Failure {
@@ -657,6 +672,24 @@ mod fixtures {
           session.expires_at = Some(NOW + 9 * 60);
           session.can_extend = true;
         }
+        up(Phase::Connected, info)
+      }
+      "engine" => {
+        let mut info = connected_info();
+        info.gateway = gateway("AP-South", "gw3.example.com");
+        info.engine = Some(TunnelEngine::Native);
+        info.skipped = vec![
+          SkippedGateway {
+            gateway: gateway("EU-West", "gw1.example.com"),
+            reason: SkipReason::TunnelFailed,
+            unsupported: Some("client key: no signature scheme the gateway accepts".into()),
+          },
+          SkippedGateway {
+            gateway: gateway("US-East", "gw2.example.com"),
+            reason: SkipReason::Unreachable,
+            unsupported: None,
+          },
+        ];
         up(Phase::Connected, info)
       }
       "details" => {
@@ -871,6 +904,13 @@ mod fixtures {
           version: "1.7.0".into(),
           protocol: (6, 6),
           features: Vec::new(),
+        });
+      }
+      "tunnel-engine" => {
+        app.system.backend = Some(BackendInfo {
+          version: "1.8.0".into(),
+          protocol: (5, 6),
+          features: vec![features::TUNNEL_ENGINE.into()],
         });
       }
       "setup-no-keyring" => {
@@ -1480,6 +1520,12 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
       click_count: 1,
     }),
   };
+  let center = |step: &str, mark: &str| -> Result<gpui_kit::Point<Pixels>> {
+    let bounds = widgets::marks::MARKS
+      .with_borrow(|marks| marks.get(mark).copied())
+      .with_context(|| format!("{}: {step:?} finds nothing marked {mark:?}", case.name))?;
+    Ok(bounds.center())
+  };
   for step in &case.stage {
     let parsed = Step::parse(step)?;
     cx.run_until_parked();
@@ -1488,13 +1534,20 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
       window.draw(cx).clear(cx);
       match parsed {
         Step::Click(mark) => {
-          let at = widgets::marks::MARKS
-            .with_borrow(|marks| marks.get(&mark).copied())
-            .with_context(|| format!("{}: {step:?} finds nothing marked {mark:?}", case.name))?
-            .center();
+          let at = center(step, &mark)?;
           for input in 0..3 {
             window.dispatch_event(mouse(at, input), cx);
           }
+        }
+        Step::Scroll(mark) => {
+          let at = center(step, &mark)?;
+          window.dispatch_event(mouse(at, 0), cx);
+          let wheel = PlatformInput::Scroll(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-100_000.))),
+            ..ScrollEvent::default()
+          });
+          window.dispatch_event(wheel, cx);
         }
         Step::Type(text) => {
           for c in text.chars() {
