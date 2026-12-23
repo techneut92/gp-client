@@ -62,17 +62,25 @@ impl DetailRow {
 #[derive(IntoElement)]
 pub struct DetailCard {
   rows: Vec<DetailRow>,
+  tight: bool,
 }
 
 impl DetailCard {
   pub fn new(rows: Vec<DetailRow>) -> Self {
-    Self { rows }
+    Self { rows, tight: false }
+  }
+
+  /// Lower rows, for a card with many of them that has to fit in the window.
+  pub fn tight(mut self, tight: bool) -> Self {
+    self.tight = tight;
+    self
   }
 }
 
 impl RenderOnce for DetailCard {
   fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
     let last = self.rows.len().saturating_sub(1);
+    let row = |row| detail_row(row).when(self.tight, |this| this.py(px(8.)));
     div()
       .w_full()
       .bg(PANEL)
@@ -86,7 +94,7 @@ impl RenderOnce for DetailCard {
           .rows
           .into_iter()
           .enumerate()
-          .map(|(i, row)| detail_row(row).when(i != last, |this| this.border_b_1().border_color(LINE2))),
+          .map(|(i, detail)| row(detail).when(i != last, |this| this.border_b_1().border_color(LINE2))),
       )
   }
 }

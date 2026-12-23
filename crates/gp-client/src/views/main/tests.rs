@@ -10,15 +10,20 @@ use gp_client_core::protocol::{
   TunnelConfiguration, TunnelEngine, TunnelTransport,
 };
 use gp_client_core::session::ProxyRefusal;
-use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, IdentitySummary, Phase};
+use gp_client_core::session::snapshot::{
+  AppSnapshot, Challenge, ConnSnapshot, GatewayRow, IdentitySummary, Latency, Phase, SmartCardRef,
+};
 use gp_client_core::system::{BackendGate, InstallOutcome};
-use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, Modifiers, TestAppContext, TextRun, VisualTestContext, font};
 
 use super::{MainView, PinError, Secret, SetupError};
-use crate::i18n::{Locale, with_locale};
-use crate::store::headless::{Core, english, start_with};
+use crate::i18n::{self, Locale, with_locale};
+use crate::store::headless::{Core, english, real_text, start_with};
 use crate::store::{GatewayChoice, Install, MainRoute};
+use crate::theme::fonts::UI_FAMILY;
 use crate::theme::motion::{RECHECK_RESET, T_RECHECK_ROTATE};
+use crate::theme::text_px;
+use crate::theme::tokens::COMPACT;
 use crate::views::SurfaceView;
 use crate::windows::{self, Surface};
 
@@ -115,14 +120,23 @@ fn challenge(challenge: Challenge) -> ConnSnapshot {
 
 /// Opens the main window as a window manager would, active, and draws it.
 fn open(conn: ConnSnapshot, app: AppSnapshot, cx: &mut TestAppContext) -> (Core, VisualTestContext) {
+  open_in(Locale::En, conn, app, cx)
+}
+
+/// `open` in a language. It is the one of this thread only, so the caller draws within `with_locale` too.
+fn open_in(locale: Locale, conn: ConnSnapshot, app: AppSnapshot, cx: &mut TestAppContext) -> (Core, VisualTestContext) {
   let core = start_with(conn, app, cx);
-  let vcx = show(cx);
+  let vcx = show_in(locale, cx);
   (core, vcx)
 }
 
 /// Shows the main window, re-creating it when it is not active as on Wayland, and draws it.
 fn show(cx: &mut TestAppContext) -> VisualTestContext {
-  with_locale(Locale::En, || cx.update(|cx| windows::show(Surface::Main, cx)));
+  show_in(Locale::En, cx)
+}
+
+fn show_in(locale: Locale, cx: &mut TestAppContext) -> VisualTestContext {
+  with_locale(locale, || cx.update(|cx| windows::show(Surface::Main, cx)));
   cx.run_until_parked();
   let window = cx
     .update(|cx| cx.windows())
@@ -312,6 +326,115 @@ fn two_notices_show_together_and_close_apart(cx: &mut TestAppContext) {
   assert!(vcx.debug_bounds("engine-skipped").is_none() && vcx.debug_bounds("engine-advice").is_some());
   click(&mut vcx, "button-engine-advice-close");
   assert!(vcx.debug_bounds("engine-advice").is_none());
+}
+
+/// Every language, with the text as wide as on the screen.
+fn in_every_language(test: impl Fn(Locale, &mut TestAppContext)) {
+  for locale in Locale::ALL {
+    with_locale(locale, || test(locale, &mut real_text()));
+  }
+}
+
+/// What the main window has to scroll for, at the scales of a screen that Windows offers. Every length is
+/// rounded to the pixels of the screen, so the sum differs a little between them.
+fn hidden(vcx: &mut VisualTestContext) -> Vec<f32> {
+  let scales = [1.0, 1.25, 1.5, 2.0];
+  let hidden = scales.map(|scale| {
+    vcx.simulate_scale_factor_change(scale);
+    draw(vcx);
+    let view = view(vcx);
+    f32::from(view.read_with(vcx, |view, _| view.scroll.max_offset().y))
+  });
+  hidden.to_vec()
+}
+
+#[test]
+fn two_notices_leave_the_connection_in_a_window_of_full_height() {
+  in_every_language(|locale, cx| {
+    let both = advises(skipped(Some("no common TLS version")), Some(TunnelEngine::Native));
+    let (_core, mut vcx) = open_in(locale, both, unlocked(), cx);
+    assert_eq!(hidden(&mut vcx), [0.; 4], "{locale:?}: nothing to scroll to");
+  });
+}
+
+/// The fullest screens before a connection: a card that is not there, a script that is not allowed.
+#[test]
+fn a_full_identity_fits_in_a_window_of_full_height() {
+  let mut card = unlocked();
+  card.identities[0].auth_method = AuthMethod::SmartCard;
+  card.identities[0].smart_card = Some(SmartCardRef {
+    module_path: String::new(),
+    cert_id: "03".into(),
+    cert_manufacturer: String::new(),
+  });
+  let mut script = unlocked();
+  script.identities[0].vpnc_script_rejected = true;
+  for app in [&card, &script] {
+    in_every_language(|locale, cx| {
+      let (_core, mut vcx) = open_in(locale, ConnSnapshot::default(), app.clone(), cx);
+      view(&mut vcx).update(&mut vcx, |view, cx| {
+        if let Some(chips) = view.local.chips.as_mut() {
+          chips.found = Some(None);
+        }
+        cx.notify();
+      });
+      assert_eq!(hidden(&mut vcx), [0.; 4], "{locale:?}: nothing to scroll to");
+    });
+  }
+}
+
+/// The line below a card's title is cut after its first line in the full design and after its second in the
+/// compact one. The texts of the catalog fit in that, and the card in the window.
+#[test]
+fn the_explanation_on_a_card_fits_in_the_two_lines_of_the_compact_design() {
+  if !COMPACT {
+    return;
+  }
+  let identity = "Main office, smart card";
+  let gateways = ["ams", "fra", "lon", "nyc", "sin"].map(|name| GatewayRow {
+    gateway: Gateway {
+      name: name.into(),
+      address: format!("{name}.example.com"),
+    },
+    latency: Latency::Pending,
+  });
+  let pin = Challenge::Pin {
+    card: "YubiKey 5".into(),
+    module: String::new(),
+    certs: Vec::new(),
+    preselect: None,
+  };
+  let gateway = Challenge::Gateway {
+    prompt_id: 1,
+    preferred: String::new(),
+    gateways: gateways.to_vec(),
+  };
+  for card in [&pin, &gateway] {
+    in_every_language(|locale, cx| {
+      let conn = ConnSnapshot {
+        identity: Some(identity.into()),
+        ..challenge(card.clone())
+      };
+      let (_core, mut vcx) = open_in(locale, conn, unlocked(), cx);
+      let place = vcx.debug_bounds("chal-sub").expect("the card says what it is about");
+      let text = match card {
+        Challenge::Pin { card, .. } => i18n::pin_prompt_device(card),
+        _ => i18n::gw_sub(identity),
+      };
+      let lines = vcx.update(|window, _| {
+        let run = TextRun {
+          font: font(UI_FAMILY),
+          ..window.text_style().to_run(text.len())
+        };
+        let shaped = window
+          .text_system()
+          .shape_text(text.into(), text_px(11.5), &[run], Some(place.size.width), None);
+        shaped.expect("the text is shaped")[0].wrap_boundaries().len() + 1
+      });
+      assert!(lines <= 2, "{locale:?}: {lines} lines");
+      assert_eq!(hidden(&mut vcx), [0.; 4], "{locale:?}: nothing to scroll to");
+    });
+  }
 }
 
 /// The hero gives the reason, so the footer does not repeat it.

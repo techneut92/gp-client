@@ -64,7 +64,8 @@ impl MainView {
           .w_full()
           .px(px(18.))
           .pt(px(6.))
-          .pb(px(14.))
+          // Less below a full screen lets one more line of the compact design fit without scrolling.
+          .pb(px(if COMPACT { 6. } else { 14. }))
           .flex()
           .flex_col()
           .children(banner)
@@ -95,6 +96,8 @@ impl MainView {
         state.select(Some(&selected.name), cx);
       }
     });
+    let chips = self.chips(&selected);
+    let tight = COMPACT && chips.len() > 4;
     card::card()
       .child(card::label(i18n::main_identity()))
       .child(
@@ -104,7 +107,8 @@ impl MainView {
             .placeholder_sub(i18n::main_add_one_to_connect()),
         ),
       )
-      .child(DetailCard::new(self.chips(&selected)))
+      // A smart card makes five rows of them, which the texts of the compact design leave no space for.
+      .child(DetailCard::new(chips).tight(tight))
       .into_any_element()
   }
 
@@ -180,10 +184,14 @@ impl MainView {
       .and_then(|i| i.tunnel.ipv4.as_ref().or(i.tunnel.ipv6.as_ref()))
       .map_or_else(|| DASH.to_owned(), |a| a.address.clone());
     let interface = info.map_or_else(|| DASH.to_owned(), |i| or_dash(&i.tunnel.interface));
+    let notices = [self.skipped_notice(info, cx), self.advice_notice(info, cx)];
+    // With both of them the texts of the compact design leave a little too little of the window.
+    let tight = COMPACT && notices.iter().all(Option::is_some);
+    let gap = |size: f32, less: f32| px(if tight { less } else { size });
     let tiles = div()
       .flex()
       .gap(px(10.))
-      .mb(px(12.))
+      .mb(gap(12., 8.))
       .child(card::tile(i18n::main_your_ip(), ip, TILE_IP_VALUE))
       .child(card::tile(i18n::main_interface(), interface, TEXT));
     let portal = info.map_or_else(|| DASH.to_owned(), |i| or_dash(&i.portal));
@@ -200,10 +208,10 @@ impl MainView {
       });
       store::core(cx).set_details_open(true);
     });
-    let mut card: Vec<AnyElement> = [self.skipped_notice(info, cx), self.advice_notice(info, cx)]
+    let mut card: Vec<AnyElement> = notices
       .into_iter()
       .flatten()
-      .map(IntoElement::into_any_element)
+      .map(|notice| notice.py(gap(10., 7.)).mb(gap(12., 7.)).into_any_element())
       .collect();
     card.extend([
       tiles.into_any_element(),
@@ -211,7 +219,7 @@ impl MainView {
       div()
         .flex()
         .justify_end()
-        .mt(px(4.))
+        .mt(gap(4., 0.))
         .child(
           Button::new("details", Kind::Link)
             .label(i18n::main_details())
@@ -260,7 +268,6 @@ impl MainView {
     });
     strip()
       .debug_selector(move || id.into())
-      .mb(px(12.))
       .child(div().flex_1().min_w_0().child(text.into()))
       .child(
         WindowButton::new(close_id, Icon::Close, 11., 2.2, i18n::common_close())

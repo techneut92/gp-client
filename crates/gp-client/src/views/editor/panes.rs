@@ -14,7 +14,7 @@ use crate::i18n;
 use crate::store::{DISCARD_WINDOW, EditorState};
 use crate::theme::motion::{T_IDN_SLIDE, idn_slide};
 use crate::theme::tokens::*;
-use crate::theme::{gradient, px, text_px, usage};
+use crate::theme::{exact, gradient, px, text_px, usage};
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card;
 use crate::widgets::confirm::ConfirmButton;
@@ -82,7 +82,10 @@ fn label(text: impl Into<SharedString>) -> Div {
 /// A label with the secret suffix `manager_stored_encrypted` (ui-manager 4.1).
 fn secret_label(text: &str) -> Div {
   div()
+    .debug_selector(|| "secret-label".into())
     .flex()
+    .flex_wrap()
+    .gap_x(px(3.))
     .mb(px(8.))
     .text_size(text_px(11.))
     .font_weight(W600)
@@ -90,7 +93,7 @@ fn secret_label(text: &str) -> Div {
     .child(text.to_uppercase())
     .child(
       div()
-        .ml(px(3.))
+        .debug_selector(|| "secret-note".into())
         .font_weight(W500)
         .text_color(usage::BODY_HINT.text)
         .child(i18n::manager_stored_encrypted()),
@@ -241,7 +244,7 @@ impl Editor {
       .child(form::avatar(&frame.draft));
     let titles = div()
       .min_w_0()
-      .pt(px(2.))
+      .when(!COMPACT, |this| this.pt(px(2.)))
       .flex()
       .flex_col()
       .child(
@@ -255,7 +258,9 @@ impl Editor {
       )
       .child(
         div()
-          .mt(px(1.))
+          .debug_selector(|| "editor-sub".into())
+          // The texts of the compact design are larger in proportion, and so is the space between them.
+          .mt(if COMPACT { exact(3.) } else { px(1.) })
           .truncate()
           .text_size(text_px(11.))
           .text_color(usage::BODY_FAINT.text)
@@ -673,12 +678,15 @@ impl Editor {
   fn connection(&self, frame: &Frame, this: &WeakEntity<Self>) -> Div {
     let draft = &frame.draft;
     let numbers = [
-      (Text::Mtu, i18n::settings_lbl_mtu()),
-      (Text::Reconnect, i18n::settings_lbl_reconnect()),
-      (Text::Dpd, i18n::settings_lbl_force_dpd()),
+      (Text::Mtu, i18n::settings_lbl_mtu(), "editor-mtu"),
+      (Text::Reconnect, i18n::settings_lbl_reconnect(), "editor-reconnect"),
+      (Text::Dpd, i18n::settings_lbl_force_dpd(), "editor-dpd"),
     ]
     .into_iter()
-    .map(|(text, name)| div().child(label(name)).child(self.input(text, "")))
+    .map(|(text, name, id)| {
+      let field = div().debug_selector(move || id.into()).child(self.input(text, ""));
+      div().child(label(name)).child(field)
+    })
     .collect();
     // On Windows an identity reports this Windows, whatever it holds.
     let reported = (!cfg!(windows)).then(|| {
@@ -742,7 +750,8 @@ impl Editor {
       .child(self.input(Text::UserAgent, ""))
       .child(label(i18n::settings_lbl_client_version()).mt(px(14.)))
       .child(self.input(Text::ClientVersion, i18n::settings_ph_default()))
-      .child(grid(10., numbers).mt(px(16.)))
+      // A label that takes two lines leaves its field beside the others.
+      .child(grid(10., numbers).items_end().mt(px(16.)))
       .children(
         form::numeric_errors(draft, false)
           .into_iter()

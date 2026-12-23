@@ -16,9 +16,11 @@ use super::session::{Hint, Log, Tab};
 use super::{Pick, Text, actions, form};
 use crate::editor_fixtures;
 use crate::i18n::{self, Locale, with_locale};
-use crate::store::headless::{Core, english, start};
+use crate::store::headless::{Core, english, real_text, start};
 use crate::store::{EditorState, Store};
-use crate::theme::px;
+use crate::theme::tokens::COMPACT;
+use crate::theme::{exact, px};
+use crate::widgets::header::HEIGHT;
 use crate::windows::{self, Surface};
 
 const MODULE: &str = "/usr/lib64/pkcs11/opensc-pkcs11.so";
@@ -53,8 +55,13 @@ fn certificate(id: &str) -> CertInfo {
 
 /// Opens the editor as `windows::open_editor` does, or on a capture fixture's state.
 fn open(identity: Option<&str>, fixture: Option<&str>, cx: &mut TestAppContext) -> Harness {
+  open_in(Locale::En, identity, fixture, cx)
+}
+
+/// `open` in a language. It is the one of this thread only, so the caller draws within `with_locale` too.
+fn open_in(locale: Locale, identity: Option<&str>, fixture: Option<&str>, cx: &mut TestAppContext) -> Harness {
   let core = start(english(), cx);
-  with_locale(Locale::En, || {
+  with_locale(locale, || {
     cx.update(|cx| match fixture {
       Some(name) => {
         let ui = editor_fixtures::ui(name).unwrap_or_else(|| panic!("no fixture {name}"));
@@ -1089,6 +1096,50 @@ fn sign_in_rows_follow_the_gateway_switch(cx: &mut TestAppContext) {
   h.update(|e| e.draft.as_mut().expect("a form").as_gateway = true);
   assert!(!h.drawn("switch-editor-remember"));
   assert!(!h.drawn("button-editor-forget"));
+}
+
+/// In every language, also where a label takes two lines.
+#[test]
+fn the_three_numbers_of_the_connection_stand_in_one_line() {
+  for locale in Locale::ALL {
+    with_locale(locale, || {
+      let mut h = open_in(locale, None, Some("editor-new-connection-end"), &mut real_text());
+      let fields = ["editor-mtu", "editor-reconnect", "editor-dpd"].map(|id| h.vcx.debug_bounds(id).expect("drawn"));
+      for field in fields {
+        assert_eq!(field.top(), fields[0].top(), "{locale:?}: {fields:?}");
+        assert_eq!(field.bottom(), fields[0].bottom(), "{locale:?}: {fields:?}");
+      }
+    });
+  }
+}
+
+#[test]
+fn the_note_beside_a_secret_stays_within_its_column() {
+  for locale in Locale::ALL {
+    for fixture in ["editor-auth-cert-file", "editor-auth-card", "editor-auth-password"] {
+      with_locale(locale, || {
+        let mut h = open_in(locale, None, Some(fixture), &mut real_text());
+        let [label, note] = ["secret-label", "secret-note"].map(|id| h.vcx.debug_bounds(id).expect("drawn"));
+        assert!(
+          note.right() <= label.right(),
+          "{locale:?} {fixture}: {note:?} {label:?}"
+        );
+      });
+    }
+  }
+}
+
+#[test]
+fn the_title_and_the_line_below_it_keep_apart_inside_the_header() {
+  let mut cx = real_text();
+  let mut h = open(None, Some("editor-new-connection-end"), &mut cx);
+  let [title, sub] = ["editor-title", "editor-sub"].map(|id| h.vcx.debug_bounds(id).expect("drawn"));
+  let apart = if COMPACT { exact(3.) } else { px(1.) };
+  assert_eq!(sub.top() - title.bottom(), apart);
+  assert!(
+    title.top() > exact(0.) && sub.bottom() < px(HEIGHT),
+    "{title:?} {sub:?}"
+  );
 }
 
 #[gpui_kit::test]

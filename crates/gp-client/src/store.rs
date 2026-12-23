@@ -890,7 +890,7 @@ pub(crate) mod headless {
   use std::rc::Rc;
 
   use gp_client_core::Sent;
-  use gpui_kit::TestAppContext;
+  use gpui_kit::{TestAppContext, TestDispatcher};
 
   use super::*;
 
@@ -904,6 +904,13 @@ pub(crate) mod headless {
     pub events: broadcast::Sender<CoreEvent>,
     pub sent: Sent,
     _locale: i18n::GlobalLocale,
+  }
+
+  /// A test context that measures text as the screen shows it, for tests of what fits. The usual one makes
+  /// every character the same width.
+  pub(crate) fn real_text() -> TestAppContext {
+    let text = crate::theme::fonts::tests::text_system();
+    TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text)
   }
 
   /// An app snapshot in English, the language the tests assert in.

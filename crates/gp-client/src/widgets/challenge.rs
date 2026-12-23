@@ -86,7 +86,7 @@ impl RenderOnce for ChallengeCard {
       .child(
         div()
           .min_w_0()
-          .when(wrap, |this| this.flex_1())
+          .when(wrap || COMPACT, |this| this.flex_1())
           .child(
             div()
               .text_size(text_px(14.))
@@ -97,8 +97,11 @@ impl RenderOnce for ChallengeCard {
           .when_some(self.sub, |this, sub| {
             this.child(
               div()
+                .debug_selector(|| "chal-sub".into())
                 .mt(px(2.))
-                .when(!wrap, |this| this.truncate())
+                // Its text shrinks less than the card, so in the compact design one line is too short for it.
+                .when(!wrap && !COMPACT, |this| this.truncate())
+                .when(!wrap && COMPACT, |this| this.line_clamp(2).text_ellipsis())
                 .text_size(text_px(11.5))
                 .text_color(TEXT_PILL)
                 .child(sub),
@@ -284,7 +287,8 @@ impl GatewayRow {
 
 pub type OnSelect = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
-pub const LIST_MAX_HEIGHT: f32 = 246.0;
+/// Lower in the compact design, where the line above the list may take two lines, so that the card fits.
+pub const LIST_MAX_HEIGHT: f32 = if COMPACT { 208.0 } else { 246.0 };
 
 /// `.gw-list`: a radio group; a click or an arrow key chooses a row.
 #[derive(IntoElement)]
