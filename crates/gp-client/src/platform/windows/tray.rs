@@ -33,7 +33,8 @@ use crate::store;
 
 /// One frame of the busy animation (rust-core 5.5).
 const FRAME: Duration = Duration::from_millis(80);
-/// How long after a refusal the icon is offered again: at sign-in the app can be earlier than the task bar.
+/// How long after a refusal the icon, or a change to it, is offered again: at sign-in the app can be earlier
+/// than the task bar.
 const RETRY: Duration = Duration::from_secs(2);
 
 const OPEN: &str = "open";
@@ -183,6 +184,8 @@ struct Item {
   frame: usize,
   /// `None` while the task bar does not take it.
   icon: Option<TrayIcon>,
+  /// The task bar did not take the last change, so it can show an older state.
+  refused: bool,
   core: Arc<dyn TrayCore>,
 }
 
@@ -204,6 +207,7 @@ impl Item {
     self.icon = offered
       .inspect_err(|e| tracing::debug!("the task bar does not take the icon: {e:#}"))
       .ok();
+    self.refused = false;
     self.core.set_tray_online(self.icon.is_some());
   }
 
@@ -220,18 +224,57 @@ impl Item {
       Ok(menu) => icon.set_menu(Some(Box::new(menu))),
       Err(e) => tracing::warn!("the menu of the tray was not changed: {e}"),
     }
-    let _ = icon.set_tooltip(Some(tooltip(&self.model)));
-    self.paint();
+    self.tell();
   }
 
-  /// Fails while the task bar starts again; the crate then offers the icon by itself, as it last was.
-  fn paint(&self) {
-    if let Some(icon) = &self.icon
-      && let Err(e) = icon.set_icon(Some(self.art.of(&self.model, self.frame)))
-    {
-      tracing::debug!("the icon in the tray was not changed: {e}");
+  /// Gives the icon the tooltip and the picture of the model.
+  fn tell(&mut self) {
+    if let Some(icon) = &self.icon {
+      self.refused = refused(icon.set_tooltip(Some(tooltip(&self.model))));
+    }
+    if !self.refused {
+      self.paint();
     }
   }
+
+  fn paint(&mut self) {
+    if let Some(icon) = &self.icon {
+      self.refused = refused(icon.set_icon(Some(self.art.of(&self.model, self.frame))));
+    }
+  }
+
+  /// How long until the next [`Item::tick`]; `None` while there is nothing to do.
+  fn pause(&self) -> Option<Duration> {
+    if self.icon.is_none() || self.refused {
+      Some(RETRY)
+    } else {
+      self.model.busy().then_some(FRAME)
+    }
+  }
+
+  fn tick(&mut self) {
+    if self.icon.is_none() {
+      self.offer();
+    } else if self.refused {
+      self.tell();
+      if self.refused {
+        // The task bar no longer knows this icon.
+        self.icon = None;
+        self.core.set_tray_online(false);
+      }
+    } else {
+      self.frame = self.frame.wrapping_add(1);
+      self.paint();
+    }
+  }
+}
+
+/// The task bar refuses a change while it starts again, and the crate then offers the icon as it was before
+/// that change.
+fn refused(change: tray_icon::Result<()>) -> bool {
+  change
+    .inspect_err(|e| tracing::debug!("the icon in the tray was not changed: {e}"))
+    .is_err()
 }
 
 /// Starts the tray and keeps it in step with the store.
@@ -317,23 +360,14 @@ fn serve(first: Model, core: Arc<dyn TrayCore>, models: &Receiver<Option<Model>>
     model: first,
     frame: 0,
     icon: None,
+    refused: false,
     core,
   };
   item.offer();
-  let mut next = Instant::now();
+  let mut pause = item.pause();
+  let mut since = Instant::now();
   loop {
-    let pause = if item.icon.is_none() {
-      Some(RETRY)
-    } else {
-      item.model.busy().then_some(FRAME)
-    };
-    let now = Instant::now();
-    match pause {
-      Some(pause) if next <= now => next = now + pause,
-      Some(pause) => next = next.min(now + pause),
-      None => next = now,
-    }
-    wake.wait(pause.map(|_| next.saturating_duration_since(Instant::now())));
+    wake.wait(pause.map(|pause| pause.saturating_sub(since.elapsed())));
     loop {
       match models.try_recv() {
         Ok(Some(model)) => item.show(model),
@@ -341,14 +375,14 @@ fn serve(first: Model, core: Arc<dyn TrayCore>, models: &Receiver<Option<Model>>
         Err(TryRecvError::Empty) => break,
       }
     }
-    if Instant::now() < next {
-      continue;
+    // Models that come one after the other do not put the tick off; another pause starts anew.
+    let due = item.pause() == pause && pause.is_some_and(|pause| since.elapsed() >= pause);
+    if due {
+      item.tick();
     }
-    if item.icon.is_none() {
-      item.offer();
-    } else if item.model.busy() {
-      item.frame = item.frame.wrapping_add(1);
-      item.paint();
+    if due || item.pause() != pause {
+      pause = item.pause();
+      since = Instant::now();
     }
   }
 }
