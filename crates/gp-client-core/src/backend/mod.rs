@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use zeroize::Zeroizing;
 
-use crate::protocol::{Failure, FailureKind, ServiceState};
+use crate::protocol::{self, Compat, Failure, FailureKind, ServiceState, features};
 use crate::session::ProxyRefusal;
 use crate::system::{BackendGate, BackendInfo};
 
@@ -52,11 +52,32 @@ impl CallError {
 }
 
 pub(crate) fn internal(detail: impl Into<String>) -> Failure {
+  failure(FailureKind::Internal, detail)
+}
+
+fn failure(kind: FailureKind, detail: impl Into<String>) -> Failure {
   Failure {
-    kind: FailureKind::Internal,
+    kind,
     detail: detail.into(),
     server: None,
     unsupported: None,
+  }
+}
+
+/// The failure of a call the backend answered with its error `code` (design 1.7): `NotAuthorized` is
+/// `notAuthorized`, `Rejected` carries the backend's failure in its message, `StalePrompt` is
+/// [`CallError::Stale`], anything else is `internal` with the error name.
+fn answered_error(code: &str, message: Option<&str>) -> CallError {
+  let name = format!("{ERRORS}{code}");
+  match code {
+    "StalePrompt" => CallError::Stale,
+    "NotAuthorized" => CallError::Failed(failure(FailureKind::NotAuthorized, name)),
+    "Rejected" => CallError::Failed(
+      message
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_else(|| internal(name)),
+    ),
+    _ => CallError::Failed(internal(name)),
   }
 }
 
@@ -143,6 +164,33 @@ pub(crate) struct GateRead {
 impl GateRead {
   fn without_info(gate: BackendGate) -> Self {
     Self { gate, info: None }
+  }
+
+  /// From what a backend tells about itself. One without a range is older than 1.7.0.
+  fn answered(protocol: Option<(u32, u32)>, version: Option<String>, features: Vec<String>) -> Self {
+    let gate = match protocol.map(|(min, max)| protocol::negotiate(min, max)) {
+      Some(Compat::Ok(_)) => BackendGate::Ok,
+      Some(Compat::PeerTooNew) => BackendGate::TooNew,
+      Some(Compat::PeerTooOld) | None => BackendGate::TooOld,
+    };
+    let info = protocol.zip(version).map(|(protocol, version)| BackendInfo {
+      version,
+      protocol,
+      features,
+    });
+    Self { gate, info }
+  }
+
+  /// The backend `owner` that answered, when it lists the feature `proxy`.
+  fn takes_proxy(self, owner: Option<String>) -> Result<ProxyBackend, CallError> {
+    let info = self
+      .info
+      .filter(|info| self.gate == BackendGate::Ok && info.has(features::PROXY));
+    let (info, owner) = info.zip(owner).ok_or(CallError::NoProxy)?;
+    Ok(ProxyBackend {
+      owner,
+      takes_engine: info.has(features::TUNNEL_ENGINE),
+    })
   }
 }
 

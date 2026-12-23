@@ -16,14 +16,15 @@ use zbus::{Connection, DynamicType, MatchRule, Message, MessageStream, OwnedVari
 use zeroize::Zeroizing;
 
 use super::{
-  Activation, BackendEvent, CallError, ERRORS, GateRead, ProxyBackend, READ_LIMIT, encode, internal, parse, read,
+  Activation, BackendEvent, CallError, ERRORS, GateRead, ProxyBackend, READ_LIMIT, answered_error, encode, failure,
+  internal, parse, read,
 };
 use crate::protocol::{
-  self, AuthPrompt, Compat, ConnectAuthRequest, Failure, FailureKind, ProbeReply, ProbeRequest, PromptAnswer,
-  SavedSignIn, ServiceState, Target, TunnelStatistics, features,
+  AuthPrompt, ConnectAuthRequest, FailureKind, ProbeReply, ProbeRequest, PromptAnswer, SavedSignIn, ServiceState,
+  Target, TunnelStatistics,
 };
 use crate::runtime::Bus;
-use crate::system::{BackendGate, BackendInfo};
+use crate::system::BackendGate;
 
 const BUS_NAME: &str = "io.github.techneut92.GPService";
 const OBJECT_PATH: &str = "/io/github/techneut92/GPService";
@@ -39,36 +40,19 @@ fn bus_name() -> BusName<'static> {
   BusName::WellKnown(WellKnownName::from_static_str_unchecked(BUS_NAME))
 }
 
-/// The one mapping (design 1.7): `NotAuthorized` is `notAuthorized`, `Rejected` carries the backend's
-/// failure, `StalePrompt` is [`CallError::Stale`], a backend that left or is not running is
-/// `backendStopped`, anything else is `internal` with the error name.
+/// The one mapping (design 1.7): the backend's own errors through [`answered_error`], a backend that left
+/// or is not running is `backendStopped`, anything else is `internal` with the error name.
 fn call_error(error: &zbus::Error) -> CallError {
   let Some((name, description)) = reply_error(error) else {
     return CallError::Failed(internal(error.to_string()));
   };
   let name = name.as_str();
   if gone(name) {
-    return CallError::Failed(Failure {
-      kind: FailureKind::BackendStopped,
-      detail: name.to_owned(),
-      server: None,
-      unsupported: None,
-    });
+    return CallError::Failed(failure(FailureKind::BackendStopped, name));
   }
   match name.strip_prefix(ERRORS) {
-    Some("StalePrompt") => CallError::Stale,
-    Some("NotAuthorized") => CallError::Failed(Failure {
-      kind: FailureKind::NotAuthorized,
-      detail: name.to_owned(),
-      server: None,
-      unsupported: None,
-    }),
-    Some("Rejected") => CallError::Failed(
-      description
-        .and_then(|text| serde_json::from_str::<Failure>(text).ok())
-        .unwrap_or_else(|| internal(name)),
-    ),
-    _ => CallError::Failed(internal(name)),
+    Some(code) => answered_error(code, description),
+    None => CallError::Failed(internal(name)),
   }
 }
 
@@ -202,14 +186,8 @@ impl Backend {
         .call_method(Some(BUS_NAME), OBJECT_PATH, Some(PROPERTIES), "GetAll", &(INTERFACE,))
         .await
         .map_err(|e| call_error(&e))?;
-      let GateRead { gate, info } = answered(decode("Features", &reply)?);
-      let info = info.filter(|info| gate == BackendGate::Ok && info.has(features::PROXY));
       let owner = reply.header().sender().map(ToString::to_string);
-      let (info, owner) = info.zip(owner).ok_or(CallError::NoProxy)?;
-      Ok(ProxyBackend {
-        owner,
-        takes_engine: info.has(features::TUNNEL_ENGINE),
-      })
+      answered(decode("Features", &reply)?).takes_proxy(owner)
     })
     .await
   }
@@ -456,17 +434,7 @@ fn answered(mut properties: HashMap<String, OwnedVariant>) -> GateRead {
     .remove("Features")
     .and_then(|value| Vec::<String>::try_from(value).ok())
     .unwrap_or_default();
-  let gate = match protocol.map(|(min, max)| protocol::negotiate(min, max)) {
-    Some(Compat::Ok(_)) => BackendGate::Ok,
-    Some(Compat::PeerTooNew) => BackendGate::TooNew,
-    Some(Compat::PeerTooOld) | None => BackendGate::TooOld,
-  };
-  let info = protocol.zip(version).map(|(protocol, version)| BackendInfo {
-    version,
-    protocol,
-    features,
-  });
-  GateRead { gate, info }
+  GateRead::answered(protocol, version, features)
 }
 
 #[cfg(test)]
@@ -474,7 +442,8 @@ mod tests {
   use serde_json::json;
 
   use super::*;
-  use crate::protocol::{RejectedField, TunnelEngine};
+  use crate::protocol::{self, Failure, RejectedField, TunnelEngine};
+  use crate::system::BackendInfo;
 
   /// The error zbus makes of an error reply named `name`.
   fn method_error(name: &str, description: Option<&str>) -> zbus::Error {
