@@ -66,7 +66,7 @@ impl RenderOnce for Header {
       .border_color(LINE)
       .on_mouse_down(MouseButton::Left, |_, window, _| start_move(window))
       .children(self.left)
-      .child(div().flex().items_center().gap(px(10.)).children(self.right))
+      .child(div().min_w_0().flex().items_center().gap(px(10.)).children(self.right))
   }
 }
 
@@ -95,6 +95,7 @@ pub(super) fn moves() -> usize {
 /// `.brand`: the shield mark and "GP Client", the second word in the soft accent.
 pub fn brand(first: impl Into<SharedString>, second: impl Into<SharedString>) -> Div {
   div()
+    .flex_none()
     .flex()
     .items_center()
     .gap(px(10.))
@@ -121,7 +122,8 @@ pub fn brand(first: impl Into<SharedString>, second: impl Into<SharedString>) ->
     )
 }
 
-/// `.pill`: the connection state in words with its coloured dot, which pulses while `live`.
+/// `.pill`: the connection state in words with its coloured dot, which pulses while `live`. Words that
+/// are too long for the header are cut, so that the window buttons stay in it.
 #[derive(IntoElement)]
 pub struct StatusPill {
   text: SharedString,
@@ -171,6 +173,7 @@ impl RenderOnce for StatusPill {
       dot.into_any_element()
     };
     div()
+      .min_w_0()
       .flex()
       .items_center()
       .gap(px(8.))
@@ -185,7 +188,7 @@ impl RenderOnce for StatusPill {
       .text_size(px(11.5))
       .text_color(TEXT_PILL)
       .child(dot)
-      .child(self.text)
+      .child(div().min_w_0().truncate().child(self.text))
   }
 }
 
@@ -267,6 +270,7 @@ impl RenderOnce for WindowButton {
       .mark(selector)
       .group(group.clone())
       .relative()
+      .flex_none()
       .size(px(30.))
       .rounded(px(8.))
       .cursor_pointer()

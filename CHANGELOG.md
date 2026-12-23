@@ -21,6 +21,11 @@ versions **independently** of the backend (which the GUI updates from
   user and the built-in sign-in window. For a look at every screen without a
   service there is a program with false data, `demo`, for developers.
 
+### Fixed
+
+- **The close button stays in the main window.** In Dutch and Frisian the text
+  "Disconnecting" in the header is so long that it pushed the button out.
+
 ## [2.1.0] - 2026-12-24
 
 The choice of a tunnel engine, the rekey policy and the proxy need backend

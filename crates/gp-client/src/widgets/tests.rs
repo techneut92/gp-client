@@ -21,7 +21,7 @@ use super::confirm::ConfirmButton;
 use super::dropdown::{Choice, Dropdown, DropdownEvent, DropdownState, Look};
 use super::field::{self as field_mod, Field, FieldState};
 use super::gallery::{self, Gallery, GalleryPage};
-use super::header::{self, Header, WindowButton, WindowKind};
+use super::header::{self, Header, StatusPill, WindowButton, WindowKind};
 use super::hero::Hero;
 use super::icons::{self, Art, Icon};
 use super::language::{self, LanguagePicker};
@@ -1262,6 +1262,29 @@ fn the_window_buttons_click_without_moving_the_window_and_the_bar_moves_it(cx: &
     "Tab reaches the first window button and Enter clicks it"
   );
   assert_eq!(header::moves(), moves + 1);
+}
+
+#[gpui_kit::test]
+fn a_long_state_leaves_the_window_buttons_in_the_header(cx: &mut TestAppContext) {
+  let (_, mut vcx) = mount(
+    cx,
+    300.,
+    120.,
+    |_, _| (),
+    |_, _, _| {
+      Header::new()
+        .left(header::brand("GP", "Client"))
+        .child(StatusPill::new(
+          "A state that takes more words than there is room for",
+          crate::theme::tokens::GREEN,
+          true,
+        ))
+        .child(WindowButton::new("close", Icon::Close, 14., 2., "Close"))
+        .into_any_element()
+    },
+  );
+  let close = bounds(&mut vcx, "button-close");
+  assert_eq!((close.size.width, close.right()), (px(30.), px(292.)));
 }
 
 #[gpui_kit::test]
