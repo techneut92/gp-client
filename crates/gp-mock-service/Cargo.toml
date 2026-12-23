@@ -12,11 +12,13 @@ repository.workspace = true
 [dependencies]
 gp-protocol.workspace = true
 gp-sso.workspace = true
-zbus.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+zbus.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

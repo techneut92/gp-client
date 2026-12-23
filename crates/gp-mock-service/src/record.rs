@@ -13,7 +13,7 @@ pub struct Record {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Event {
-  /// The service owns the bus name under this unique name.
+  /// The service owns the bus name under this unique name, or serves the pipe of this name.
   Ready { unique_name: String },
   /// A method call or property read; `args` holds the decoded arguments by name.
   Call {

@@ -228,12 +228,12 @@ impl V6 {
 
   async fn state(&self, #[zbus(header)] header: Header<'_>) -> String {
     self.0.read(Member::V6State, Some(&header));
-    self.0.state_json()
+    serde_json::to_string(&*lock(&self.0.state)).unwrap_or_default()
   }
 
   async fn statistics(&self, #[zbus(header)] header: Header<'_>) -> String {
     self.0.read(Member::V6Statistics, Some(&header));
-    self.0.statistics_json()
+    serde_json::to_string(&self.0.statistics()).unwrap_or_default()
   }
 
   async fn vpnc_scripts(&self, #[zbus(header)] header: Header<'_>) -> Vec<String> {

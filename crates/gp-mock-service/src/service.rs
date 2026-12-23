@@ -14,22 +14,37 @@ use crate::project;
 use crate::record::{Event, Record};
 use crate::scenario::{Action, Expect, Interface, Member, MockError, Property, Scenario, Serve, Step, decode_exact};
 
+#[cfg(unix)]
 mod dbus;
+#[cfg(windows)]
+mod pipe;
 
+#[cfg(unix)]
 use dbus::Instance;
+#[cfg(windows)]
+use pipe::Instance;
 
+#[cfg(unix)]
 pub type StartError = zbus::Error;
+#[cfg(windows)]
+pub type StartError = std::io::Error;
 
 const STATE_CHANGED: &str = "GPService2.StateChanged";
+#[cfg(unix)]
 const VPN_STATE_CHANGED: &str = "GPService1.VpnStateChanged";
 
-/// The bus the mock claims the name on.
+/// The bus the mock claims the name on, or its pipe on Windows.
 #[derive(Debug, Clone)]
 pub enum Bus {
   /// `DBUS_SESSION_BUS_ADDRESS`.
+  #[cfg(unix)]
   Session,
   /// A bus address such as `unix:path=/tmp/bus`.
+  #[cfg(unix)]
   Address(String),
+  /// The name of the pipe, without the `\\.\pipe\` before it.
+  #[cfg(windows)]
+  Pipe(String),
 }
 
 /// Receives every record in order, for example to print it, on a thread of its own: a sink that blocks,
@@ -47,8 +62,7 @@ pub struct Mock {
 
 impl Mock {
   /// Claims the bus name and starts the scenario; leading `property` lines apply before the name is
-  /// claimed. Fails with [`zbus::Error::NameTaken`] while another connection owns the name. Needs a
-  /// tokio runtime.
+  /// claimed. Fails while another connection owns the name. Needs a tokio runtime.
   pub async fn start(scenario: Scenario, bus: Bus, sink: Option<Sink>) -> Result<Self, StartError> {
     let Scenario { serve, vars, steps } = scenario;
     let (inbox, inputs) = mpsc::unbounded_channel();
@@ -202,7 +216,8 @@ struct Props {
 impl Default for Props {
   fn default() -> Self {
     Self {
-      protocol_range: (5, 6),
+      // A pipe has no protocol 5.
+      protocol_range: if cfg!(windows) { (6, 6) } else { (5, 6) },
       version: "1.7.0 (mock)".to_owned(),
       features: None,
       statistics: TunnelStatistics {
@@ -331,17 +346,12 @@ impl Shared {
       .unwrap_or_else(|_| Err(MockError::failed("gp-mock-service dropped the call")))
   }
 
-  fn state_json(&self) -> String {
-    serde_json::to_string(&*lock(&self.state)).unwrap_or_default()
-  }
-
-  fn statistics_json(&self) -> String {
+  fn statistics(&self) -> Option<TunnelStatistics> {
     let active = matches!(
       lock(&self.state).state,
       VpnState::Connected { .. } | VpnState::Reconnecting { .. }
     );
-    let statistics = active.then(|| lock(&self.props).statistics);
-    serde_json::to_string(&statistics).unwrap_or_default()
+    active.then(|| lock(&self.props).statistics)
   }
 
   fn signal(&self, member: &str, body: &str) {
@@ -630,7 +640,11 @@ mod tests {
   async fn inputs_of_an_instance_that_left_fail_without_a_violation() {
     let (inbox, inputs) = mpsc::unbounded_channel();
     let serve = Serve { v5: true, v6: true };
-    let shared = Arc::new(Shared::new(Bus::Session, serve, None, inbox));
+    #[cfg(unix)]
+    let bus = Bus::Session;
+    #[cfg(windows)]
+    let bus = Bus::Pipe(String::new());
+    let shared = Arc::new(Shared::new(bus, serve, None, inbox));
     shared.live.store(2, Ordering::SeqCst);
     let mut runner = Runner {
       shared: Arc::clone(&shared),

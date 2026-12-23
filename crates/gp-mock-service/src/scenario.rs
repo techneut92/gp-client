@@ -704,6 +704,7 @@ fn error_outcome(interface: Interface, object: &Map<String, Value>) -> Result<Ou
   } else {
     interface.error_name(short)
   };
+  #[cfg(unix)]
   zbus::names::ErrorName::try_from(full.as_str()).map_err(|err| format!("`{full}` is no error name: {err}"))?;
   if object.contains_key("message") && object.contains_key("failure") {
     return Err("an error reply has a `message` or a `failure`, not both".to_owned());
