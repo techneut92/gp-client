@@ -63,6 +63,7 @@ pub(crate) fn internal(detail: impl Into<String>) -> Failure {
     kind: FailureKind::Internal,
     detail: detail.into(),
     server: None,
+    unsupported: None,
   }
 }
 
@@ -79,6 +80,7 @@ fn call_error(error: &zbus::Error) -> CallError {
       kind: FailureKind::BackendStopped,
       detail: name.to_owned(),
       server: None,
+      unsupported: None,
     });
   }
   match name.strip_prefix(ERRORS) {
@@ -87,6 +89,7 @@ fn call_error(error: &zbus::Error) -> CallError {
       kind: FailureKind::NotAuthorized,
       detail: name.to_owned(),
       server: None,
+      unsupported: None,
     }),
     Some("Rejected") => CallError::Failed(
       description
@@ -508,6 +511,7 @@ mod tests {
       },
       detail: "not allowlisted".into(),
       server: None,
+      unsupported: None,
     };
     let rejected = method_error(
       "io.github.techneut92.GPService2.Error.Rejected",

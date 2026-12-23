@@ -344,6 +344,7 @@ async fn error_replies_resolve_their_templates_when_sent() {
       kind: FailureKind::Network,
       detail: "refused by 127.0.0.1:4443".to_owned(),
       server: Some("127.0.0.1:4443".to_owned()),
+      unsupported: None,
     }
   );
   finished(&mock).await;

@@ -68,6 +68,7 @@ fn connected() -> ConnSnapshot {
       transport: TunnelTransport::Esp,
       skipped: Vec::new(),
       sign_in: SignInUse::Interactive,
+      engine: None,
     })),
     ..ConnSnapshot::default()
   }
@@ -184,6 +185,7 @@ fn a_crashed_sign_in_after_an_update_offers_a_restart(cx: &mut TestAppContext) {
         kind,
         detail: String::new(),
         server: None,
+        unsupported: None,
       },
     }),
     ..ConnSnapshot::default()

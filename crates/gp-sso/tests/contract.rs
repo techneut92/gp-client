@@ -85,6 +85,7 @@ fn failed() -> SsoResult {
       },
       detail: "certificate expired".into(),
       server: Some("idp.example.com".into()),
+      unsupported: None,
     },
   }
 }
@@ -169,6 +170,7 @@ fn result_wire_shapes_round_trip() {
           "kind": { "code": "serverCertificate", "reason": "expired" },
           "detail": "certificate expired",
           "server": "idp.example.com",
+          "unsupported": null,
         },
       }),
     ),

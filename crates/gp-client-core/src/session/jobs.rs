@@ -610,6 +610,7 @@ pub(super) fn target(identity: &Identity, client_certificate: Option<ClientCerti
     } else {
       SsoMode::Embedded
     },
+    proxy: None,
   }
 }
 

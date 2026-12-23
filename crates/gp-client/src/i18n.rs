@@ -627,6 +627,7 @@ mod tests {
       kind,
       detail: String::new(),
       server: None,
+      unsupported: None,
     }
   }
 
@@ -770,6 +771,7 @@ mod tests {
         kind: FailureKind::Network,
         detail: String::new(),
         server: None,
+        unsupported: None,
       },
     });
     let conn = |phase, ended| ConnSnapshot {

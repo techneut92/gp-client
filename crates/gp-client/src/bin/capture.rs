@@ -502,6 +502,7 @@ mod fixtures {
       transport: TunnelTransport::Esp,
       skipped: Vec::new(),
       sign_in: SignInUse::Interactive,
+      engine: None,
     }
   }
 
@@ -560,6 +561,7 @@ mod fixtures {
             kind: FailureKind::Network,
             detail: String::new(),
             server: Some("vpn.example.com".into()),
+            unsupported: None,
           },
         }),
         ..ConnSnapshot::default()
@@ -608,6 +610,7 @@ mod fixtures {
                    username or password"
             .into(),
           server: Some("gw1.example.com".into()),
+          unsupported: None,
         },
       }),
       "dropped" => ended(DisconnectReason::Dropped {
@@ -616,6 +619,7 @@ mod fixtures {
           kind: FailureKind::Network,
           detail: "gw1.example.com: connection timed out".into(),
           server: Some("gw1.example.com".into()),
+          unsupported: None,
         }),
       }),
       "session-ended" => ended(DisconnectReason::SessionEnded {
@@ -665,6 +669,7 @@ mod fixtures {
         info.skipped = vec![SkippedGateway {
           gateway: gateway("US-East", "gw2.example.com"),
           reason: SkipReason::Unreachable,
+          unsupported: None,
         }];
         ConnSnapshot {
           statistics: Some(TunnelStatistics {

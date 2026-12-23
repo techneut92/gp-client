@@ -505,6 +505,7 @@ mod tests {
       kind: FailureKind::Network,
       detail: "connection refused".into(),
       server: None,
+      unsupported: None,
     }
   }
 

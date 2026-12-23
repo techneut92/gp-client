@@ -254,6 +254,7 @@ mod tests {
       transport: TunnelTransport::Esp,
       skipped: Vec::new(),
       sign_in: SignInUse::Saved,
+      engine: None,
     }
   }
 
@@ -262,6 +263,7 @@ mod tests {
       kind,
       detail: "hunter2-pw cookie-ABCDEF S3cr3t-PIN-4711 SAMLResponse=PHNhbWw".into(),
       server: Some(server.into()),
+      unsupported: None,
     }
   }
 
@@ -418,6 +420,7 @@ mod tests {
           },
           detail: String::new(),
           server: None,
+          unsupported: None,
         },
       }),
       ..ConnSnapshot::default()

@@ -964,6 +964,7 @@ mod tests {
       transport: TunnelTransport::Esp,
       skipped: Vec::new(),
       sign_in: SignInUse::Interactive,
+      engine: None,
     }))
   }
 
@@ -996,6 +997,7 @@ mod tests {
           kind,
           detail: String::new(),
           server: None,
+          unsupported: None,
         },
       }),
       ..snapshot(seq, Phase::Idle)
@@ -1468,6 +1470,7 @@ mod tests {
           kind: FailureKind::Network,
           detail: String::new(),
           server: None,
+          unsupported: None,
         },
       }));
       cx.run_until_parked();

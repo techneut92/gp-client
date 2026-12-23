@@ -127,6 +127,7 @@ pub(crate) fn failure(kind: FailureKind, detail: &str) -> Failure {
     kind,
     detail: detail.to_owned(),
     server: None,
+    unsupported: None,
   }
 }
 

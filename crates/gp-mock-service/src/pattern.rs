@@ -148,6 +148,7 @@ fn targets() -> Vec<Target> {
         client_version: None,
       },
       sso: SsoMode::Embedded,
+      proxy: None,
     })
     .collect()
 }
@@ -221,6 +222,8 @@ impl Shaped for ConnectAuthRequest {
           hip: false,
           gateway_ip: IpPreference::Auto,
           auto_extend_session: false,
+          engine: None,
+          rekey: None,
         },
       })
       .collect()

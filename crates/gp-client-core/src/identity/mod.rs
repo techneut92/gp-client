@@ -413,6 +413,8 @@ impl Identity {
       hip: self.hip,
       gateway_ip: self.gateway_ip(),
       auto_extend_session: self.auto_extend_session,
+      engine: None,
+      rekey: None,
     }
   }
 

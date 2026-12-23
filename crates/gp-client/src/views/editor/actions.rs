@@ -198,6 +198,7 @@ pub(super) fn detect(store: &Entity<Store>, cx: &mut App) {
         kind: FailureKind::Internal,
         detail: "core did not answer the probe".into(),
         server: None,
+        unsupported: None,
       })
     });
     let scan = apply(&target, id, cx, |editor| {

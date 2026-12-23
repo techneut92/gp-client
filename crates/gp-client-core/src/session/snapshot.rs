@@ -207,6 +207,7 @@ mod tests {
       kind: FailureKind::TlsHandshake,
       detail: String::new(),
       server: None,
+      unsupported: None,
     };
     let idle = |ended| ConnSnapshot {
       ended,

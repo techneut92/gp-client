@@ -857,6 +857,7 @@ impl Actor {
         kind: FailureKind::BackendStopped,
         detail: "the backend left the bus".into(),
         server: None,
+        unsupported: None,
       };
       if a.connected_once {
         DisconnectReason::Dropped {

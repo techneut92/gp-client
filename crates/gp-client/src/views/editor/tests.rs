@@ -447,6 +447,7 @@ fn a_certificate_probe_picks_what_the_identity_has() {
       kind: FailureKind::ClientCertificateRequired,
       detail: String::new(),
       server: None,
+      unsupported: None,
     })
   };
   let mut editor = EditorState {
