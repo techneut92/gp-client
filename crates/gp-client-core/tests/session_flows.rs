@@ -1,12 +1,12 @@
 //! Design 7.4 scenarios 1 to 10, 21 and 22, the tunnel engine option, the proxy, R21 and `vpnc_script_rejected`:
 //! sign-in flows from connect to disconnect against gp-mock-service and gp-fake-sso.
-// They need a session bus.
-#![cfg(unix)]
 
 #[path = "session_harness.rs"]
 mod harness;
 
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -19,20 +19,24 @@ use gp_client_core::protocol::features::{PROXY, TUNNEL_ENGINE};
 use gp_client_core::protocol::{
   DisconnectReason, Extension, FailureKind, FileField, IpPreference, Secret, SignInUse, TunnelEngine,
 };
-use gp_client_core::session::snapshot::{
-  AppSnapshot, Challenge, ConnSnapshot, CoreEvent, GatewaySignInPrompt, HandlerStatus, Latency, Phase, Step,
-};
+#[cfg(unix)]
+use gp_client_core::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent};
+use gp_client_core::session::snapshot::{Challenge, GatewaySignInPrompt, HandlerStatus, Latency, Phase, Step};
 use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, ProxyRefusal};
+#[cfg(unix)]
 use gp_client_core::single_instance::{self, Instance};
 use gp_mock_service::fake_sso::SsoRecord;
 use gp_mock_service::{Blackhole, Event};
 use gp_sso::proxy::{ProxyError, ProxyKind};
 use harness::{
-  KEY_FILE, KEY_FILE_B64, NAME, PORTAL, PROXY_PASSWORD, PROXY_USER, Session, Setup, WAIT, applications, config_home,
-  connected_state, desktop_id, dir, emit, expect, http, identity, isolated, isolated_with, password_connect,
-  password_prompt, reply, saml_prompt, session_info, sso_starts, user_disconnect,
+  KEY_FILE, KEY_FILE_B64, NAME, PORTAL, PROXY_PASSWORD, PROXY_USER, Session, Setup, WAIT, connected_state, dir, emit,
+  expect, http, identity, isolated, isolated_with, password_connect, password_prompt, reply, saml_prompt, session_info,
+  sso_starts, user_disconnect,
 };
+#[cfg(unix)]
+use harness::{applications, config_home, desktop_id};
 use serde_json::{Value, json};
+#[cfg(unix)]
 use tokio::sync::broadcast;
 
 fn request(start: &SsoRecord) -> &Value {
@@ -78,7 +82,15 @@ fn s01_portal_saml_helper() {
       launch["samlRequest"],
       "https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL"
     );
-    assert_eq!(launch["userAgent"]["prefix"], "PAN GlobalProtect/6.3.3-619 (Linux)");
+    let agent = launch["userAgent"]["prefix"].as_str().unwrap();
+    if cfg!(windows) {
+      assert!(
+        agent.starts_with("PAN GlobalProtect/6.3.3-650 (Microsoft Windows "),
+        "{agent}"
+      );
+    } else {
+      assert_eq!(agent, "PAN GlobalProtect/6.3.3-619 (Linux)");
+    }
     assert!(
       s.seen()
         .iter()
@@ -121,13 +133,16 @@ fn s02_portal_saml_browser() {
       })
     );
     assert_eq!(waiting.step, Some(Step::SigningIn));
-    let defaults = std::fs::read_to_string(config_home().join("mimeapps.list")).unwrap();
-    let entry = format!("x-scheme-handler/globalprotectcallback={}", desktop_id());
-    let section = defaults.find("[Default Applications]");
-    assert!(
-      section.is_some_and(|at| defaults[at..].lines().any(|line| line == entry)),
-      "{defaults}"
-    );
+    #[cfg(unix)]
+    {
+      let defaults = std::fs::read_to_string(config_home().join("mimeapps.list")).unwrap();
+      let entry = format!("x-scheme-handler/globalprotectcallback={}", desktop_id());
+      let section = defaults.find("[Default Applications]");
+      assert!(
+        section.is_some_and(|at| defaults[at..].lines().any(|line| line == entry)),
+        "{defaults}"
+      );
+    }
     let page = http(&url, "GET").await.unwrap();
     assert!(page.starts_with("HTTP/1.1 200"), "{page}");
     assert!(
@@ -156,6 +171,7 @@ fn s02_portal_saml_browser() {
   });
 }
 
+#[cfg(unix)]
 fn browser_wait(c: &ConnSnapshot) -> bool {
   matches!(c.challenge, Some(Challenge::BrowserWait { .. }))
 }
@@ -163,6 +179,7 @@ fn browser_wait(c: &ConnSnapshot) -> bool {
 /// Scenario 2's `cb:` path (2.8 step 5, R14): a `globalprotectcallback:` start forwarded through the
 /// single-instance socket reaches the waiting sign-in, and its reply byte says whether it was taken.
 /// Runs in a network namespace of its own, where no other GP Client holds the socket.
+#[cfg(unix)]
 #[test]
 fn s02b_callback_through_the_single_instance() {
   isolated_with(
@@ -224,6 +241,7 @@ fn s02b_callback_through_the_single_instance() {
   );
 }
 
+#[cfg(unix)]
 fn handler_shown(c: &ConnSnapshot) -> Option<HandlerStatus> {
   match &c.challenge {
     Some(Challenge::BrowserWait { handler, .. }) => Some(handler.clone()),
@@ -234,6 +252,7 @@ fn handler_shown(c: &ConnSnapshot) -> Option<HandlerStatus> {
 /// Scenario 2's other outcomes, with the real xdg-mime: a `<desktop>-mimeapps.list` naming another
 /// handler is reported with its line and left as it is, and a default xdg-mime does not take, here for a
 /// desktop file it cannot find, is reported against `mimeapps.list`.
+#[cfg(unix)]
 #[test]
 fn a_link_handler_xdg_mime_does_not_take_is_reported() {
   isolated("a_link_handler_xdg_mime_does_not_take_is_reported", None, || async {
@@ -777,9 +796,12 @@ fn a_sign_in_issued_after_its_target_changed_is_not_kept() {
   );
 }
 
+#[cfg(unix)]
 const ALLOWED: &str = "/etc/gpservice/vpnc-scripts/ok";
+#[cfg(unix)]
 const ALLOWED_LATER: &str = "/etc/gpservice/vpnc-scripts/new";
 
+#[cfg(unix)]
 fn with_script(name: &str, script: &str) -> Identity {
   let mut identity = identity(AuthMethod::Password);
   identity.name = name.into();
@@ -787,6 +809,7 @@ fn with_script(name: &str, script: &str) -> Identity {
   identity
 }
 
+#[cfg(unix)]
 async fn rejected_scripts(s: &Session, wanted: &[(&str, bool)]) {
   let flags = |app: &AppSnapshot| {
     let mut flags: Vec<(String, bool)> = app
@@ -809,7 +832,8 @@ async fn rejected_scripts(s: &Session, wanted: &[(&str, bool)]) {
 }
 
 /// 1.18: `vpnc_script_rejected` comes from the backend's `VpncScripts()`, read again when the identities
-/// change, and follows each save.
+/// change, and follows each save. Windows has no script to reject.
+#[cfg(unix)]
 #[test]
 fn vpnc_script_rejected_follows_the_backend_list() {
   isolated("vpnc_script_rejected_follows_the_backend_list", None, || async {
@@ -862,7 +886,12 @@ fn s21_hip() {
 #[test]
 fn tunnel_engine_option() {
   isolated("tunnel_engine_option", None, || async {
-    let mut s = Session::start("tunnel-engine.jsonl", &[]).await;
+    let mut scenario = std::fs::read_to_string(harness::scenario_path("tunnel-engine.jsonl")).unwrap();
+    if cfg!(windows) {
+      // Windows has no openconnect to ask for.
+      scenario = scenario.replace(r#""engine":"openconnect","rekey""#, r#""engine":null,"rekey""#);
+    }
+    let mut s = Session::start_text(&scenario).await;
     let reason = Some("no common TLS version");
     let native = Some(TunnelEngine::Native);
     let engine = |engine: EngineSetting, policy: RekeySetting| {
@@ -879,9 +908,11 @@ fn tunnel_engine_option() {
     let backend = s.core.app().borrow().system.backend.clone().unwrap();
     assert!(backend.has(TUNNEL_ENGINE) && !backend.has(PROXY));
     let report = s.core.diagnostics().await.unwrap();
+    let protocol = if cfg!(windows) { "6-6" } else { "5-6" };
+    let backend =
+      format!("protocol {protocol}, features tunnelEngine, gate ok\nState: connected, engine native, transport esp");
     assert!(
-      report.contains("protocol 5-6, features tunnelEngine, gate ok\nState: connected, engine native, transport esp")
-        && report.contains("\nTunnel options: engine native, rekey every 5400 s\n"),
+      report.contains(&backend) && report.contains("\nTunnel options: engine native, rekey every 5400 s\n"),
       "{report}"
     );
     s.disconnect_and_wait().await;
@@ -979,9 +1010,29 @@ fn a_proxy_goes_with_the_probe_the_connect_and_the_sign_in() {
   );
 }
 
+/// The feature list of the backend from now on. Over a pipe the app reads it once, so there the backend comes
+/// back with it.
+fn features(list: &[&str]) -> String {
+  let property = json!({"property": "Features", "value": list}).to_string();
+  if cfg!(windows) {
+    property + "\n" + &json!({"restart": 0, "afterMs": 500}).to_string()
+  } else {
+    property
+  }
+}
+
 /// `member`, called with a request that has these fields.
 fn expect_request(member: &str, request: Value) -> String {
   json!({"expect": format!("GPService2.{member}"), "args": {"request": request}}).to_string()
+}
+
+/// Waits until the app knows the backend that offers these features.
+#[cfg(windows)]
+async fn offered(s: &Session, features: &[&str]) {
+  let mut app = s.core.app();
+  let known = app.wait_for(|a| a.system.backend.as_ref().is_some_and(|b| b.features == features));
+  let known = tokio::time::timeout(WAIT, known).await.is_ok_and(|found| found.is_ok());
+  assert!(known, "{:?}", s.core.app().borrow().system.backend);
 }
 
 /// A saved sign-in skips the probe, so its connect is the first call that could go past the proxy.
@@ -1012,7 +1063,7 @@ fn a_saved_sign_in_never_connects_past_the_proxy() {
       reply(json!(2), 0),
       emit(2, connected_state(session_info(), "saved")),
       user_disconnect(2),
-      json!({"property": "Features", "value": ["tunnelEngine"]}).to_string(),
+      features(&["tunnelEngine"]),
     ];
     let mut s = Session::start_text(&scenario.join("\n")).await;
     let mut remember = proxied(AuthMethod::Password, address, PROXY_USER, PROXY_PASSWORD);
@@ -1028,6 +1079,8 @@ fn a_saved_sign_in_never_connects_past_the_proxy() {
 
     let replaced = s.mock().wait_for(WAIT, |r| r.event == Event::Finished).await;
     assert!(replaced.is_some(), "the backend kept the feature");
+    #[cfg(windows)]
+    offered(&s, &["tunnelEngine"]).await;
     s.core.connect(NAME);
     let refusal = ProxyRefusal::Backend;
     s.until("a refused proxy", |c| {
@@ -1177,7 +1230,7 @@ fn a_backend_without_an_engine_choice_takes_a_stored_openconnect_with_a_proxy() 
         password_prompt(),
         expect_request(
           "ConnectAuth",
-          json!({"target": target, "tunnel": {"engine": "openconnect"}}),
+          json!({"target": target, "tunnel": {"engine": if cfg!(windows) { None } else { Some("openconnect") }}}),
         ),
         reply(json!(1), 0),
         emit(1, connected_state(session_info(), "interactive")),
@@ -1198,7 +1251,9 @@ fn a_backend_without_an_engine_choice_takes_a_stored_openconnect_with_a_proxy() 
 }
 
 /// Nothing is sent and no PIN is asked for. The backend's own lack goes first: a backend without the
-/// feature offers no engine to choose. An identity that leaves the engine to the backend connects.
+/// feature offers no engine to choose. An identity that leaves the engine to the backend connects. On Windows
+/// a stored openconnect does just that.
+#[cfg(unix)]
 #[test]
 fn an_identity_with_a_proxy_never_connects_on_openconnect() {
   isolated(
@@ -1264,12 +1319,21 @@ fn an_identity_with_a_proxy_never_connects_on_openconnect() {
 /// The backend is replaced by one without the feature while the helper runs: neither the connect nor the
 /// next probe goes out.
 fn refused_after_the_sign_in(name: &str, sso: &str) {
-  isolated(name, Some(sso), || async {
+  let mut script = std::fs::read_to_string(harness::scenario_path(&format!("sso/{sso}"))).unwrap();
+  if cfg!(windows) {
+    // Long enough for a backend that comes back.
+    script = script.replace(r#""sleepMs":100"#, r#""sleepMs":2000"#);
+  }
+  let setup = Setup {
+    sso_script: Some(&script),
+    ..Setup::default()
+  };
+  isolated_with(name, setup, || async {
     let scenario = [
       json!({"property": "Features", "value": ["proxy"]}).to_string(),
       expect("Probe"),
       saml_prompt("saml-request-SENTINEL"),
-      json!({"property": "Features", "value": []}).to_string(),
+      features(&[]),
     ];
     let mut s = Session::start_text(&scenario.join("\n")).await;
     let address = "socks5://proxy.example.com:1080";
