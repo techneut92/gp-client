@@ -523,6 +523,19 @@ mod tests {
     assert_eq!(output.stdout, b"");
   }
 
+  /// Windows has no shell to ask: the app takes the name from the registry.
+  #[cfg(windows)]
+  #[test]
+  fn the_real_host_names_this_windows_and_no_kind_of_installation() {
+    let detected = detect(&RealHost { flatpak: false });
+    assert!(detected.os_name.is_some());
+    let expected = Detected {
+      os_name: crate::edition::name(),
+      ..Detected::default()
+    };
+    assert_eq!(detected, expected);
+  }
+
   #[test]
   fn the_install_kind_follows_1_6_1() {
     let cases = [

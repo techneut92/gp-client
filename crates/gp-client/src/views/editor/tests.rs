@@ -602,42 +602,59 @@ fn numbers_and_the_script_are_checked_from_the_first_render(cx: &mut TestAppCont
   assert_eq!(h.sent(), ["save_identity"], "an empty script needs no check");
 }
 
+/// The engine, the rekey policy and its minutes in the draft.
+fn engine_choice(h: &mut Harness) -> (EngineSetting, RekeySetting, u32) {
+  let draft = h.draft();
+  (draft.tunnel_engine(), draft.rekey_policy(), draft.rekey_minutes)
+}
+
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "Windows has no engine to choose")]
-fn the_engine_and_the_rekey_policy_follow_the_backend_and_the_engine(cx: &mut TestAppContext) {
+fn the_engine_and_the_rekey_policy_follow_the_backend(cx: &mut TestAppContext) {
   const SHOWN: [&str; 2] = ["dropdown-editor-engine", "dropdown-editor-rekey"];
   let mut h = open(None, Some("editor-new-connection"), cx);
   assert!(!SHOWN.iter().any(|selector| h.drawn(selector)), "an unknown backend");
   h.backend(&[features::PROXY]);
   assert!(!SHOWN.iter().any(|selector| h.drawn(selector)), "a backend without it");
   h.backend(&[features::TUNNEL_ENGINE]);
-  assert!(SHOWN.iter().all(|selector| h.drawn(selector)));
-  let choice = |h: &mut Harness| {
-    let draft = h.draft();
-    (draft.tunnel_engine(), draft.rekey_policy(), draft.rekey_minutes)
-  };
-  assert_eq!(choice(&mut h), (EngineSetting::Default, RekeySetting::Default, 60));
+  let shown = SHOWN.map(|selector| h.drawn(selector));
+  assert_eq!(shown, [!cfg!(windows), true], "Windows has no engine to choose");
+  assert_eq!(
+    engine_choice(&mut h),
+    (EngineSetting::Default, RekeySetting::Default, 60)
+  );
   assert!(!h.drawn("editor-rekey-native") && !h.drawn("editor-engine-deprecated"));
   assert!(!h.editor(|e| e.dirty));
 
   h.click("dropdown-editor-rekey");
   h.click("editor-rekey-option-3");
-  assert_eq!(choice(&mut h), (EngineSetting::Default, RekeySetting::Minutes, 60));
+  assert_eq!(
+    engine_choice(&mut h),
+    (EngineSetting::Default, RekeySetting::Minutes, 60)
+  );
   assert!(h.editor(|e| e.dirty), "an unsaved change");
   assert_eq!(h.shown(Text::RekeyMinutes), "60");
   assert!(!h.drawn("editor-rekey-error"));
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "Windows has no engine to choose")]
+fn the_rekey_policy_follows_the_engine(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-new-connection"), cx);
+  h.backend(&[features::TUNNEL_ENGINE]);
+  h.click("dropdown-editor-rekey");
+  h.click("editor-rekey-option-3");
 
   h.click("dropdown-editor-engine");
   h.click("editor-engine-option-2");
-  assert_eq!(choice(&mut h).0, EngineSetting::Openconnect);
+  assert_eq!(engine_choice(&mut h).0, EngineSetting::Openconnect);
   assert!(h.drawn("editor-rekey-native") && h.drawn("editor-engine-deprecated"));
   h.click("dropdown-editor-rekey");
   assert!(!h.drawn("editor-rekey-option-0"), "the menu is disabled");
-  assert_eq!(choice(&mut h).1, RekeySetting::Minutes, "and keeps its choice");
+  assert_eq!(engine_choice(&mut h).1, RekeySetting::Minutes, "and keeps its choice");
 
   h.click("dropdown-editor-engine");
   h.click("editor-engine-option-1");
-  assert_eq!(choice(&mut h).0, EngineSetting::Native);
+  assert_eq!(engine_choice(&mut h).0, EngineSetting::Native);
   assert!(!h.drawn("editor-rekey-native") && !h.drawn("editor-engine-deprecated"));
   h.click("dropdown-editor-rekey");
   assert!(h.drawn("editor-rekey-option-0"));
