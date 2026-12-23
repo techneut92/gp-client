@@ -1,10 +1,14 @@
 //! GP Client 2.0: a GlobalProtect-compatible VPN client on GPUI.
 
+// A console window would open beside the app. A debug build keeps it, for its log.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 #[cfg(all(test, feature = "capture"))]
 #[path = "views/editor/fixtures.rs"]
 mod editor_fixtures;
 mod i18n;
+mod log;
 mod platform;
 mod store;
 #[cfg(all(test, unix))]
@@ -25,17 +29,14 @@ use std::process::ExitCode;
 
 use gp_client_core::single_instance::{self, Instance};
 use gp_client_core::{Core, CoreOptions};
-use tracing_subscriber::EnvFilter;
 
 fn main() -> ExitCode {
-  tracing_subscriber::fmt()
-    .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
-    .init();
   let args: Vec<String> = std::env::args().skip(1).collect();
   if matches!(args.as_slice(), [flag] if flag == "--version") {
     println!("{}", version());
     return ExitCode::SUCCESS;
   }
+  log::start();
   let hidden = args.iter().any(|a| a == "--hidden");
   // Bound before any toolkit init; a forwarding start exits here (1.8, R4).
   let listener = match single_instance::acquire(args) {

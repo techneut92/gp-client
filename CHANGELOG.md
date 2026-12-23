@@ -19,7 +19,9 @@ versions **independently** of the backend (which the GUI updates from
   service is missing. Not there yet on Windows: the service, the tray, the
   remembered PIN, notifications, the start at sign-in, one running program per
   user and the built-in sign-in window. For a look at every screen without a
-  service there is a program with false data, `demo`, for developers.
+  service there is a program with false data, `demo`, for developers. A
+  release build has no console window and writes its log to
+  `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`.
 
 ### Fixed
 

@@ -29,6 +29,11 @@ pub fn sso_data_dir() -> Option<PathBuf> {
   directories::BaseDirs::new().map(|d| d.data_local_dir().join(APP_ID))
 }
 
+/// The log of a build that has no console, below the folder of the user for local data.
+pub fn log_file() -> Option<PathBuf> {
+  sso_data_dir().map(|d| d.join("logs").join("gp-client.log"))
+}
+
 /// The host's `~/.config`, also inside the Flatpak: autostart entries and tiling rules live there.
 pub fn host_config_dir() -> Option<PathBuf> {
   if is_flatpak() {

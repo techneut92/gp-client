@@ -2679,6 +2679,7 @@ version = "2.1.0"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
+ "embed-resource",
  "futures",
  "gp-client-core",
  "gp-sso",
@@ -2692,6 +2693,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sys-locale",
+ "tempfile",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "tracing",

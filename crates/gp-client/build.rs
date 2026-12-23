@@ -627,8 +627,31 @@ fn generate(project: &Project, catalogs: &[Catalog], pending: &BTreeSet<String>)
   out
 }
 
+/// The icon and the version of the programs. The tests of the generator take this file in without the crate.
+#[cfg(all(windows, not(test)))]
+fn resources(manifest: &Path) {
+  let file = manifest.join("../../packaging/windows/gp-client.rc");
+  println!("cargo:rerun-if-changed={}", file.display());
+  println!(
+    "cargo:rerun-if-changed={}",
+    manifest.join("../../assets/icons/gp-client.ico").display()
+  );
+  let version = |part: &str| std::env::var(format!("CARGO_PKG_VERSION{part}")).expect("cargo sets the version");
+  let macros = [
+    format!("APP_MAJOR={}", version("_MAJOR")),
+    format!("APP_MINOR={}", version("_MINOR")),
+    format!("APP_PATCH={}", version("_PATCH")),
+    format!("APP_VERSION=\"{}\"", version("")),
+  ];
+  embed_resource::compile(&file, embed_resource::ParamsMacros(macros))
+    .manifest_required()
+    .expect("the resources compile");
+}
+
 fn main() {
   let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
+  #[cfg(all(windows, not(test)))]
+  resources(&manifest);
   let i18n = manifest.join("../../i18n");
   let settings = i18n.join("project.inlang/settings.json");
   let pending_file = i18n.join(PENDING);
