@@ -84,6 +84,9 @@ pub(crate) struct Env {
   pub vault_file: PathBuf,
   /// The host's `~/.config`, for the autostart entry and the tiling rules.
   pub host_config_dir: Option<PathBuf>,
+  /// The key of the user whose values Windows runs at sign-in; `None` in tests, which leave it alone.
+  #[cfg(windows)]
+  pub run_key: Option<String>,
   /// `XDG_CURRENT_DESKTOP`, for the tiling rules.
   pub current_desktop: String,
   pub import: Option<import::Locations>,
@@ -97,6 +100,8 @@ impl Env {
       config_file: paths::config_file().context("no config directory")?,
       vault_file: paths::vault_file().context("no config directory")?,
       host_config_dir: paths::host_config_dir(),
+      #[cfg(windows)]
+      run_key: Some(autostart::RUN_KEY.to_owned()),
       current_desktop: std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
       import: import::Locations::here(),
       flatpak: paths::is_flatpak(),
@@ -357,13 +362,28 @@ fn probe_keyring(state: &CoreState) {
     .send_if_modified(|s| std::mem::replace(&mut s.keyring_available, available) != available);
 }
 
+/// Writes or removes what starts the app at sign-in.
+fn apply_autostart(env: &Env, enabled: bool, minimized: bool) -> std::io::Result<()> {
+  #[cfg(unix)]
+  return match &env.host_config_dir {
+    Some(dir) => autostart::apply(dir, enabled, minimized, env.flatpak),
+    None => Err(std::io::Error::other("no home directory")),
+  };
+  #[cfg(windows)]
+  return match &env.run_key {
+    Some(key) => autostart::apply(key, enabled, minimized),
+    None => Ok(()),
+  };
+}
+
 /// The autostart entry follows the settings, except while the config is unreadable; the tiling rules
 /// go in at every start.
 fn sync_desktop_files(state: &CoreState) {
+  #[cfg(unix)]
   let Some(dir) = &state.env.host_config_dir else { return };
   let store = lock(&state.config);
   if let Some((enabled, minimized)) = autostart_settings(&store)
-    && let Err(e) = autostart::apply(dir, enabled, minimized, state.env.flatpak)
+    && let Err(e) = apply_autostart(&state.env, enabled, minimized)
   {
     tracing::warn!("autostart entry not updated: {e}");
   }
@@ -579,15 +599,7 @@ fn save_settings(state: &CoreState, form: &SettingsForm) -> Result<(), ConfigErr
   let Some((enabled, minimized)) = after else {
     return Ok(());
   };
-  let dir = state
-    .env
-    .host_config_dir
-    .as_ref()
-    .ok_or_else(|| ConfigError::Autostart {
-      detail: "no home directory".into(),
-    })?;
-  autostart::apply(dir, enabled, minimized, state.env.flatpak)
-    .map_err(|e| ConfigError::Autostart { detail: e.to_string() })
+  apply_autostart(&state.env, enabled, minimized).map_err(|e| ConfigError::Autostart { detail: e.to_string() })
 }
 
 fn no_home() -> ImportError {
@@ -691,6 +703,8 @@ mod tests {
       config_file: root.join("gp-client/config.json"),
       vault_file: root.join("gp-client/identities.enc"),
       host_config_dir: Some(root.join("host-config")),
+      #[cfg(windows)]
+      run_key: None,
       current_desktop: "COSMIC".into(),
       import: Some(import::Locations {
         ours: root.join("gp-client"),
@@ -968,6 +982,36 @@ mod tests {
     assert!(matches!(saved, Err(ConfigError::Autostart { .. })), "{saved:?}");
     assert!(app.borrow().config.start_minimized);
     assert_eq!(std::fs::read_link(&entry).unwrap(), outside);
+  }
+
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn what_starts_at_sign_in_follows_the_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let key = autostart::TestKey::new();
+    let env = Env {
+      run_key: Some(key.0.clone()),
+      ..env(root.path(), &MemoryPins::default())
+    };
+    let options = CoreOptions {
+      bus: Bus::Session,
+      helper: PathBuf::from("gp-client-sso.exe"),
+    };
+    let core = build(options, env, &tokio::runtime::Handle::current()).handle;
+    settle(&mut core.app(), |s| s.keyring_available).await;
+    let shown = key.value().expect("run_at_startup defaults to on");
+    let minimized = SettingsForm {
+      start_minimized: true,
+      ..default_settings()
+    };
+    core.save_settings(minimized).await.unwrap().unwrap();
+    assert_eq!(key.value(), Some(format!("{shown} --hidden")));
+    let off = SettingsForm {
+      run_at_startup: false,
+      ..default_settings()
+    };
+    core.save_settings(off).await.unwrap().unwrap();
+    assert_eq!(key.value(), None);
   }
 
   /// The probe never reads the PIN, and a remembered PIN that cannot be read (a locked keyring, a

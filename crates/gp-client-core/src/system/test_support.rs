@@ -121,6 +121,8 @@ pub(crate) fn build(root: &Path) -> runtime::Started {
     config_file: root.join("gp-client/config.json"),
     vault_file: root.join("gp-client/identities.enc"),
     host_config_dir: Some(root.join("host-config")),
+    #[cfg(windows)]
+    run_key: None,
     current_desktop: "COSMIC".into(),
     import: None,
     flatpak: false,

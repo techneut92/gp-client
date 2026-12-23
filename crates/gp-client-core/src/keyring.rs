@@ -1,19 +1,21 @@
-//! The remembered master PIN: the 1.6.1 Secret Service item, unchanged. Best-effort: a missing, locked
-//! or broken secret store reads as "nothing stored". Blocking D-Bus calls: core calls them in
-//! `spawn_blocking`.
+//! The remembered master PIN: the 1.6.1 Secret Service item, unchanged, and on Windows an item in the
+//! Credential Manager of the user. Best-effort: a missing, locked or broken secret store reads as "nothing
+//! stored". Blocking calls: core makes them in `spawn_blocking`.
 
+#[cfg(windows)]
+use std::collections::HashMap;
 #[cfg(unix)]
 use std::{sync::Arc, time::Duration};
 
 #[cfg(unix)]
 use keyring_core::CredentialStore;
+#[cfg(windows)]
+use keyring_core::api::CredentialStoreApi;
 use keyring_core::{Entry, Error};
 use zeroize::Zeroizing;
 
-#[cfg(unix)]
 use crate::APP_ID;
 
-#[cfg(unix)]
 const ACCOUNT: &str = "vault-master-pin";
 #[cfg(unix)]
 const SECRET_SERVICE: &str = "org.freedesktop.secrets";
@@ -32,10 +34,18 @@ pub(crate) trait PinStore: Send + Sync {
 
 pub(crate) struct SecretService;
 
-/// Nothing keeps the PIN on Windows yet.
 #[cfg(windows)]
 fn entry() -> Option<Entry> {
-  None
+  entry_of(APP_ID)
+}
+
+/// The item stays on this machine: unless told so it can leave with a roaming profile.
+#[cfg(windows)]
+fn entry_of(service: &str) -> Option<Entry> {
+  windows_native_keyring_store::Store::new()
+    .and_then(|store| store.build(service, ACCOUNT, Some(&HashMap::from([("persistence", "Local")]))))
+    .inspect_err(|e| tracing::debug!("the Credential Manager is unavailable: {e}"))
+    .ok()
 }
 
 /// The item through libdbus, found by its service and user attributes as keyring 3 wrote it in 1.6.1.
@@ -76,9 +86,10 @@ impl PinStore for SecretService {
       .unwrap_or(false)
   }
 
+  /// Making the entry reads nothing.
   #[cfg(windows)]
   fn available(&self) -> bool {
-    false
+    entry().is_some()
   }
 
   fn load(&self) -> Option<Zeroizing<String>> {
@@ -107,5 +118,34 @@ impl PinStore for SecretService {
         Err(err) => tracing::warn!("could not clear the unlock PIN from the keyring: {err}"),
       }
     }
+  }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+  use super::*;
+
+  /// An item of its own for a test, removed at its end.
+  struct TestEntry(Entry);
+
+  impl Drop for TestEntry {
+    fn drop(&mut self) {
+      let _ = self.0.delete_credential();
+    }
+  }
+
+  #[test]
+  fn an_item_in_the_credential_manager_stays_on_this_machine() {
+    let service = format!("{APP_ID}.test.{}", uuid::Uuid::new_v4());
+    let item = || entry_of(&service).unwrap();
+    let guard = TestEntry(item());
+    assert!(matches!(item().get_password(), Err(Error::NoEntry)));
+    for pin in ["0000", "a longer one"] {
+      item().set_password(pin).unwrap();
+      assert_eq!(item().get_password().unwrap(), pin);
+    }
+    assert_eq!(item().get_attributes().unwrap()["persistence"], "Local");
+    guard.0.delete_credential().unwrap();
+    assert!(matches!(item().delete_credential(), Err(Error::NoEntry)));
   }
 }

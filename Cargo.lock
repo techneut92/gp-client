@@ -2729,6 +2729,9 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "windows-native-keyring-store",
+ "windows-registry 0.101.0",
+ "windows-sys 0.101.0",
  "zbus 6.6.0",
  "zeroize",
 ]
@@ -9497,6 +9500,18 @@ name = "windows-link"
 version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
+name = "windows-native-keyring-store"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "063426e76fdec7438d56bb777f67e318a84a25c707b07e575cb8b78e10c028f8"
+dependencies = [
+ "byteorder",
+ "keyring-core",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
 
 [[package]]
 name = "windows-numerics"

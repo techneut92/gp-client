@@ -43,6 +43,9 @@ futures = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset", "system-proxy", "json"] }
 keyring-core = "1"
 dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+windows-native-keyring-store = { version = "1.1", default-features = false }
+windows-registry = "0.101"
+windows-sys = "0.101"
 argon2 = "0.6"
 chacha20poly1305 = "0.11"
 zeroize = "1"
