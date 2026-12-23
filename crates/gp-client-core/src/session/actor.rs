@@ -39,6 +39,22 @@ const NO_BACKEND: &str = if cfg!(windows) {
 } else {
   "no D-Bus connection to the backend"
 };
+/// For the log, and the detail of an attempt that ends with the backend.
+const BACKEND_LEFT: &str = if cfg!(windows) {
+  "the backend stopped"
+} else {
+  "the backend left the bus"
+};
+const BACKEND_CAME: &str = if cfg!(windows) {
+  "connected to the backend as"
+} else {
+  "the backend is on the bus as"
+};
+const CONNECTION_LOST: &str = if cfg!(windows) {
+  "nothing looks for the backend any more"
+} else {
+  "the D-Bus connection closed"
+};
 
 fn now_secs() -> u64 {
   SystemTime::now()
@@ -810,13 +826,13 @@ impl Actor {
   /// The backend is gone while the attempt ran (R7): the end the GUI decided, else `backendStopped`.
   fn backend_gone(&mut self) {
     let Some(a) = &mut self.attempt else { return };
-    tracing::warn!("the backend left the bus during attempt {:?}", a.id);
+    tracing::warn!("{BACKEND_LEFT} during attempt {:?}", a.id);
     let reason = if a.cancelling {
       a.pending_end.take().unwrap_or(DisconnectReason::User)
     } else {
       let failure = Failure {
         kind: FailureKind::BackendStopped,
-        detail: "the backend left the bus".into(),
+        detail: BACKEND_LEFT.into(),
         server: None,
         unsupported: None,
       };
@@ -1317,7 +1333,7 @@ impl Actor {
       }
     }
     if !new.is_empty() {
-      tracing::info!("the backend is on the bus as {new}");
+      tracing::info!("{BACKEND_CAME} {new}");
       self.owner = Some(new);
       self.read_gate(Activation::Never).await;
       self.resync().await;
@@ -1349,7 +1365,7 @@ impl Actor {
   /// The one connection of the process (R25) is gone, and the backend with it: the attempt ends as if
   /// the backend had left, and every later call is refused.
   fn on_lost(&mut self) {
-    tracing::error!("the D-Bus connection closed; the backend is out of reach");
+    tracing::error!("{CONNECTION_LOST}; the backend is out of reach");
     self.backend_gone();
     self.backend = None;
     self.owner = None;
