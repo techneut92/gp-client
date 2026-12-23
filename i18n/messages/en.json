@@ -517,6 +517,7 @@
   "status_connecting": "Connecting…",
   "status_disconnected": "Disconnected",
   "status_disconnecting": "Disconnecting…",
+  "status_disconnecting_short": "Disconnecting…",
   "status_error": "Error",
   "status_reconnecting": "Reconnecting…",
   "tls_reason_expired": "The certificate has expired.",

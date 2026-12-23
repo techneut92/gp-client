@@ -195,7 +195,7 @@ pub(crate) fn duration(secs: u64) -> String {
   }
 }
 
-/// The header pill, the tray status and the tooltip (theme-i18n 8.2).
+/// The tray status and the tooltip (theme-i18n 8.2).
 pub(crate) fn status(conn: &ConnSnapshot) -> &'static str {
   match (conn.kind(), &conn.phase) {
     (1, Phase::Disconnecting { .. }) => status_disconnecting(),
@@ -204,6 +204,14 @@ pub(crate) fn status(conn: &ConnSnapshot) -> &'static str {
     (3, _) => status_error(),
     (4, _) => status_reconnecting(),
     _ => status_disconnected(),
+  }
+}
+
+/// The header pill, which has no room for a sentence.
+pub(crate) fn status_short(conn: &ConnSnapshot) -> &'static str {
+  match (conn.kind(), &conn.phase) {
+    (1, Phase::Disconnecting { .. }) => status_disconnecting_short(),
+    _ => status(conn),
   }
 }
 
@@ -1144,6 +1152,25 @@ mod tests {
       );
       assert_eq!(options[3].choice, LocaleChoice::Fixed("fy".into()));
     });
+  }
+
+  #[test]
+  fn the_header_has_its_own_word_for_disconnecting() {
+    let disconnecting = ConnSnapshot {
+      phase: Phase::Disconnecting { cancelling: false },
+      ..ConnSnapshot::default()
+    };
+    for (locale, word) in [
+      (Locale::En, "Disconnecting…"),
+      (Locale::Nl, "Verbreken…"),
+      (Locale::Fy, "Ferbrekke…"),
+    ] {
+      with_locale(locale, || {
+        assert_eq!(status_short(&disconnecting), word);
+        assert_eq!(status(&disconnecting), status_disconnecting());
+        assert_eq!(status_short(&ConnSnapshot::default()), status_disconnected());
+      });
+    }
   }
 
   #[test]

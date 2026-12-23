@@ -59,7 +59,7 @@ impl MainView {
     Header::new()
       .left(header::brand(i18n::main_brand_gp(), i18n::main_brand_client()))
       .child(StatusPill::new(
-        i18n::status(conn),
+        i18n::status_short(conn),
         state_color(kind),
         matches!(kind, 1 | 2 | 4),
       ))

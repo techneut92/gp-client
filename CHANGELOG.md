@@ -33,8 +33,11 @@ versions **independently** of the backend (which the GUI updates from
 ### Fixed
 
 - **The close button stays in the main window.** In Dutch and Frisian the text
-  "Disconnecting" in the header is so long that it pushed the button out. It is
-  cut now, and stays clear of the name of the app.
+  "Disconnecting" in the header is so long that it pushed the button out. The
+  header has a word of its own now ("Verbreken", "Ferbrekke"), and any text that
+  is too long is cut there and stays clear of the name of the app.
+- **Clearer Dutch texts.** What happens when a certificate or PIN is not stored
+  reads as a sentence now, and the setup screen says "hoofd-PIN" everywhere.
 - **Frisian spelling.** "Ûntskoattelje" and "Út" had lost their accent in five
   texts.
 

@@ -517,6 +517,7 @@
   "status_connecting": "Ferbine…",
   "status_disconnected": "Net ferbûn",
   "status_disconnecting": "Ferbining wurdt ferbrutsen…",
+  "status_disconnecting_short": "Ferbrekke…",
   "status_error": "Flater",
   "status_reconnecting": "Opnij ferbine…",
   "tls_reason_expired": "It sertifikaat is ferrûn.",
