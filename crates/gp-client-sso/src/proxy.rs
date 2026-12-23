@@ -2,19 +2,24 @@
 //! and never by the user.
 
 use std::cell::Cell;
+use std::path::Path;
 
 use gp_protocol::{ProxyOptions, Secret};
 use gp_sso::proxy::{self, ProxyAddress, ProxyKind};
 use gtk4::glib;
+use webkit6::prelude::*;
 use webkit6::{
   AuthenticationRequest, Credential, CredentialPersistence, NetworkProxyMode, NetworkProxySettings, NetworkSession,
-  SecurityOrigin,
+  SecurityOrigin, UserContentFilterStore, WebView,
 };
 
 use crate::end::note;
 
 const UNUSABLE: &str = "the proxy address cannot be used";
 const HTTP_PORT: u32 = 80;
+/// WebKit asks the filters about the lookup for a `dns-prefetch` link as if it were a ping, so this also stops the
+/// pings of a page.
+const NO_PREFETCH: &[u8] = br#"[{"trigger":{"url-filter":".*","resource-type":["ping"]},"action":{"type":"block"}}]"#;
 
 pub struct Proxy {
   /// The host WebKit names when this proxy asks for a login, and the port.
@@ -46,6 +51,19 @@ impl Proxy {
       login: login.filter(|_| address.kind == ProxyKind::Http),
       refused: Cell::new(false),
     })
+  }
+
+  /// Keeps the pages of `web` from looking up names ahead of a load: WebKit does that with the system's resolver, past
+  /// the proxy, and has no setting for it any more. `dir` keeps the compiled filter.
+  pub async fn block_prefetch(web: &WebView, dir: &Path) -> Result<(), glib::Error> {
+    let store = UserContentFilterStore::new(dir.to_str().unwrap_or_default());
+    let filter = store
+      .save_future("no-prefetch", &glib::Bytes::from_static(NO_PREFETCH))
+      .await?;
+    if let Some(manager) = web.user_content_manager() {
+      manager.add_filter(&filter);
+    }
+    Ok(())
   }
 
   /// Answers the proxy's request for a login. `false` when there is none to give or the proxy refused it before: the

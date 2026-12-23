@@ -179,8 +179,20 @@ impl Flow {
     let flow = Rc::clone(self);
     glib::spawn_future_local(async move {
       flow.restore_session_cookies().await;
+      if flow.proxy.is_some() {
+        flow.block_prefetch().await;
+      }
       flow.forget_then_load();
     });
+  }
+
+  /// Without this filter nothing loads: a page could then make WebKit go past the proxy.
+  async fn block_prefetch(&self) {
+    let dir = self.request.cache_dir.join("filters");
+    if let Err(err) = Proxy::block_prefetch(&self.web, &dir).await {
+      let detail = format!("the page could not be kept to the proxy: {err}");
+      end::finish(failed(FailureKind::SignInLoadFailed, detail, None));
+    }
   }
 
   /// Gives the page the session cookies of an earlier sign-in. A run that ignores certificate errors gets none.

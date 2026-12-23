@@ -20,6 +20,7 @@ use gtk4::glib;
 use support::desktop::{Backend, Desktop, Key, WmRequest, backends};
 use support::gui;
 use support::helper::{Ended, Helper, LONG, command, command_line, gone, kill, request, web_processes};
+use support::network::{NameServer, in_own_network};
 use support::proxy::{Kind, Policy, Proxy};
 use support::server::{Pki, Request, Response, Server};
 
@@ -1481,6 +1482,41 @@ fn every_load_goes_through_the_proxy() {
       );
     }
   }
+}
+
+/// The run without a proxy shows that the page makes WebKit look up names.
+#[test]
+fn no_name_of_a_page_is_looked_up_past_the_proxy() {
+  let _gui = gui();
+  in_own_network("no_name_of_a_page_is_looked_up_past_the_proxy", || {
+    let names = NameServer::start();
+    let desktop = Desktop::new(Backend::X11);
+    let server = Server::http(LOCAL, |req| match req.route() {
+      "/saml" => page(
+        "<script>let count = 0; const more = () => { if (count === 15) { location.href = '/done'; return; } \
+         const link = document.createElement('link'); link.rel = 'dns-prefetch'; \
+         link.href = `//name${count++}.example.com`; document.head.append(link); setTimeout(more, 100); }; \
+         more()</script>",
+      ),
+      "/done" => Response::redirect(callback()),
+      _ => Response::not_found(),
+    });
+    let run = |request: &SsoRequest| {
+      let before = names.asked().len();
+      let ended = Helper::start(&desktop, request).wait(LONG);
+      success(&ended, CompletionSource::Callback);
+      let mut asked = names.asked().split_off(before);
+      asked.retain(|name| name.ends_with(".example.com"));
+      asked
+    };
+    let direct = request(SamlMethod::Redirect, server.url("/saml"), &desktop.dir("data"));
+    assert!(!run(&direct).is_empty(), "the page made WebKit look up no name");
+    for kind in [Kind::Http, Kind::Socks5] {
+      let proxy = Proxy::start(kind, Policy::Open, &server.authority());
+      let asked = run(&through(&proxy, None, BY_NAME, &desktop.dir("data")));
+      assert!(asked.is_empty(), "{kind:?}: {asked:?}");
+    }
+  });
 }
 
 #[test]
