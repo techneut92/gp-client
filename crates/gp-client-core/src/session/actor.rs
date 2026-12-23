@@ -33,7 +33,7 @@ const QUIT_CAP: Duration = Duration::from_secs(3);
 /// The longest sleep before the session warning looks at the wall clock again: tokio's clock stops
 /// during suspend.
 const WARNING_RECHECK: Duration = Duration::from_secs(30);
-/// The detail of a command that finds no backend, which the footer log shows.
+/// For the log, and the detail of a command that finds no backend, which the footer log shows.
 const NO_BACKEND: &str = if cfg!(windows) {
   "no connection to the backend"
 } else {
@@ -355,7 +355,7 @@ pub(super) async fn run(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<
   tokio::spawn(inbox(commands, events_rx, inbox_tx, Arc::clone(&cancels)));
   let backend = Backend::connect(core.options.bus)
     .await
-    .inspect_err(|e| tracing::error!("no D-Bus connection for the backend: {e}"))
+    .inspect_err(|e| tracing::error!("{NO_BACKEND}: {e}"))
     .ok();
   let owner = match &backend {
     Some(backend) => {

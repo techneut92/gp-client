@@ -1,6 +1,8 @@
 //! The backend's protocol 6 surface (design 3.1, 3.3): what a call and an event bring, the gate and the
 //! encoding, which is JSON. Requests and replies can carry secrets and SAML requests, so nothing here logs
-//! them, and a request is encoded into a buffer of its exact size. The way to the backend is `dbus.rs`.
+//! them, and a request is encoded into a buffer of its exact size. The way to the backend is `dbus.rs`, and
+//! `pipe.rs` on Windows.
+#![cfg_attr(windows, expect(dead_code, reason = "there is no service for Windows yet"))]
 
 use std::future::Future;
 use std::time::Duration;
@@ -13,9 +15,15 @@ use crate::protocol::{Failure, FailureKind, ServiceState};
 use crate::session::ProxyRefusal;
 use crate::system::{BackendGate, BackendInfo};
 
+#[cfg(unix)]
 mod dbus;
+#[cfg(windows)]
+mod pipe;
 
+#[cfg(unix)]
 pub(crate) use dbus::{Backend, Events, Position};
+#[cfg(windows)]
+pub(crate) use pipe::{Backend, Events, Position};
 
 /// The prefix of the errors the backend answers with.
 const ERRORS: &str = "io.github.techneut92.GPService2.Error.";

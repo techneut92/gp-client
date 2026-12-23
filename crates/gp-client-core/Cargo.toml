@@ -15,7 +15,6 @@ test-support = ["dep:tempfile"]
 [dependencies]
 gp-protocol.workspace = true
 gp-sso.workspace = true
-zbus.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 futures.workspace = true
@@ -37,6 +36,7 @@ tempfile = { workspace = true, optional = true }
 dbus-secret-service-keyring-store.workspace = true
 libc.workspace = true
 ron.workspace = true
+zbus.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store.workspace = true
