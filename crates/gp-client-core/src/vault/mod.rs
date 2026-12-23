@@ -412,6 +412,9 @@ mod tests {
     let plaintext = br#"[{"name":"Work","saved_sign_in":"cookie-SECRET-4711"}]"#;
     std::fs::write(&path, format::seal(&key, &format::new_salt(), plaintext)).unwrap();
 
+    // With one subscriber in the process, a test on another thread that logs the same line first
+    // decides that nobody listens to it.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
     let log = Log::default();
     let writer = log.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -497,13 +500,15 @@ mod tests {
 
   #[test]
   fn writes_are_atomic_and_private() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let vault = unlocked(dir.path(), &["a"]);
-    assert_eq!(
-      std::fs::metadata(&vault.path).unwrap().permissions().mode() & 0o777,
-      0o600
-    );
+    let file = std::fs::metadata(&vault.path).unwrap();
+    assert!(file.is_file());
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      assert_eq!(file.permissions().mode() & 0o777, 0o600);
+    }
     let entries: Vec<_> = std::fs::read_dir(dir.path())
       .unwrap()
       .map(|e| e.unwrap().file_name())
