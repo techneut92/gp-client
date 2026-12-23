@@ -486,14 +486,12 @@ name = "proxy-backend"
 window = "main"
 conn = "proxy-backend"
 app = "reshoot"
-pending_review = true
 
 [[case]]
 name = "proxy-stored"
 window = "main"
 conn = "proxy-stored"
 app = "reshoot"
-pending_review = true
 
 # A gateway the native engine cannot serve: the attempt that failed on it, and the connection that
 # skipped it with its notice and its details.
