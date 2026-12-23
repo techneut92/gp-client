@@ -48,14 +48,17 @@ const CALLBACK_SCHEME: &str = "globalprotectcallback:";
 const MAX_MESSAGE: usize = 1 << 20;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_millis(50);
+/// How many pipes are there from the claim on, as each start holds one until core serves it. A start that
+/// finds none free for all its patience runs beside the first.
+const PIPES: usize = 8;
 const BUFFER: u32 = 4096;
 const ACCEPTED: u8 = 0;
 const INVALID: u8 = 1;
 
 /// The claimed name; keep it until the process ends or restarts.
 pub struct Listener {
-  /// Its first pipe. Only core's runtime can serve it, which does not run yet when the name is claimed.
-  pipe: OwnedHandle,
+  /// Only core's runtime can serve them, which does not run yet when the name is claimed.
+  pipes: Vec<OwnedHandle>,
   name: String,
   user: String,
 }
@@ -121,9 +124,11 @@ fn acquire_named(name: &str, user: &str, message: &Message, patience: Duration) 
   loop {
     if *message == Message::Show {
       match create(name, user, true) {
-        Ok(pipe) => {
+        Ok(first) => {
+          // The first one holds the name, so fewer of the others are no reason to run without it.
+          let more = (1..PIPES).map_while(|_| create(name, user, false).ok());
           return Instance::Primary(Listener {
-            pipe,
+            pipes: std::iter::once(first).chain(more).collect(),
             name: name.to_owned(),
             user: user.to_owned(),
           });
@@ -417,17 +422,30 @@ fn server(pipe: OwnedHandle) -> std::io::Result<NamedPipeServer> {
   unsafe { NamedPipeServer::from_raw_handle(pipe.into_raw_handle()) }
 }
 
-/// `deliver` takes each valid message and answers whether it was accepted. A pipe serves one start, so the
-/// next one is there before a start is handled: without any the name would be free.
+/// `deliver` takes each valid message and answers whether it was accepted.
 async fn serve_with<F, A>(listener: Listener, timeout: Duration, deliver: F) -> std::io::Result<()>
 where
   F: Fn(Message) -> A + Send + Sync + 'static,
   A: Future<Output = bool> + Send + 'static,
 {
-  const PAUSE: Duration = Duration::from_millis(100);
-  let Listener { pipe, name, user } = listener;
-  let mut waiting = server(pipe)?;
+  let Listener { pipes, name, user } = listener;
+  let pipes = pipes.into_iter().map(server).collect::<std::io::Result<Vec<_>>>()?;
   let deliver = Arc::new(deliver);
+  let served = pipes
+    .into_iter()
+    .map(|pipe| serve_pipe(pipe, &name, &user, timeout, &deliver));
+  futures::future::join_all(served).await;
+  Ok(())
+}
+
+/// Serves one start after the other. A pipe serves one, so the next one is there before a start is handled:
+/// without any the name would be free.
+async fn serve_pipe<F, A>(mut waiting: NamedPipeServer, name: &str, user: &str, timeout: Duration, deliver: &Arc<F>)
+where
+  F: Fn(Message) -> A + Send + Sync + 'static,
+  A: Future<Output = bool> + Send + 'static,
+{
+  const PAUSE: Duration = Duration::from_millis(100);
   loop {
     if let Err(e) = waiting.connect().await {
       // A start that left at once.
@@ -437,7 +455,7 @@ where
       continue;
     }
     let next = loop {
-      match create(&name, &user, false).and_then(server) {
+      match create(name, user, false).and_then(server) {
         Ok(next) => break next,
         Err(e) => {
           tracing::warn!("single-instance pipe unavailable: {e}");
@@ -446,7 +464,7 @@ where
       }
     };
     let connected = std::mem::replace(&mut waiting, next);
-    let deliver = Arc::clone(&deliver);
+    let deliver = Arc::clone(deliver);
     tokio::spawn(receive(connected, timeout, move |message| deliver(message)));
   }
 }
@@ -521,6 +539,11 @@ mod tests {
       answer
     }));
     rx
+  }
+
+  /// Holds every pipe of a name that nobody serves yet.
+  fn take_all(name: &str) -> Vec<File> {
+    (0..PIPES).map(|_| connect(name).unwrap()).collect()
   }
 
   /// A primary whose session accepts every message.
@@ -600,6 +623,24 @@ mod tests {
     }
   }
 
+  /// Core starts after the name is claimed, and that can take longer than a start waits for a free pipe.
+  #[tokio::test]
+  async fn starts_that_come_before_the_first_one_serves_wait_for_its_answer() {
+    let name = unique_name();
+    let user = own_user().unwrap();
+    let listener = claimed(&name);
+    let patience = Duration::from_millis(200);
+    let starts = (1..PIPES).map(|_| forward_from(&name, &user, &["gp-client.exe"], patience));
+    let served = async {
+      tokio::time::sleep(patience * 3).await;
+      tokio::spawn(serve_with(listener, READ_TIMEOUT, |_| async { true }));
+    };
+    let (instances, ()) = tokio::join!(futures::future::join_all(starts), served);
+    for instance in instances {
+      assert!(matches!(instance, Instance::Forwarded { accepted: true }));
+    }
+  }
+
   #[tokio::test]
   async fn invalid_oversized_and_silent_messages_are_refused() {
     let name = unique_name();
@@ -641,7 +682,7 @@ mod tests {
     let user = own_user().unwrap();
     let patience = Duration::from_millis(300);
     let _held = claimed(&name);
-    let _taken = connect(&name).unwrap();
+    let _taken = take_all(&name);
     let started = Instant::now();
     let show = forward_from(&name, &user, &["gp-client.exe"], patience).await;
     assert!(matches!(show, Instance::Unguarded));
@@ -654,7 +695,7 @@ mod tests {
   async fn a_start_claims_the_name_once_its_holder_lets_go() {
     let name = unique_name();
     let user = own_user().unwrap();
-    let held = (claimed(&name), connect(&name).unwrap());
+    let held = (claimed(&name), take_all(&name));
     let start = forward_from(&name, &user, &["gp-client.exe"], READ_TIMEOUT);
     let release = async move {
       tokio::time::sleep(Duration::from_millis(200)).await;
