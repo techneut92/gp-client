@@ -36,6 +36,7 @@ Windows has no session bus. There `gp-mock-service --pipe NAME [--var NAME=VALUE
 - `uniqueName` in `ready` is the name of the pipe.
 - An error that has no code on the pipe is answered as `Internal`.
 - `restart` ends every connection at once, with whatever was not sent yet.
+- A call that still waits for its reply when the mock stops gets no answer. On the bus it can still get an error, before the connection closes.
 - A name that is served by another process fails to start after 2 s, with `PermissionDenied`.
 
 The fake helper has no SIGTERM to ignore there, and cannot see that its parent is gone: a helper that ignores EOF ends 30 s after it.
