@@ -3,6 +3,7 @@
 //! icon, lets the extension result replace the expiry warning, and turns the warning's `extend` action
 //! into [`CoreHandle::extend_session`].
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use futures::StreamExt;
@@ -33,6 +34,8 @@ trait Notifications {
     hints: &HashMap<&str, &Variant<'_>>,
     expire_timeout: i32,
   ) -> zbus::Result<u32>;
+
+  fn get_capabilities(&self) -> zbus::Result<Vec<String>>;
 
   #[zbus(signal)]
   fn action_invoked(&self, id: u32, action_key: String) -> zbus::Result<()>;
@@ -142,21 +145,31 @@ async fn connect() -> zbus::Result<NotificationsProxy<'static>> {
   NotificationsProxy::new(&conn).await
 }
 
+/// The body as a server shows it literally: one that reads markup would take a text from a gateway or the
+/// backend for it.
+async fn plain<'a>(proxy: &NotificationsProxy<'_>, body: &'a str) -> Cow<'a, str> {
+  let markup = match proxy.get_capabilities().await {
+    Ok(capabilities) => capabilities.iter().any(|capability| capability == "body-markup"),
+    Err(_) => true,
+  };
+  if markup {
+    body
+      .replace('&', "&amp;")
+      .replace('<', "&lt;")
+      .replace('>', "&gt;")
+      .into()
+  } else {
+    body.into()
+  }
+}
+
 async fn show(proxy: &NotificationsProxy<'_>, replaces: u32, text: &Text, extend: Option<&str>) -> zbus::Result<u32> {
   let desktop_entry = Variant::from(APP_ID);
   let urgency = Variant::from(1u8);
   let hints = HashMap::from([("desktop-entry", &desktop_entry), ("urgency", &urgency)]);
+  let body = plain(proxy, &text.body).await;
   let actions: Vec<&str> = extend.map(|label| vec![EXTEND, label]).unwrap_or_default();
   proxy
-    .notify(
-      APP_NAME,
-      replaces,
-      APP_ID,
-      &text.summary,
-      &text.body,
-      &actions,
-      &hints,
-      -1,
-    )
+    .notify(APP_NAME, replaces, APP_ID, &text.summary, &body, &actions, &hints, -1)
     .await
 }

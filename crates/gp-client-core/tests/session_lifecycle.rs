@@ -8,7 +8,7 @@ mod harness;
 
 use std::collections::HashMap;
 use std::os::unix::process::CommandExt;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -353,6 +353,8 @@ fn s14_session_ended() {
 #[derive(Default, Clone)]
 struct Desktop {
   shown: Arc<Mutex<Vec<Shown>>>,
+  /// Whether it reads markup in a body.
+  markup: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone)]
@@ -362,6 +364,7 @@ struct Shown {
   replaces_id: u32,
   app_icon: String,
   summary: String,
+  body: String,
   actions: Vec<String>,
   desktop_entry: Option<String>,
   urgency: Option<u8>,
@@ -369,6 +372,15 @@ struct Shown {
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Desktop {
+  fn get_capabilities(&self) -> Vec<String> {
+    let markup = self.markup.load(Ordering::SeqCst).then_some("body-markup");
+    ["body", "actions"]
+      .into_iter()
+      .chain(markup)
+      .map(str::to_owned)
+      .collect()
+  }
+
   #[allow(clippy::too_many_arguments, reason = "the method's D-Bus signature")]
   async fn notify(
     &self,
@@ -376,7 +388,7 @@ impl Desktop {
     replaces_id: u32,
     app_icon: String,
     summary: String,
-    _body: String,
+    body: String,
     actions: Vec<String>,
     hints: HashMap<String, OwnedVariant>,
     _expire_timeout: i32,
@@ -393,6 +405,7 @@ impl Desktop {
       replaces_id,
       app_icon,
       summary,
+      body,
       actions,
       desktop_entry: hints
         .get("desktop-entry")
@@ -419,6 +432,36 @@ impl Desktop {
       tokio::time::sleep(Duration::from_millis(20)).await;
     }
   }
+}
+
+/// The body of a failure can carry text of the backend, which no server may take for markup.
+#[test]
+fn a_notification_body_is_never_markup() {
+  isolated("a_notification_body_is_never_markup", None, || async {
+    let desktop = Desktop::default();
+    let _server = zbus::connection::Builder::session()
+      .name("org.freedesktop.Notifications")
+      .serve_at("/org/freedesktop/Notifications", desktop.clone())
+      .build()
+      .await
+      .unwrap();
+    let s = Session::with_mock_elsewhere().await;
+    let notifier = Notifier::start(&s.core);
+    for (markup, body) in [
+      (false, "a <b>bold</b> & b"),
+      (true, "a &lt;b&gt;bold&lt;/b&gt; &amp; b"),
+    ] {
+      desktop.markup.store(markup, Ordering::SeqCst);
+      let text = Text {
+        summary: format!("markup {markup}"),
+        body: "a <b>bold</b> & b".into(),
+        extend: None,
+      };
+      notifier.show(&Notice::Ended(DisconnectReason::ControllerLost), text.clone());
+      let shown = desktop.until("of an end", |n| n.summary == text.summary).await;
+      assert_eq!(shown.body, body);
+    }
+  });
 }
 
 /// Scenario 15 through the notification task: the expiry warning's Extend action calls
