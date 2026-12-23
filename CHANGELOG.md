@@ -29,6 +29,12 @@ versions **independently** of the backend (which the GUI updates from
   look at every screen without a service there is a program with false data,
   `demo`, for developers. A release build has no console window and writes its
   log to `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`.
+- **A smaller and more readable design on Windows.** The windows, the distances
+  and the icons are three quarters of their size on Linux. Texts shrink less, so
+  the smallest ones stay readable, and the greys of the texts are lighter: each of
+  them now has the contrast that WCAG asks for. The editor, the settings and their
+  side menu are a little larger in proportion, for the texts. Nothing changes on
+  Linux.
 
 ### Fixed
 

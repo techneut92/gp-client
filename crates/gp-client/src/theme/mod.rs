@@ -1,4 +1,5 @@
-//! The 1.6.1 look as Rust (design 1.9): dark only, one token set.
+//! The look as Rust (design 1.9): dark only, one token set. The sizes that the code and its comments name
+//! are those of 1.6.1. The full design draws them as they are, the compact one smaller ([`px`], [`text_px`]).
 
 pub mod fonts;
 pub mod gradient;
@@ -14,7 +15,7 @@ use gpui_kit::{Pixels, Styled, relative};
 pub use size::{exact, px, text_px, text_size};
 use tokens::{FONT_SIZE_BASE, LINE_HEIGHT_CONTROL, LINE_HEIGHT_TEXT, TEXT};
 
-/// The body defaults every window root sets: the bundled family, 13 px, line height 1.45, `--text`.
+/// The body defaults every window root sets: the bundled family, the base size, line height 1.45, `--text`.
 /// `App::text_scale_factor` is ignored to protect the fixed layout.
 pub fn text_root<E: Styled>(element: E) -> E {
   element

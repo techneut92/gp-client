@@ -29,7 +29,7 @@ pub fn init(cx: &mut App) {
   ]);
 }
 
-pub const WIDTH: f32 = 168.0;
+pub const WIDTH: f32 = if COMPACT { 186.0 } else { 168.0 };
 
 /// One tab: its value, label and icon, and whether it carries the update badge.
 #[derive(Debug, Clone, PartialEq)]

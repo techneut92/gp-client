@@ -311,20 +311,26 @@ mod tests {
   use gpui_kit::point;
 
   use super::*;
+  use crate::theme::exact;
+  use crate::theme::tokens::COMPACT;
 
   #[test]
   fn options_follow_1_8_with_the_app_icon() {
-    for (surface, w, h) in [
-      (Surface::Main, 460., 822.),
-      (Surface::Editor, 690., 740.),
-      (Surface::Settings, 640., 720.),
-    ] {
+    let sizes = if COMPACT {
+      [(345., 616.5), (534., 600.), (498., 600.)]
+    } else {
+      [(460., 822.), (690., 740.), (640., 720.)]
+    };
+    for (surface, (w, h)) in [Surface::Main, Surface::Editor, Surface::Settings]
+      .into_iter()
+      .zip(sizes)
+    {
       let bounds = Bounds {
         origin: point(px(10.), px(20.)),
         size: surface.size(),
       };
       let o = options(surface, bounds);
-      assert_eq!(o.window_min_size, Some(size(px(w), px(h))), "{surface:?}");
+      assert_eq!(o.window_min_size, Some(size(exact(w), exact(h))), "{surface:?}");
       assert_eq!(o.window_bounds, Some(WindowBounds::Windowed(bounds)));
       assert!(o.titlebar.is_none());
       assert_eq!(o.window_decorations, Some(WindowDecorations::Client));

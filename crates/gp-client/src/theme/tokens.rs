@@ -1,4 +1,6 @@
-//! Design tokens of GP Client 1.6.1 (`ui/src/theme.css` at v1.6.1), from theme-i18n 5.
+//! Design tokens, from theme-i18n 5: those of GP Client 1.6.1 (`ui/src/theme.css` at v1.6.1) in the full
+//! design. The compact design has the text greys and the window sizes of its own, and draws every other
+//! size smaller (`super::size`).
 
 use std::sync::Arc;
 
@@ -21,7 +23,23 @@ pub const fn hexa(rgb: u32, a: f32) -> Rgba {
 
 /// Whether the app draws the compact design: smaller sizes with texts that stay readable
 /// (`super::size`). Nothing else decides this.
-pub const COMPACT: bool = false;
+pub const COMPACT: bool = cfg!(windows);
+
+/// The greys of the texts in the full design and in the compact one. Those of 1.6.1 fall below the WCAG
+/// minimum in places; the smaller texts of the compact design all meet it (`tests/contrast.rs`).
+pub const TEXT_GREYS: [(Rgba, Rgba); 6] = [
+  (hex(0x7e8599), hex(0xa3aabd)), // MUTED
+  (hex(0x717892), hex(0x969db3)), // FAINT
+  (hex(0x5d6378), hex(0x8b92a8)), // HINT
+  (hex(0x9aa1b6), hex(0xb2b8ca)), // TEXT_PILL
+  (hex(0x8a91a8), hex(0xa8afc2)), // TEXT_SUBTLE
+  (hex(0x737a90), hex(0x9ba2b6)), // TEXT_HELP
+];
+
+const fn text_grey(index: usize) -> Rgba {
+  let (full, compact) = TEXT_GREYS[index];
+  if COMPACT { compact } else { full }
+}
 
 // :root custom properties (theme.css:1-25).
 pub const BG: Rgba = hex(0x0d1019);
@@ -34,9 +52,9 @@ pub const LINE: Rgba = hexa(0xffffff, 0.07);
 pub const LINE2: Rgba = hexa(0xffffff, 0.05);
 pub const TEXT: Rgba = hex(0xeef1f8);
 pub const TEXT_SOFT: Rgba = hex(0xdfe3ee);
-pub const MUTED: Rgba = hex(0x7e8599);
-pub const FAINT: Rgba = hex(0x717892);
-pub const HINT: Rgba = hex(0x5d6378);
+pub const MUTED: Rgba = text_grey(0);
+pub const FAINT: Rgba = text_grey(1);
+pub const HINT: Rgba = text_grey(2);
 pub const ACCENT: Rgba = hex(0x54a8ff);
 pub const ACCENT_SOFT: Rgba = hex(0x6fb6ff);
 pub const ACCENT_GRAD_FROM: Rgba = hex(0x38bdf8);
@@ -52,10 +70,10 @@ pub const RADIUS_SM: f32 = 11.0;
 // Literal palette (theme-i18n 2.3).
 pub const WHITE: Rgba = hex(0xffffff);
 pub const TEXT_HEADING: Rgba = hex(0xf2f4fa);
-pub const TEXT_PILL: Rgba = hex(0x9aa1b6);
+pub const TEXT_PILL: Rgba = text_grey(3);
 pub const TEXT_DIM: Rgba = hex(0xaeb4c6);
-pub const TEXT_SUBTLE: Rgba = hex(0x8a91a8);
-pub const TEXT_HELP: Rgba = hex(0x737a90);
+pub const TEXT_SUBTLE: Rgba = text_grey(4);
+pub const TEXT_HELP: Rgba = text_grey(5);
 pub const SEPARATOR_DOT: Rgba = hex(0x4a5066);
 pub const STEP_LABEL: Rgba = hex(0xc2c8d8);
 pub const STEP_NUM: Rgba = hex(0x9fc6ff);
@@ -183,10 +201,11 @@ pub fn tabular_nums() -> FontFeatures {
   FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
-/// Window content boxes (1.8).
+/// Window content boxes (1.8), before the scale of the compact design. There the editor and the settings
+/// are larger, as their texts shrink less than the window.
 pub const MAIN_SIZE: (f32, f32) = (460.0, 822.0);
-pub const EDITOR_SIZE: (f32, f32) = (690.0, 740.0);
-pub const SETTINGS_SIZE: (f32, f32) = (640.0, 720.0);
+pub const EDITOR_SIZE: (f32, f32) = if COMPACT { (712.0, 800.0) } else { (690.0, 740.0) };
+pub const SETTINGS_SIZE: (f32, f32) = if COMPACT { (664.0, 800.0) } else { (640.0, 720.0) };
 
 /// Orb, header dot and tray state colour by `ConnSnapshot::kind()` (`index/App.svelte:29`).
 pub const fn state_color(kind: u8) -> Rgba {
