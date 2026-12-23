@@ -92,15 +92,21 @@ impl BackendGate {
   }
 }
 
-/// The running service's `Version` and `ProtocolRange` properties.
+/// The running service's `Version`, `ProtocolRange` and `Features` properties.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackendInfo {
   /// `"1.7.0 (abcdef123)"`.
   pub version: String,
   pub protocol: (u32, u32),
+  /// Names from [`crate::protocol::features`]; empty for a backend without the property.
+  pub features: Vec<String>,
 }
 
 impl BackendInfo {
+  pub fn has(&self, feature: &str) -> bool {
+    self.features.iter().any(|name| name == feature)
+  }
+
   /// The release in `version`: its first word that is SemVer (design 4.1).
   pub fn release(&self) -> Option<semver::Version> {
     self.version.split_whitespace().find_map(updates::parse_version)
@@ -691,6 +697,7 @@ mod tests {
     snapshot.system.backend = running.map(|version| BackendInfo {
       version: version.into(),
       protocol: (5, 6),
+      features: Vec::new(),
     });
     snapshot
   }
@@ -1222,6 +1229,7 @@ mod tests {
       s.system.backend = Some(BackendInfo {
         version: "1.7.0 (abcdef123)".into(),
         protocol: (5, 6),
+        features: Vec::new(),
       });
     });
     let snapshot = settle(core, |s| s.backend_update().is_some()).await;

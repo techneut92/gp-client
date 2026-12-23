@@ -450,7 +450,7 @@ async fn proxy(conn: &Connection, interface: &'static str) -> zbus::Result<zbus:
 }
 
 /// The gate from the properties a `GPService2` answered with; a range missing or of another type is a
-/// backend older than 1.7.0.
+/// backend older than 1.7.0, and `Features` missing or of another type is a backend that has none.
 fn answered(mut properties: HashMap<String, OwnedVariant>) -> GateRead {
   let protocol = properties
     .remove("ProtocolRange")
@@ -458,14 +458,20 @@ fn answered(mut properties: HashMap<String, OwnedVariant>) -> GateRead {
   let version = properties
     .remove("Version")
     .and_then(|value| String::try_from(value).ok());
+  let features = properties
+    .remove("Features")
+    .and_then(|value| Vec::<String>::try_from(value).ok())
+    .unwrap_or_default();
   let gate = match protocol.map(|(min, max)| protocol::negotiate(min, max)) {
     Some(Compat::Ok(_)) => BackendGate::Ok,
     Some(Compat::PeerTooNew) => BackendGate::TooNew,
     Some(Compat::PeerTooOld) | None => BackendGate::TooOld,
   };
-  let info = protocol
-    .zip(version)
-    .map(|(protocol, version)| BackendInfo { version, protocol });
+  let info = protocol.zip(version).map(|(protocol, version)| BackendInfo {
+    version,
+    protocol,
+    features,
+  });
   GateRead { gate, info }
 }
 
@@ -560,6 +566,7 @@ mod tests {
       Some(BackendInfo {
         version: "1.7.0 (abc)".into(),
         protocol,
+        features: Vec::new(),
       })
     };
     assert_eq!(
@@ -588,6 +595,36 @@ mod tests {
       properties(Some(OwnedVariant::from(6_u32)), Some("1.7.0 (abc)")),
       GateRead::without_info(BackendGate::TooOld)
     );
+  }
+
+  #[test]
+  fn features_missing_or_of_another_type_are_none() {
+    let read = |features: Option<OwnedVariant>| {
+      let mut map = HashMap::from([
+        (
+          "ProtocolRange".to_owned(),
+          OwnedVariant::try_from(zbus::Structure::from((5_u32, 6_u32))).unwrap(),
+        ),
+        ("Version".to_owned(), OwnedVariant::from(zbus::Str::from("1.8.0 (abc)"))),
+      ]);
+      map.extend(features.map(|value| ("Features".to_owned(), value)));
+      let read = answered(map);
+      assert_eq!(read.gate, BackendGate::Ok);
+      read.info.unwrap()
+    };
+    let names = |names: &[&str]| OwnedVariant::try_from(zbus::Array::from(names.to_vec())).unwrap();
+    let info = read(Some(names(&["tunnelEngine", "aLaterOne"])));
+    assert_eq!(info.features, ["tunnelEngine", "aLaterOne"]);
+    assert!(info.has(protocol::features::TUNNEL_ENGINE) && !info.has(protocol::features::PROXY));
+    for none in [
+      None,
+      Some(names(&[])),
+      Some(OwnedVariant::from(zbus::Str::from("tunnelEngine"))),
+      Some(OwnedVariant::try_from(zbus::Array::from(vec![1_u32])).unwrap()),
+    ] {
+      let info = read(none);
+      assert!(info.features.is_empty() && !info.has(protocol::features::TUNNEL_ENGINE));
+    }
   }
 
   #[test]

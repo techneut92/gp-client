@@ -732,6 +732,7 @@ mod tests {
     snapshot.system.backend = Some(BackendInfo {
       version: "1.7.0 (abcdef123)".into(),
       protocol: (5, 6),
+      features: Vec::new(),
     });
     snapshot.system.install_kind = Some(InstallKind::Dnf);
     snapshot.system.running_as = Some(RunningAs::Package { from_repository: true });
@@ -844,6 +845,7 @@ mod tests {
     unknown.system.backend = Some(BackendInfo {
       version: "devel".into(),
       protocol: (6, 6),
+      features: Vec::new(),
     });
     assert_eq!(backend_text(&unknown), "devel", "no release in it");
   }

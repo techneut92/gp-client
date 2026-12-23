@@ -74,6 +74,7 @@ fn running_backend() -> BackendInfo {
   BackendInfo {
     version: "1.7.0 (abcdef123)".into(),
     protocol: (5, 6),
+    features: Vec::new(),
   }
 }
 

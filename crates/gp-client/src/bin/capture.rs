@@ -521,6 +521,7 @@ mod fixtures {
     app.system.backend = Some(BackendInfo {
       version: "1.7.0 (abcdef123)".into(),
       protocol: (5, 6),
+      features: Vec::new(),
     });
     app.system.install_kind = Some(InstallKind::RpmOstree);
     app.system.os_name = Some("Fedora Linux 44 (Workstation Edition)".into());
@@ -867,6 +868,7 @@ mod fixtures {
         app.system.backend = Some(BackendInfo {
           version: "1.7.0".into(),
           protocol: (6, 6),
+          features: Vec::new(),
         });
       }
       "setup-no-keyring" => {
@@ -892,6 +894,7 @@ mod fixtures {
         app.system.backend = Some(BackendInfo {
           version: "1.9.0".into(),
           protocol: (7, 7),
+          features: Vec::new(),
         });
       }
       _ => bail!("no AppSnapshot fixture {name:?}"),

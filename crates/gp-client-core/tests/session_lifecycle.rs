@@ -557,6 +557,7 @@ fn mock_backend(protocol: (u32, u32)) -> BackendInfo {
   BackendInfo {
     version: "1.7.0 (mock)".into(),
     protocol,
+    features: Vec::new(),
   }
 }
 

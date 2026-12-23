@@ -198,6 +198,7 @@ impl Recorder {
 struct Props {
   protocol_range: (u32, u32),
   version: String,
+  features: Option<Vec<String>>,
   statistics: TunnelStatistics,
   vpnc_scripts: Vec<String>,
 }
@@ -207,6 +208,7 @@ impl Default for Props {
     Self {
       protocol_range: (5, 6),
       version: "1.7.0 (mock)".to_owned(),
+      features: None,
       statistics: TunnelStatistics {
         rx_bytes: 0,
         tx_bytes: 0,
@@ -278,6 +280,7 @@ impl Shared {
     match property {
       Property::ProtocolRange(min, max) => props.protocol_range = (min, max),
       Property::Version(version) => props.version = version,
+      Property::Features(features) => props.features = features,
       Property::Statistics(statistics) => props.statistics = statistics,
       Property::VpncScripts(scripts) => props.vpnc_scripts = scripts,
     }
@@ -537,6 +540,15 @@ impl V6 {
   async fn version(&self, #[zbus(header)] header: Option<Header<'_>>) -> String {
     self.0.read(Member::V6Version, header.as_ref());
     lock(&self.0.props).version.clone()
+  }
+
+  #[zbus(property)]
+  async fn features(&self, #[zbus(header)] header: Option<Header<'_>>) -> zbus::fdo::Result<Vec<String>> {
+    self.0.read(Member::V6Features, header.as_ref());
+    lock(&self.0.props)
+      .features
+      .clone()
+      .ok_or_else(|| zbus::fdo::Error::UnknownProperty("Features".into()))
   }
 
   async fn probe(&self, #[zbus(header)] header: Header<'_>, request: String) -> Result<String, MockError> {

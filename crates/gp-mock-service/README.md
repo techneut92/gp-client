@@ -32,7 +32,7 @@ A scenario is a JSONL file. Blank lines and lines that start with `//` are skipp
 |---|---|
 | `{"serve": ["GPService1", "GPService2"]}` | The interfaces to serve. Default: both. At most once, before the first step. |
 | `{"vars": {"NAME": "value"}}` | Defaults for `${NAME}` templates. At most once, before the first step. `--var` and the `vars` argument of `Scenario::load` override them; overriding a name this line does not declare is a load error. |
-| `{"property": "ProtocolRange", "value": [5, 6]}` | Sets a `GPService2` value. Properties: `ProtocolRange` (`[min, max]`, default `[5, 6]`), `Version` (string, default `"1.7.0 (mock)"`), `Statistics` (a `TunnelStatistics`, default all zero) and `VpncScripts` (list of paths, default empty). The lines before the first other step apply before the name is claimed. |
+| `{"property": "ProtocolRange", "value": [5, 6]}` | Sets a `GPService2` value. Properties: `ProtocolRange` (`[min, max]`, default `[5, 6]`), `Version` (string, default `"1.7.0 (mock)"`), `Features` (list of `gp_protocol::features` names; by default, and with `null`, the property is missing, as on a backend from before it), `Statistics` (a `TunnelStatistics`, default all zero) and `VpncScripts` (list of paths, default empty). The lines before the first other step apply before the name is claimed. |
 | `{"expect": "GPService2.ConnectAuth", "args": {..}, "timeoutMs": 5000}` | Waits for the next scripted call, which must be this member with arguments that match `args`. `timeoutMs` is optional: without it the step waits for ever. |
 | `{"reply": {"ok": value}, "afterMs": 0}` | The answer to the `expect` line right above it, sent after `afterMs`. |
 | `{"reply": {"error": "StalePrompt", "message": ".."}}` | An error answer. |
@@ -61,7 +61,7 @@ A member that returns nothing may leave out its `reply` line; it then answers `{
 
 `ControllerLost` is not a call: it waits until the controller leaves the bus. The controller is the sender of the last `GPService2.ConnectAuth`, `GPService1.ConnectAuth` or `GPService1.Connect` that was answered `ok`; a sender that left the bus before that answer was sent is lost as soon as it is sent. If the controller leaves while another step waits, a later `expect` of `ControllerLost` is met at once.
 
-These members are never scripted; the mock answers them from its state and properties, and records each call: `GPService2.State` (the last emitted state), `GPService2.Statistics` (the `Statistics` value while `connected` or `reconnecting`, else `null`), `GPService2.VpncScripts`, the properties `ProtocolRange` and `Version`, and `GPService1.Status` (the protocol 5 projection of the last emitted state).
+These members are never scripted; the mock answers them from its state and properties, and records each call: `GPService2.State` (the last emitted state), `GPService2.Statistics` (the `Statistics` value while `connected` or `reconnecting`, else `null`), `GPService2.VpncScripts`, the properties `ProtocolRange`, `Version` and `Features`, and `GPService1.Status` (the protocol 5 projection of the last emitted state).
 
 ### Matching
 
