@@ -20,7 +20,7 @@ repository = "https://github.com/techneut92/gp-client"
 [workspace.dependencies]
 gp-client-core = { path = "crates/gp-client-core", version = "2" }
 gp-sso = { path = "crates/gp-sso", version = "2" }
-gp-protocol = "=1.7.0"
+gp-protocol = "=1.8.0"
 
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "x11", "assets"] }
 gpui-pre = "=0.3.16"
@@ -72,6 +72,8 @@ rcgen = "0.14"
 # gpui-pre-linux 0.3.16 with a window that is not resizable held at its size (vendor/gpui-pre-linux/PATCHES.md).
 [patch.crates-io]
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+# Until gp-protocol 1.8.0 is on crates.io.
+gp-protocol = { git = "https://github.com/techneut92/gp-protocol", rev = "0d043929d518082d21b4eb10d73b8c9b62ae2ba0" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
