@@ -385,6 +385,7 @@ mod fixtures {
     SkipReason, SkippedGateway, TunnelAddress, TunnelConfiguration, TunnelEngine, TunnelStatistics, TunnelTransport,
     features,
   };
+  use gp_client_core::session::ProxyRefusal;
   use gp_client_core::session::snapshot::{
     AppSnapshot, Challenge, ConnSnapshot, GatewayRow, GatewaySignInPrompt, HandlerStatus, IdentitySummary, Latency,
     Phase, SmartCardRef, Step,
@@ -394,6 +395,7 @@ mod fixtures {
     RunningAs, SelfUpdateOutcome, UpdateCheckError,
   };
   use gp_client_core::vault::VaultError;
+  use gp_sso::proxy::ProxyError;
   use gpui_kit::{point, px};
 
   use crate::store::{MainRoute, SettingsTab, UiState, UpdateRun, UpdateStep};
@@ -632,6 +634,23 @@ mod fixtures {
           unsupported: Some("client key: no signature scheme the gateway accepts".into()),
         },
       }),
+      "proxy-backend" | "proxy-stored" => {
+        let refusal = match name {
+          "proxy-backend" => ProxyRefusal::Backend,
+          _ => ProxyRefusal::Stored(ProxyError::Address),
+        };
+        ConnSnapshot {
+          proxy_refused: Some(refusal),
+          ..ended(DisconnectReason::Failed {
+            failure: Failure {
+              kind: FailureKind::Internal,
+              detail: refusal.to_string(),
+              server: None,
+              unsupported: None,
+            },
+          })
+        }
+      }
       "dropped" => ended(DisconnectReason::Dropped {
         retries: 4,
         failure: Some(Failure {
@@ -907,11 +926,15 @@ mod fixtures {
           features: Vec::new(),
         });
       }
-      "tunnel-engine" => {
+      "tunnel-engine" | "proxy" => {
+        let mut listed = vec![features::TUNNEL_ENGINE.to_owned()];
+        if name == "proxy" {
+          listed.push(features::PROXY.to_owned());
+        }
         app.system.backend = Some(BackendInfo {
           version: "1.8.0".into(),
           protocol: (5, 6),
-          features: vec![features::TUNNEL_ENGINE.into()],
+          features: listed,
         });
       }
       "setup-no-keyring" => {

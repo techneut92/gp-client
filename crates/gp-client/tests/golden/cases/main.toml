@@ -478,6 +478,23 @@ ui = "details"
 rect = [18, 360, 424, 347]
 reason = "the details list scrolls; in nl and fy its last rows continue below the fold"
 
+# An identity with a proxy that does not connect past it: the backend does not take a proxy, or the stored
+# one cannot be used.
+
+[[case]]
+name = "proxy-backend"
+window = "main"
+conn = "proxy-backend"
+app = "reshoot"
+pending_review = true
+
+[[case]]
+name = "proxy-stored"
+window = "main"
+conn = "proxy-stored"
+app = "reshoot"
+pending_review = true
+
 # A gateway the native engine cannot serve: the attempt that failed on it, and the connection that
 # skipped it with its notice and its details.
 
