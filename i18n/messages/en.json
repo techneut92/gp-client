@@ -30,6 +30,8 @@
   "err_pin_rejected": "The smart card rejected the PIN",
   "err_portal_rejected": "The portal did not accept the sign-in",
   "err_protocol": "The server sent an answer GP Client cannot use",
+  "err_proxy_backend": "This backend does not support a proxy. Update the backend to connect.",
+  "err_proxy_stored": "The proxy of this identity cannot be used. Correct it in the identity's connection settings.",
   "err_rejected_certificate": "The certificate cannot be used",
   "err_rejected_key": "The key cannot be used",
   "err_rejected_pkcs11": "This smart card reference is not allowed",

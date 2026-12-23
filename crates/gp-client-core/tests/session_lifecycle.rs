@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 use gp_client_core::config::SsoGraphics;
 use gp_client_core::identity::{AUTH_VIEW_BROWSER, AuthMethod};
 use gp_client_core::notify::{Notifier, Text};
-use gp_client_core::protocol::{DisconnectReason, Extension, FailureKind, FileField};
+use gp_client_core::protocol::{DisconnectReason, Extension, FailureKind, FileField, Secret};
 use gp_client_core::session::snapshot::{Challenge, ConnSnapshot, CoreEvent, Phase, Step};
-use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome};
+use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, ProxyRefusal};
 use gp_client_core::system::{BackendGate, BackendInfo};
 use gp_client_core::{Bus, Core, CoreOptions, Zeroizing};
 use gp_mock_service::fake_sso::{self, SsoRecord};
@@ -872,6 +872,32 @@ fn s20e_gate_read_again_on_a_new_owner_and_on_connect() {
     assert_eq!(activations(), 3);
     assert_activated_clean();
   });
+}
+
+/// An older backend takes the place of one that left idle: what the gate read said of the first does not
+/// let a proxy go to the second, which the connect itself starts.
+#[test]
+fn a_backend_replaced_while_idle_is_asked_again_for_the_proxy() {
+  isolated(
+    "a_backend_replaced_while_idle_is_asked_again_for_the_proxy",
+    None,
+    || async {
+      activatable(r#"{"property":"Features","value":["proxy"]}"#).await;
+      let mut s = Session::with_mock_elsewhere().await;
+      let mut proxied = identity(AuthMethod::Password);
+      proxied.proxy = Secret::new("http://proxy.example.com:3128");
+      s.save(proxied).await;
+      gate_is(&s, BackendGate::Ok).await;
+      assert!(s.core.app().borrow().system.backend.as_ref().unwrap().has("proxy"));
+      activatable(r#"{"property":"Features","value":[]}"#).await;
+      kill_backend().await;
+      s.core.connect(NAME);
+      s.until("a refused proxy", |c| c.proxy_refused == Some(ProxyRefusal::Backend))
+        .await;
+      assert_eq!(activations(), 2);
+      assert_activated_clean();
+    },
+  );
 }
 
 /// Backend 1.6.1 exits after 60 s idle. Its leaving is not a reason to start it again, which would

@@ -1,11 +1,12 @@
-//! Design 7.4 scenarios 1 to 10, 21 and 22, the tunnel engine option, R21 and `vpnc_script_rejected`: sign-in flows from connect to
-//! disconnect against gp-mock-service and gp-fake-sso.
+//! Design 7.4 scenarios 1 to 10, 21 and 22, the tunnel engine option, the proxy, R21 and `vpnc_script_rejected`:
+//! sign-in flows from connect to disconnect against gp-mock-service and gp-fake-sso.
 
 #[path = "session_harness.rs"]
 mod harness;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use gp_client_core::Zeroizing;
 use gp_client_core::identity::Identity;
@@ -19,14 +20,15 @@ use gp_client_core::protocol::{
 use gp_client_core::session::snapshot::{
   AppSnapshot, Challenge, ConnSnapshot, CoreEvent, GatewaySignInPrompt, HandlerStatus, Latency, Phase, Step,
 };
-use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome};
+use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, ProxyRefusal};
 use gp_client_core::single_instance::{self, Instance};
 use gp_mock_service::fake_sso::SsoRecord;
 use gp_mock_service::{Blackhole, Event};
+use gp_sso::proxy::{ProxyError, ProxyKind};
 use harness::{
-  KEY_FILE, KEY_FILE_B64, NAME, PORTAL, Session, Setup, WAIT, applications, config_home, connected_state, desktop_id,
-  dir, emit, expect, http, identity, isolated, isolated_with, password_connect, password_prompt, reply, saml_prompt,
-  session_info, sso_starts, user_disconnect,
+  KEY_FILE, KEY_FILE_B64, NAME, PORTAL, PROXY_PASSWORD, PROXY_USER, Session, Setup, WAIT, applications, config_home,
+  connected_state, desktop_id, dir, emit, expect, http, identity, isolated, isolated_with, password_connect,
+  password_prompt, reply, saml_prompt, session_info, sso_starts, user_disconnect,
 };
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -904,6 +906,182 @@ fn tunnel_engine_option() {
     .await;
     s.finish().await;
   });
+}
+
+fn proxied(method: AuthMethod, url: &str, username: &str, password: &str) -> Identity {
+  let mut identity = identity(method);
+  identity.proxy = Secret::new(url);
+  identity.proxy_username = Secret::new(username);
+  identity.proxy_password = Secret::new(password);
+  identity
+}
+
+/// The mock checks `target.proxy` of every probe and connect.
+#[test]
+fn a_proxy_goes_with_the_probe_the_connect_and_the_sign_in() {
+  isolated(
+    "a_proxy_goes_with_the_probe_the_connect_and_the_sign_in",
+    Some("success.jsonl"),
+    || async {
+      let gateway = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+      let address = gateway.local_addr().unwrap().to_string();
+      let mut s = Session::start("proxy.jsonl", &[("GW1", address.clone())]).await;
+      let http = proxied(
+        AuthMethod::Password,
+        " http://proxy.example.com:3128 ",
+        PROXY_USER,
+        PROXY_PASSWORD,
+      );
+      s.save(http).await;
+      s.core.connect(NAME);
+      let picker = s
+        .until("the gateways", |c| {
+          matches!(c.challenge, Some(Challenge::Gateway { .. }))
+        })
+        .await;
+      let Some(Challenge::Gateway { gateways, .. }) = picker.challenge else {
+        unreachable!()
+      };
+      assert!(gateways.iter().all(|row| row.latency == Latency::Unreachable));
+      let pinged = tokio::time::timeout(Duration::from_millis(300), gateway.accept()).await;
+      assert!(pinged.is_err(), "a ping went past the proxy");
+      let report = s.core.diagnostics().await.unwrap();
+      assert!(
+        report.contains("features proxy, gate ok") && report.contains("\nProxy: http\n"),
+        "{report}"
+      );
+      harness::assert_clean("the diagnostics", &report);
+      s.answer(ChallengeAnswer::Gateway {
+        prompt_id: 1,
+        address,
+        always: false,
+      });
+      s.connected().await;
+      s.disconnect_and_wait().await;
+
+      s.save(proxied(AuthMethod::Saml, "socks5://[::1]:1080", "", "")).await;
+      s.connect_and_wait().await;
+      s.disconnect_and_wait().await;
+      let wanted = json!({"url": "socks5://[::1]:1080", "username": null, "password": null});
+      assert_eq!(request(sso_starts().last().unwrap())["proxy"], wanted);
+
+      s.save(identity(AuthMethod::Password)).await;
+      s.connect_and_wait().await;
+      s.disconnect_and_wait().await;
+      let seen = s.seen();
+      assert!(seen.iter().all(|c| c.proxy_refused.is_none()));
+      s.finish().await;
+    },
+  );
+}
+
+/// Waits for the end of an attempt whose proxy was refused, and checks that it notifies as such.
+async fn proxy_refused(s: &mut Session, refusal: ProxyRefusal, count: usize) {
+  let ended = s
+    .until("a refused proxy", |c| {
+      c.phase == Phase::Idle && c.proxy_refused == Some(refusal)
+    })
+    .await;
+  assert!(ended.ended.as_ref().is_some_and(failed(FailureKind::Internal)));
+  assert_eq!(ended.kind(), 3);
+  let notices = s.notices_until(count, |n| matches!(n, Notice::ProxyRefused(_))).await;
+  assert_eq!(notices.len(), count, "{notices:?}");
+  assert_eq!(notices.last(), Some(&Notice::ProxyRefused(refusal)));
+}
+
+/// Without the feature nothing is sent, and no PIN is asked for; the same for a proxy that cannot be
+/// used. Every call the scenario does not expect fails the test.
+#[test]
+fn an_identity_with_a_proxy_never_connects_past_it() {
+  isolated("an_identity_with_a_proxy_never_connects_past_it", None, || async {
+    let scenario = [
+      json!({"property": "Features", "value": ["tunnelEngine"]}).to_string(),
+      password_connect(1, 0),
+      emit(1, connected_state(session_info(), "interactive")),
+      user_disconnect(1),
+    ];
+    let mut s = Session::start_text(&scenario.join("\n")).await;
+    let address = "http://proxy.example.com:3128";
+    let mut count = 0;
+    for method in [AuthMethod::Password, AuthMethod::Saml, AuthMethod::SmartCard] {
+      let identity = proxied(method, address, PROXY_USER, PROXY_PASSWORD);
+      s.save(identity.clone()).await;
+      s.core.connect(NAME);
+      count += 1;
+      proxy_refused(&mut s, ProxyRefusal::Backend, count).await;
+      let outcome = s.core.probe(ProbeForm { draft: identity }).await.unwrap();
+      assert_eq!(outcome, ProbeOutcome::ProxyRefused(ProxyRefusal::Backend));
+    }
+    let report = s.core.diagnostics().await.unwrap();
+    assert!(
+      report.contains("\nLast failure: proxy not supported by the backend\n"),
+      "{report}"
+    );
+    let in_address = format!("http://{PROXY_USER}:{PROXY_PASSWORD}@proxy.example.com:3128");
+    for (url, username, error) in [
+      ("proxy.example.com:3128", "", ProxyError::Address),
+      (in_address.as_str(), "", ProxyError::LoginInAddress),
+      (address, "", ProxyError::NoUsername),
+      (address, "a:b", ProxyError::Login(ProxyKind::Http)),
+    ] {
+      let refusal = ProxyRefusal::Stored(error);
+      let password = if error == ProxyError::Address {
+        ""
+      } else {
+        PROXY_PASSWORD
+      };
+      let identity = proxied(AuthMethod::Password, url, username, password);
+      s.save(identity.clone()).await;
+      s.core.connect(NAME);
+      count += 1;
+      proxy_refused(&mut s, refusal, count).await;
+      let outcome = s.core.probe(ProbeForm { draft: identity }).await.unwrap();
+      assert_eq!(outcome, ProbeOutcome::ProxyRefused(refusal));
+    }
+    assert!(s.calls("Probe").is_empty() && s.calls("ConnectAuth").is_empty());
+    assert!(s.seen().iter().all(|c| c.challenge.is_none()));
+
+    s.save(identity(AuthMethod::Password)).await;
+    let connected = s.connect_and_wait().await;
+    assert_eq!(connected.proxy_refused, None);
+    s.disconnect_and_wait().await;
+    s.finish().await;
+  });
+}
+
+/// The backend is replaced by one without the feature while the helper runs: neither the connect nor the
+/// next probe goes out.
+fn refused_after_the_sign_in(name: &str, sso: &str) {
+  isolated(name, Some(sso), || async {
+    let scenario = [
+      json!({"property": "Features", "value": ["proxy"]}).to_string(),
+      expect("Probe"),
+      saml_prompt("saml-request-SENTINEL"),
+      json!({"property": "Features", "value": []}).to_string(),
+    ];
+    let mut s = Session::start_text(&scenario.join("\n")).await;
+    let address = "socks5://proxy.example.com:1080";
+    s.save(proxied(AuthMethod::Saml, address, PROXY_USER, PROXY_PASSWORD))
+      .await;
+    s.core.connect(NAME);
+    proxy_refused(&mut s, ProxyRefusal::Backend, 1).await;
+    assert_eq!(sso_starts().len(), 1);
+    assert_eq!((s.calls("Probe").len(), s.calls("ConnectAuth").len()), (1, 0));
+    s.finish().await;
+  });
+}
+
+#[test]
+fn a_backend_that_lost_the_proxy_gets_no_connect() {
+  refused_after_the_sign_in("a_backend_that_lost_the_proxy_gets_no_connect", "success.jsonl");
+}
+
+#[test]
+fn a_backend_that_lost_the_proxy_gets_no_second_probe() {
+  refused_after_the_sign_in(
+    "a_backend_that_lost_the_proxy_gets_no_second_probe",
+    "retry-then-success.jsonl",
+  );
 }
 
 #[test]

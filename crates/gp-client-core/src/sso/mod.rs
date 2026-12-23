@@ -12,7 +12,7 @@ use gp_sso::contract::{CONTRACT_VERSION, RetryReason, SessionCookie, SsoData, Ss
 
 use crate::config::SsoGraphics;
 use crate::identity::Identity;
-use crate::protocol::{AuthCredential, ClientOs, DisconnectReason, Failure, FailureKind, SamlMethod};
+use crate::protocol::{AuthCredential, ClientOs, DisconnectReason, Failure, FailureKind, ProxyOptions, SamlMethod};
 
 #[derive(Clone)]
 pub(crate) struct Texts {
@@ -278,6 +278,7 @@ pub(crate) struct Launch<'a> {
   pub attempt: u8,
   pub forget_origins: Vec<String>,
   pub session_cookies: Vec<SessionCookie>,
+  pub proxy: Option<ProxyOptions>,
   pub data_dir: &'a Path,
   pub flatpak: bool,
   pub texts: Texts,
@@ -300,7 +301,7 @@ pub(crate) fn request(launch: Launch<'_>) -> SsoRequest {
     lang: launch.texts.lang,
     strings: launch.texts.strings,
     session_cookies: launch.session_cookies,
-    proxy: None,
+    proxy: launch.proxy,
   }
 }
 

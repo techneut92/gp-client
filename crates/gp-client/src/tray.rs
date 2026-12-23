@@ -476,6 +476,7 @@ mod tests {
       vpnc_script_rejected: false,
       tunnel_engine: None,
       tunnel_rekey: None,
+      proxy: Ok(None),
     }
   }
 

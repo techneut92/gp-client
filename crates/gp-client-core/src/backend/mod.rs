@@ -19,14 +19,16 @@ use zeroize::Zeroizing;
 
 use crate::protocol::{
   self, AuthPrompt, Compat, ConnectAuthRequest, Failure, FailureKind, ProbeReply, ProbeRequest, PromptAnswer,
-  SavedSignIn, ServiceState, TunnelStatistics,
+  SavedSignIn, ServiceState, Target, TunnelStatistics, features,
 };
 use crate::runtime::Bus;
+use crate::session::ProxyRefusal;
 use crate::system::{BackendGate, BackendInfo};
 
 pub(crate) const BUS_NAME: &str = "io.github.techneut92.GPService";
 pub(crate) const OBJECT_PATH: &str = "/io/github/techneut92/GPService";
 pub(crate) const INTERFACE: &str = "io.github.techneut92.GPService2";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const ERRORS: &str = "io.github.techneut92.GPService2.Error.";
 const DBUS_ERRORS: &str = "org.freedesktop.DBus.Error.";
 /// The bus driver's name, which no client can send as.
@@ -42,10 +44,12 @@ fn bus_name() -> BusName<'static> {
   BusName::WellKnown(WellKnownName::from_static_str_unchecked(BUS_NAME))
 }
 
-/// A failed call. `Stale` is the `StalePrompt` answer, which ends nothing (R4, scenario 9).
+/// A failed call. `Stale` is the `StalePrompt` answer, which ends nothing (R4, scenario 9). `NoProxy`: the
+/// request has a proxy and was not sent, since the backend would drop it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CallError {
   Stale,
+  NoProxy,
   Failed(Failure),
 }
 
@@ -53,6 +57,7 @@ impl CallError {
   pub(crate) fn into_failure(self) -> Failure {
     match self {
       Self::Stale => internal(format!("{ERRORS}StalePrompt")),
+      Self::NoProxy => internal(ProxyRefusal::Backend.to_string()),
       Self::Failed(failure) => failure,
     }
   }
@@ -187,7 +192,7 @@ impl Backend {
     };
     let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
     let service = proxy(&conn, INTERFACE).await?;
-    let properties = proxy(&conn, "org.freedesktop.DBus.Properties").await?;
+    let properties = proxy(&conn, PROPERTIES).await?;
     Ok(Self {
       conn,
       dbus,
@@ -196,13 +201,40 @@ impl Backend {
     })
   }
 
-  /// A gated call that begins something and may start the service: `Probe`, `ConnectAuth`.
-  async fn starting<B: Serialize + DynamicType>(&self, member: &str, body: &B) -> Result<Message, CallError> {
+  /// A gated call that begins something and may start the service: `Probe`, `ConnectAuth`. A proxy in
+  /// `target` goes only to the running backend that said it takes one.
+  async fn starting<B: Serialize + DynamicType>(
+    &self,
+    member: &str,
+    target: &Target,
+    body: &B,
+  ) -> Result<Message, CallError> {
+    let destination = match target.proxy {
+      Some(_) => self.takes_proxy().await?,
+      None => BUS_NAME.to_owned(),
+    };
     self
       .conn
-      .call_method(Some(BUS_NAME), OBJECT_PATH, Some(INTERFACE), member, body)
+      .call_method(Some(destination.as_str()), OBJECT_PATH, Some(INTERFACE), member, body)
       .await
       .map_err(|e| call_error(&e))
+  }
+
+  /// The unique name of the backend, when it lists the feature `proxy`; may start the service. What the
+  /// gate read earlier can be of a backend replaced since.
+  pub(crate) async fn takes_proxy(&self) -> Result<String, CallError> {
+    read("Features", async {
+      let reply = self
+        .conn
+        .call_method(Some(BUS_NAME), OBJECT_PATH, Some(PROPERTIES), "GetAll", &(INTERFACE,))
+        .await
+        .map_err(|e| call_error(&e))?;
+      let GateRead { gate, info } = answered(decode("Features", &reply)?);
+      let takes = gate == BackendGate::Ok && info.is_some_and(|info| info.has(features::PROXY));
+      let owner = reply.header().sender().map(ToString::to_string);
+      owner.filter(|_| takes).ok_or(CallError::NoProxy)
+    })
+    .await
   }
 
   /// A call about the running service with `NO_AUTO_START`: a backend that left stays gone and the
@@ -245,7 +277,7 @@ impl Backend {
 
   pub(crate) async fn probe(&self, request: &ProbeRequest) -> Result<ProbeReply, CallError> {
     let json = Self::json(request)?;
-    let reply = self.starting("Probe", &(json.as_str(),)).await?;
+    let reply = self.starting("Probe", &request.target, &(json.as_str(),)).await?;
     parse("Probe", decode::<String>("Probe", &reply)?)
   }
 
@@ -253,7 +285,7 @@ impl Backend {
   /// started.
   pub(crate) async fn connect_auth(&self, request: &ConnectAuthRequest) -> Result<(u64, Option<String>), CallError> {
     let json = Self::json(request)?;
-    let reply = self.starting("ConnectAuth", &(json.as_str(),)).await?;
+    let reply = self.starting("ConnectAuth", &request.target, &(json.as_str(),)).await?;
     let owner = reply.header().sender().map(ToString::to_string);
     Ok((decode("ConnectAuth", &reply)?, owner))
   }

@@ -36,7 +36,10 @@ pub const NAME: &str = "work";
 /// The key file of scenario 5, and its bytes as they travel in a request.
 pub const KEY_FILE: &str = "cookie-KEYFILE";
 pub const KEY_FILE_B64: &str = "Y29va2llLUtFWUZJTEU=";
-pub const CANARIES: [&str; 9] = [
+/// The login of the proxy in `proxy.jsonl`.
+pub const PROXY_USER: &str = "proxy-user-2718";
+pub const PROXY_PASSWORD: &str = "proxy-pw-1618";
+pub const CANARIES: [&str; 11] = [
   "S3cr3t-PIN-4711",
   "hunter2-pw",
   "mfa-424242",
@@ -44,6 +47,8 @@ pub const CANARIES: [&str; 9] = [
   "cookie-PRELOGON",
   "saml-request-SENTINEL",
   "gateway-pw-3141",
+  PROXY_USER,
+  PROXY_PASSWORD,
   KEY_FILE,
   KEY_FILE_B64,
 ];

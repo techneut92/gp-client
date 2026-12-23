@@ -18,7 +18,7 @@ use zbus::{Message, MessageStream};
 use super::jobs::{self, Input, JobCtx, JobEnd, JobEvent, Prepared, write_back};
 use super::notices::{self, Edge, Edges, Key};
 use super::snapshot::{Challenge, ConnSnapshot, CoreEvent, GatewaySignInPrompt, IdentitySummary, Latency, Phase, Step};
-use super::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, SessionCommand, view};
+use super::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, ProxyRefusal, SessionCommand, view};
 use crate::backend::{Activation, Backend, CallError, GateRead, internal};
 use crate::identity::{AuthMethod, GatewayModeSetting, Identity, StoredGateway, StoredSignIn};
 use crate::protocol::{
@@ -226,6 +226,7 @@ struct Actor {
   seq: u64,
   identity_name: Option<String>,
   ended: Option<DisconnectReason>,
+  proxy_refused: Option<ProxyRefusal>,
   attempt: Option<Attempt>,
   job: Option<Job>,
   generation: u64,
@@ -436,6 +437,7 @@ pub(super) async fn run(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<
     seq: 0,
     identity_name: None,
     ended: None,
+    proxy_refused: None,
     attempt: None,
     job: None,
     generation: 0,
@@ -624,6 +626,7 @@ impl Actor {
       connected,
       statistics: self.statistics,
       ended: self.ended.clone(),
+      proxy_refused: self.proxy_refused,
     };
     self.core.conn.send_if_modified(|s| {
       let changed = *s != snapshot;
@@ -663,6 +666,7 @@ impl Actor {
     self.seq += 1;
     self.identity_name = Some(name);
     self.ended = None;
+    self.proxy_refused = None;
     let refused = match (&self.backend, self.gate, identity) {
       (None, ..) => Err(internal("no D-Bus connection to the backend")),
       (_, Some(BackendGate::Ok), Ok(identity)) => Ok(identity),
@@ -770,6 +774,8 @@ impl Actor {
           self.send_answer(prompt_id, &answer).await;
         }
       }
+      JobEnd::ProxyRefused(_) if cancelled => self.end_attempt(DisconnectReason::User),
+      JobEnd::ProxyRefused(refusal) => self.refuse_proxy(refusal),
       JobEnd::Ended(reason) => {
         let reason = if cancelled { DisconnectReason::User } else { reason };
         if a.id.is_some() {
@@ -811,6 +817,7 @@ impl Actor {
           self.disconnect_backend().await;
         }
       }
+      Err(CallError::NoProxy) if !self.cancel_queued() => self.refuse_proxy(ProxyRefusal::Backend),
       Err(e) => {
         let failure = e.into_failure();
         tracing::warn!("ConnectAuth refused: {:?} ({})", failure.kind, failure.detail);
@@ -824,8 +831,19 @@ impl Actor {
     }
   }
 
-  /// An adopted attempt ends without a notice and leaves no `ended`, which would reveal the window.
+  /// The attempt ends before the backend took anything of it.
+  fn refuse_proxy(&mut self, refusal: ProxyRefusal) {
+    tracing::warn!("nothing sent for an identity with a proxy: {refusal}");
+    let failure = internal(refusal.to_string());
+    self.end(DisconnectReason::Failed { failure }, Some(refusal));
+  }
+
   fn end_attempt(&mut self, reason: DisconnectReason) {
+    self.end(reason, None);
+  }
+
+  /// An adopted attempt ends without a notice and leaves no `ended`, which would reveal the window.
+  fn end(&mut self, reason: DisconnectReason, refusal: Option<ProxyRefusal>) {
     let key = self.key();
     let ended = self.attempt.take();
     let adopted = ended.as_ref().is_some_and(Attempt::adopted);
@@ -834,12 +852,13 @@ impl Actor {
     self.warning = None;
     self.schedule_statistics();
     if !adopted
-      && let Some(notice) = notices::ended(&reason)
+      && let Some(notice) = refusal.map(Notice::ProxyRefused).or_else(|| notices::ended(&reason))
       && self.edges.once(&key, Edge::Ended)
     {
       self.notify(notice);
     }
     self.ended = (!adopted).then_some(reason);
+    self.proxy_refused = refusal;
     if let Some(reply) = self.quit.take() {
       let _ = reply.send(());
     }
@@ -1029,7 +1048,8 @@ impl Actor {
         tracing::info!("the answer to prompt {prompt_id} was stale");
         false
       }
-      Err(CallError::Failed(failure)) => {
+      Err(e) => {
+        let failure = e.into_failure();
         tracing::warn!("Answer refused: {:?} ({})", failure.kind, failure.detail);
         self.refused(failure).await;
         false
@@ -1067,6 +1087,7 @@ impl Actor {
       self.attempt = Some(adopted);
       self.identity_name = None;
       self.ended = None;
+      self.proxy_refused = None;
     }
     let Some(a) = &mut self.attempt else { return };
     if a.id != Some(attempt_id) {
@@ -1243,8 +1264,8 @@ impl Actor {
         tracing::info!("prompt {prompt_id} went stale before its details were read");
         return;
       }
-      Err(CallError::Failed(failure)) => {
-        self.refused(failure).await;
+      Err(e) => {
+        self.refused(e.into_failure()).await;
         return;
       }
     };
@@ -1304,8 +1325,14 @@ impl Actor {
     }
   }
 
+  /// A ping goes straight to the gateway, so an identity with a proxy gets none, and neither does an
+  /// adopted attempt, whose proxy is unknown and whose gateways are not shown.
   fn start_pings(&mut self, prompt_id: u64, gateways: &[Gateway]) {
     let Some(a) = &mut self.attempt else { return };
+    if a.identity.as_ref().is_none_or(Identity::has_proxy) {
+      a.latencies = vec![Latency::Unreachable; gateways.len()];
+      return;
+    }
     a.latencies = vec![Latency::Pending; gateways.len()];
     for (index, gateway) in gateways.iter().enumerate() {
       let address = gateway.address.clone();
@@ -1546,7 +1573,11 @@ impl Actor {
 
 /// Detect in the editor: a read-only `Probe` beside any attempt (R18).
 async fn editor_probe(backend: &Backend, draft: Identity) -> ProbeOutcome {
-  let certificate = match draft.auth_method() {
+  let mut target = match jobs::target(&draft) {
+    Ok(target) => target,
+    Err(error) => return ProbeOutcome::ProxyRefused(ProxyRefusal::Stored(error)),
+  };
+  target.client_certificate = match draft.auth_method() {
     AuthMethod::SmartCard => draft.cert_uri().map(|uri| ClientCertificate::Pkcs11 {
       uri,
       pin: (!draft.pin.expose().is_empty()).then(|| draft.pin.clone()),
@@ -1557,10 +1588,7 @@ async fn editor_probe(backend: &Backend, draft: Identity) -> ProbeOutcome {
     },
     AuthMethod::Auto | AuthMethod::Saml | AuthMethod::Password => None,
   };
-  let request = ProbeRequest {
-    target: jobs::target(&draft, certificate),
-  };
-  match backend.probe(&request).await {
+  match backend.probe(&ProbeRequest { target }).await {
     Ok(ProbeReply::Prompt {
       prompt: AuthPrompt::Saml { supports_browser, .. },
     }) => ProbeOutcome::Saml { supports_browser },
@@ -1574,6 +1602,7 @@ async fn editor_probe(backend: &Backend, draft: Identity) -> ProbeOutcome {
       password_label,
     },
     Ok(ProbeReply::Error { failure }) => ProbeOutcome::Failed(failure),
+    Err(CallError::NoProxy) => ProbeOutcome::ProxyRefused(ProxyRefusal::Backend),
     Err(e) => ProbeOutcome::Failed(e.into_failure()),
   }
 }

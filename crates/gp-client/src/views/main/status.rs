@@ -394,6 +394,7 @@ impl MainView {
       return (i18n::main_add_identity_first().into(), true);
     }
     match (conn.kind(), &conn.ended) {
+      (3, _) if conn.proxy_refused.is_some() => (SharedString::default(), false),
       (1, _) => (conn.step.as_ref().map(i18n::progress).unwrap_or_default(), false),
       (
         3,
@@ -470,6 +471,10 @@ fn hero(conn: &ConnSnapshot, app: &AppSnapshot, compact: bool) -> Hero {
     (3, _, _) if restart_helps(conn, app) => (
       i18n::main_status_failed().into(),
       Some(i18n::err_sign_in_crashed_updated().into()),
+    ),
+    (3, _, _) if let Some(refusal) = &conn.proxy_refused => (
+      i18n::main_status_failed().into(),
+      Some(i18n::proxy_refused(refusal).into()),
     ),
     (3, _, Some(DisconnectReason::Failed { failure })) => {
       (i18n::main_status_failed().into(), Some(i18n::failed(failure)))

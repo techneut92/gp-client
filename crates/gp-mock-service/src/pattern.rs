@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use gp_protocol::{
   AuthCredential, ClientCertificate, ClientOs, ClientProfile, ConnectAuthRequest, Gateway, GatewayMode, IpPreference,
-  ProbeRequest, PromptAnswer, SavedSignIn, Secret, SecretBytes, SsoMode, Target, TunnelOptions, v5,
+  ProbeRequest, PromptAnswer, ProxyOptions, SavedSignIn, Secret, SecretBytes, SsoMode, Target, TunnelOptions, v5,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -148,7 +148,11 @@ fn targets() -> Vec<Target> {
         client_version: None,
       },
       sso: SsoMode::Embedded,
-      proxy: None,
+      proxy: Some(ProxyOptions {
+        url: String::new(),
+        username: Some(String::new()),
+        password: Some(Secret::default()),
+      }),
     })
     .collect()
 }

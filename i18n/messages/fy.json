@@ -30,6 +30,8 @@
   "err_pin_rejected": "De smartcard hat de pinkoade wegere",
   "err_portal_rejected": "It portaal hat de oanmelding net akseptearre",
   "err_protocol": "De server stjoerde in antwurd dat GP Client net brûke kin",
+  "err_proxy_backend": "Dizze backend stipet gjin proxy. Wurkje de backend by om ferbining te meitsjen.",
+  "err_proxy_stored": "De proxy fan dizze identiteit kin net brûkt wurde. Pas him oan yn de ferbiningsynstellingen fan de identiteit.",
   "err_rejected_certificate": "It sertifikaat kin net brûkt wurde",
   "err_rejected_key": "De kaai kin net brûkt wurde",
   "err_rejected_pkcs11": "Dizze smartcardferwizing is net tastien",

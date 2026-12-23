@@ -3,11 +3,14 @@
 //! Every 1.6.1 field keeps its name and JSON type; fields added in 2.0 default and are skipped while
 //! default; unknown fields are carried in `rest`, so 1.6.1 and later 2.x versions read what 2.0 writes.
 
+use gp_sso::proxy::{self, ProxyError, ProxyKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::pkcs11;
-use crate::protocol::{self, ClientOs, ClientProfile, IpPreference, Secret, TunnelEngine, TunnelOptions, TunnelRekey};
+use crate::protocol::{
+  self, ClientOs, ClientProfile, IpPreference, ProxyOptions, Secret, TunnelEngine, TunnelOptions, TunnelRekey,
+};
 use crate::session::snapshot::{IdentitySummary, SmartCardRef};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,6 +70,14 @@ pub struct Identity {
   /// Used by `"minutes"` only.
   #[serde(skip_serializing_if = "is_default_rekey_minutes")]
   pub rekey_minutes: u32,
+  /// `http://host:port` or `socks5://host:port`; empty for none. See [`Identity::proxy_options`]. Kept as a
+  /// secret with its login: an address edited by hand can have one in it.
+  #[serde(skip_serializing_if = "is_unset")]
+  pub proxy: Secret,
+  #[serde(skip_serializing_if = "is_unset")]
+  pub proxy_username: Secret,
+  #[serde(skip_serializing_if = "is_unset")]
+  pub proxy_password: Secret,
   #[serde(skip_serializing_if = "is_false")]
   pub remember_sign_in: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -156,6 +167,9 @@ impl Default for Identity {
       tunnel_engine: DEFAULT_CHOICE.to_owned(),
       rekey_policy: DEFAULT_CHOICE.to_owned(),
       rekey_minutes: DEFAULT_REKEY_MINUTES,
+      proxy: Secret::default(),
+      proxy_username: Secret::default(),
+      proxy_password: Secret::default(),
       remember_sign_in: false,
       saved_sign_in: None,
       last_cert: None,
@@ -168,6 +182,10 @@ impl Default for Identity {
 
 fn is_false(value: &bool) -> bool {
   !*value
+}
+
+fn is_unset(value: &Secret) -> bool {
+  value.expose().is_empty()
 }
 
 fn is_default_gateway_mode(value: &str) -> bool {
@@ -496,6 +514,28 @@ impl Identity {
         .is_some_and(|allowed| !self.vpnc_script.is_empty() && !allowed.contains(&self.vpnc_script)),
       tunnel_engine: tunnel.engine,
       tunnel_rekey: tunnel.rekey,
+      proxy: self.proxy_kind(),
+    }
+  }
+
+  pub fn has_proxy(&self) -> bool {
+    !self.proxy.expose().trim().is_empty()
+  }
+
+  /// The proxy for the probe, the connect and the sign-in window; `None` for an identity without one. An
+  /// attempt whose proxy cannot be used must not go on without it.
+  pub fn proxy_options(&self) -> Result<Option<ProxyOptions>, ProxyError> {
+    if !self.has_proxy() {
+      return Ok(None);
+    }
+    let (username, password) = (self.proxy_username.expose(), self.proxy_password.expose());
+    proxy::options(self.proxy.expose().trim(), username, password).map(Some)
+  }
+
+  fn proxy_kind(&self) -> Result<Option<ProxyKind>, ProxyError> {
+    match self.proxy_options()? {
+      Some(options) => proxy::check(&options).map(|address| Some(address.kind)),
+      None => Ok(None),
     }
   }
 
@@ -618,6 +658,15 @@ mod tests {
     }
   }
 
+  fn proxied(proxy: &str, username: &str, password: &str) -> Identity {
+    Identity {
+      proxy: Secret::new(proxy),
+      proxy_username: Secret::new(username),
+      proxy_password: Secret::new(password),
+      ..sample()
+    }
+  }
+
   #[test]
   fn a_1_6_1_identity_decodes_with_2_0_defaults_and_writes_no_2_0_field() {
     let json = r#"{"name":"Work","portal":"vpn.example.com","auth_method":2,"as_gateway":false,"module_path":"",
@@ -631,6 +680,7 @@ mod tests {
     assert_eq!(identity.gateway_ip, "auto");
     assert_eq!(identity.tunnel_engine(), EngineSetting::Default);
     assert_eq!(identity.rekey_policy(), RekeySetting::Default);
+    assert_eq!(identity.proxy_options(), Ok(None));
     assert!(identity.rest.is_empty());
     let original: Value = serde_json::from_str(json).unwrap();
     assert_eq!(serde_json::to_value(&identity).unwrap(), original);
@@ -660,7 +710,11 @@ mod tests {
 
   #[test]
   fn debug_never_prints_a_secret() {
-    let mut identity = sample();
+    let mut identity = proxied(
+      "http://proxy-user:proxy-pw@proxy.example.com:3128",
+      "proxy-user",
+      "proxy-pw",
+    );
     identity
       .rest
       .insert("later_secret".into(), Value::String("S3cr3t-PIN-4711".into()));
@@ -668,8 +722,14 @@ mod tests {
       user_auth_cookie: Secret::new("cookie-ABCDEF"),
       ..StoredSignIn::default()
     });
-    let debug = format!("{identity:?}");
-    for canary in ["S3cr3t-PIN-4711", "hunter2-pw", "cookie-ABCDEF"] {
+    let debug = format!("{identity:?} {:?}", identity.summary(None));
+    for canary in [
+      "S3cr3t-PIN-4711",
+      "hunter2-pw",
+      "cookie-ABCDEF",
+      "proxy-user",
+      "proxy-pw",
+    ] {
       assert!(!debug.contains(canary), "{canary} in {debug}");
     }
   }
@@ -792,6 +852,57 @@ mod tests {
       let tunnel = serde_json::to_value(read.tunnel_options()).unwrap();
       assert_eq!(tunnel["rekey"], wire);
       assert_eq!(tunnel["engine"], Value::Null);
+    }
+  }
+
+  #[test]
+  fn a_proxy_round_trips_and_reaches_the_wire() {
+    let identity = proxied(" http://proxy.example.com:3128 ", "alice", "battery-staple");
+    let written = serde_json::to_value(&identity).unwrap();
+    assert_eq!(written["proxy_username"], "alice");
+    assert_eq!(written["proxy_password"], "battery-staple");
+    let read: Identity = serde_json::from_value(written).unwrap();
+    assert_eq!(read, identity);
+    let options = read.proxy_options().unwrap().unwrap();
+    assert_eq!(options.url, "http://proxy.example.com:3128");
+    assert_eq!(options.username.as_deref(), Some("alice"));
+    assert_eq!(options.password, Some(Secret::new("battery-staple")));
+    assert_eq!(read.summary(None).proxy, Ok(Some(ProxyKind::Http)));
+
+    let open = proxied("socks5://[::1]:1080", "", "");
+    let written = serde_json::to_value(&open).unwrap();
+    assert!(written.get("proxy_username").is_none() && written.get("proxy_password").is_none());
+    let options = open.proxy_options().unwrap().unwrap();
+    assert_eq!((options.username, options.password), (None, None));
+    assert_eq!(open.summary(None).proxy, Ok(Some(ProxyKind::Socks5)));
+  }
+
+  /// A stored proxy that cannot be used is an error, never an identity without a proxy.
+  #[test]
+  fn a_proxy_that_cannot_be_used_is_an_error() {
+    for (identity, error) in [
+      (proxied("proxy.example.com:3128", "", ""), ProxyError::Address),
+      (
+        proxied("http://alice:pw@proxy.example.com:3128", "", ""),
+        ProxyError::LoginInAddress,
+      ),
+      (
+        proxied("http://proxy.example.com:3128", "", "battery-staple"),
+        ProxyError::NoUsername,
+      ),
+      (
+        proxied("http://proxy.example.com:3128", "a:b", ""),
+        ProxyError::Login(ProxyKind::Http),
+      ),
+    ] {
+      assert!(identity.has_proxy());
+      assert_eq!(identity.proxy_options(), Err(error));
+      assert_eq!(identity.summary(None).proxy, Err(error));
+    }
+    for empty in ["", "  "] {
+      let identity = proxied(empty, "alice", "battery-staple");
+      assert!(!identity.has_proxy());
+      assert_eq!(identity.proxy_options(), Ok(None));
     }
   }
 

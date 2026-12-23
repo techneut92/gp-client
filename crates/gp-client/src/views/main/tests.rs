@@ -9,6 +9,7 @@ use gp_client_core::protocol::{
   ConnectedInfo, DisconnectReason, Failure, FailureKind, Gateway, SignInUse, SkipReason, SkippedGateway,
   TunnelConfiguration, TunnelTransport,
 };
+use gp_client_core::session::ProxyRefusal;
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, IdentitySummary, Phase};
 use gp_client_core::system::{BackendGate, InstallOutcome};
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
@@ -37,6 +38,7 @@ fn unlocked() -> AppSnapshot {
     vpnc_script_rejected: false,
     tunnel_engine: None,
     tunnel_rekey: None,
+    proxy: Ok(None),
   }];
   app
 }
@@ -284,6 +286,25 @@ fn the_footer_leaves_an_unsupported_gateway_to_the_hero(cx: &mut TestAppContext)
     assert_eq!(log(None, dropped), "the detail");
     assert_eq!(log(Some("no common TLS version"), dropped), "");
   }
+}
+
+#[gpui_kit::test]
+fn the_footer_leaves_a_refused_proxy_to_the_hero(cx: &mut TestAppContext) {
+  let (_core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
+  let conn = ConnSnapshot {
+    ended: Some(DisconnectReason::Failed {
+      failure: Failure {
+        kind: FailureKind::Internal,
+        detail: ProxyRefusal::Backend.to_string(),
+        server: None,
+        unsupported: None,
+      },
+    }),
+    proxy_refused: Some(ProxyRefusal::Backend),
+    ..ConnSnapshot::default()
+  };
+  let log = view(&mut vcx).read_with(&vcx, |view, _| view.footer_log(&conn).0.to_string());
+  assert_eq!(log, "");
 }
 
 #[gpui_kit::test]

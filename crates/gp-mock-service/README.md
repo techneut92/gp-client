@@ -142,7 +142,7 @@ Scripts in `scenarios/sso`:
 
 ## Scenarios
 
-The numbers are the scenarios of design 7.4. Shared data: the portal `vpn.example.com`; the gateways `EU-West` (`gw1.example.com`), `US-East` (`gw2.example.com`) and `AP-South` (`gw3.example.com`); the user `alice`; the canaries `S3cr3t-PIN-4711` (PIN), `hunter2-pw` (password), `mfa-424242` (MFA response), `cookie-ABCDEF` and `cookie-PRELOGON` (cookies), and `saml-request-SENTINEL` in every SAML request. A SAML request is never used for two launches (design 2.5), so no scenario serves the same one twice: `request.samlRequest` in the `gp-fake-sso` record of each launch shows which one it used.
+The numbers are the scenarios of design 7.4. Shared data: the portal `vpn.example.com`; the gateways `EU-West` (`gw1.example.com`), `US-East` (`gw2.example.com`) and `AP-South` (`gw3.example.com`); the user `alice`; the canaries `S3cr3t-PIN-4711` (PIN), `hunter2-pw` (password), `mfa-424242` (MFA response), `cookie-ABCDEF` and `cookie-PRELOGON` (cookies), `proxy-user-2718` and `proxy-pw-1618` (the login of a proxy), and `saml-request-SENTINEL` in every SAML request. A SAML request is never used for two launches (design 2.5), so no scenario serves the same one twice: `request.samlRequest` in the `gp-fake-sso` record of each launch shows which one it used.
 
 | File | Scenario |
 |---|---|
@@ -179,6 +179,7 @@ The numbers are the scenarios of design 7.4. Shared data: the portal `vpn.exampl
 | `23-statistics.jsonl` | 23. `Statistics` values while `connected`; `reconnecting` 5 s after `connected`, `connected` 2 s later, then `Disconnect`. |
 | `connected.jsonl` | Development and captures: `connected` from the start; `GPService2.Disconnect` ends it. |
 | `tunnel-engine.jsonl` | A backend with the feature `tunnelEngine`: `tunnel.engine` and `tunnel.rekey` in four connects, the engine that runs, a skipped gateway and then a failure the native engine cannot serve (`unsupported`). |
+| `proxy.jsonl` | A backend with the feature `proxy`: `target.proxy` in the probe and the connect, for an HTTP proxy with a login, a SOCKS5 proxy without one, and an identity without a proxy. `GW1` is a listener of the test's, which must see no ping. |
 | `v5-connect.jsonl` | A 1.6.x backend (`GPService1` only): `Probe`, `ConnectAuth`, `SubmitMfa`, `SelectGateway`, `Disconnect`. |
 
 ## Tests

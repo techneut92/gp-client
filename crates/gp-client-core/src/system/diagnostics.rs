@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use super::{APP_VERSION, FlatpakInstall, FlatpakOrigin, RunningAs, SystemInfo};
 use crate::protocol::{DisconnectReason, Failure, TunnelEngine, TunnelRekey, TunnelTransport};
-use crate::session::snapshot::{AppSnapshot, ConnSnapshot, Phase};
+use crate::session::ProxyRefusal;
+use crate::session::snapshot::{AppSnapshot, ConnSnapshot, IdentitySummary, Phase};
 
 const UNKNOWN: &str = "unknown";
 const HELPER_WAIT: Duration = Duration::from_secs(5);
@@ -42,7 +43,11 @@ pub(crate) fn render(facts: &Facts<'_>) -> String {
     ),
     format!("Backend: {}", backend(system)),
     format!("State: {}", state(conn)),
-    format!("Tunnel options: {}", tunnel_options(app, conn)),
+    format!(
+      "Tunnel options: {}",
+      identity(app, conn).map_or_else(|| UNKNOWN.into(), tunnel_options)
+    ),
+    format!("Proxy: {}", identity(app, conn).map_or(UNKNOWN, proxy)),
     format!("Last failure: {}", last_failure(conn).unwrap_or_else(|| "none".into())),
     format!(
       "SSO graphics: {}; helper last exit: {}",
@@ -127,15 +132,23 @@ fn state(conn: &ConnSnapshot) -> String {
   parts.join(", ")
 }
 
-/// What the identity of the current or last attempt asks for; the identity itself is not named.
-fn tunnel_options(app: &AppSnapshot, conn: &ConnSnapshot) -> String {
-  let identity = conn
-    .identity
-    .as_ref()
-    .and_then(|name| app.identities.iter().find(|identity| identity.name == *name));
-  let Some(identity) = identity else {
-    return UNKNOWN.into();
-  };
+/// The identity of the current or last attempt; it is not named.
+fn identity<'a>(app: &'a AppSnapshot, conn: &ConnSnapshot) -> Option<&'a IdentitySummary> {
+  let name = conn.identity.as_ref()?;
+  app.identities.iter().find(|identity| identity.name == *name)
+}
+
+/// Whether there is a proxy, and its kind.
+fn proxy(identity: &IdentitySummary) -> &'static str {
+  match identity.proxy {
+    Ok(None) => "none",
+    Ok(Some(kind)) => kind.as_str(),
+    Err(_) => "not valid",
+  }
+}
+
+/// What the identity asks for.
+fn tunnel_options(identity: &IdentitySummary) -> String {
   let rekey = match identity.tunnel_rekey {
     None => "default".into(),
     Some(TunnelRekey::Openconnect) => "openconnect".into(),
@@ -158,6 +171,11 @@ fn engine(engine: TunnelEngine) -> &'static str {
 
 /// The failure code with its certificate reason or rejected field, and the host; never its detail.
 fn last_failure(conn: &ConnSnapshot) -> Option<String> {
+  match conn.proxy_refused {
+    Some(ProxyRefusal::Backend) => return Some("proxy not supported by the backend".into()),
+    Some(ProxyRefusal::Stored(_)) => return Some("proxy not valid".into()),
+    None => {}
+  }
   let failure: &Failure = match conn.ended.as_ref()? {
     DisconnectReason::Failed { failure } => failure,
     DisconnectReason::Dropped {
@@ -236,12 +254,14 @@ fn parse_toolkit(text: &str) -> Toolkit {
 mod tests {
   use std::sync::Arc;
 
+  use gp_sso::proxy::ProxyError;
+
   use super::*;
-  use crate::identity::AuthMethod;
+  use crate::identity::{AuthMethod, Identity};
   use crate::protocol::{
-    CertificateReason, ConnectedInfo, FailureKind, Gateway, SignInUse, TunnelAddress, TunnelConfiguration,
+    CertificateReason, ConnectedInfo, FailureKind, Gateway, Secret, SignInUse, TunnelAddress, TunnelConfiguration,
   };
-  use crate::session::snapshot::{Challenge, IdentitySummary};
+  use crate::session::snapshot::Challenge;
   use crate::system::{BackendGate, BackendInfo, FlatpakScope, InstallKind};
 
   const CANARIES: [&str; 9] = [
@@ -314,6 +334,7 @@ mod tests {
       vpnc_script_rejected: false,
       tunnel_engine: None,
       tunnel_rekey: None,
+      proxy: Ok(None),
     });
     app.system.running_as = Some(RunningAs::Flatpak(FlatpakInstall {
       origin: FlatpakOrigin::Bundle,
@@ -377,6 +398,7 @@ mod tests {
          Backend: 1.7.0 (abcdef123), protocol 5-6, gate ok\n\
          State: connected, transport esp, retries 0\n\
          Tunnel options: engine default, rekey default\n\
+         Proxy: none\n\
          Last failure: tlsHandshake at vpn.example.com\n\
          SSO graphics: default; helper last exit: 0\n\
          WebKitGTK: 2.54.1; GTK: 4.24.1\n"
@@ -436,6 +458,45 @@ mod tests {
       );
       for canary in CANARIES {
         assert!(!report.contains(canary), "{canary} leaked:\n{report}");
+      }
+    }
+  }
+
+  #[test]
+  fn a_proxy_is_named_by_its_kind_alone() {
+    let (mut app, mut conn) = (app(), conn());
+    let mut stored = Identity {
+      name: "Canary-Identity".into(),
+      proxy_username: Secret::new("canary.proxy.user"),
+      proxy_password: Secret::new("hunter2-pw"),
+      ..Identity::default()
+    };
+    for (address, line) in [
+      ("http://canary-proxy.example.com:3128", "http"),
+      ("socks5://canary-proxy.example.com:1080", "socks5"),
+      (
+        "http://canary.proxy.user:hunter2-pw@canary-proxy.example.com:3128",
+        "not valid",
+      ),
+    ] {
+      stored.proxy = Secret::new(address);
+      app.identities = vec![stored.summary(None)];
+      for (refused, failure) in [
+        (None, "tlsHandshake at vpn.example.com"),
+        (Some(ProxyRefusal::Backend), "proxy not supported by the backend"),
+        (
+          Some(ProxyRefusal::Stored(ProxyError::LoginInAddress)),
+          "proxy not valid",
+        ),
+      ] {
+        conn.proxy_refused = refused;
+        let report = report(&app, &conn);
+        assert!(report.contains(&format!("\nProxy: {line}\n")), "{report}");
+        assert!(report.contains(&format!("\nLast failure: {failure}\n")), "{report}");
+        assert!(!report.contains("canary"), "{report}");
+        for canary in CANARIES {
+          assert!(!report.contains(canary), "{canary} leaked:\n{report}");
+        }
       }
     }
   }

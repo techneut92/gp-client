@@ -62,6 +62,7 @@ fn identity(name: &str, auth_method: AuthMethod) -> IdentitySummary {
     vpnc_script_rejected: false,
     tunnel_engine: None,
     tunnel_rekey: None,
+    proxy: Ok(None),
   }
 }
 

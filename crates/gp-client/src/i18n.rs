@@ -9,8 +9,8 @@ use gp_client_core::notify::Text;
 use gp_client_core::protocol::{
   CertificateReason, DisconnectReason, Failure, FailureKind, FileField, RejectedField, TunnelEngine,
 };
-use gp_client_core::session::Notice;
 use gp_client_core::session::snapshot::{ConnSnapshot, Phase, Step};
+use gp_client_core::session::{Notice, ProxyRefusal};
 use gp_client_core::system::{InstallKind, InstallOutcome, SelfUpdateOutcome, StepAction, UpdateCheckError};
 use gp_client_core::vault::VaultError;
 use gp_sso::contract::SsoStrings;
@@ -241,6 +241,14 @@ pub(crate) fn failed(f: &Failure) -> SharedString {
   unsupported(f).unwrap_or_else(|| failure(&f.kind))
 }
 
+/// The text of an attempt that ended because it would have gone past the identity's proxy.
+pub(crate) fn proxy_refused(refusal: &ProxyRefusal) -> &'static str {
+  match refusal {
+    ProxyRefusal::Backend => err_proxy_backend(),
+    ProxyRefusal::Stored(_) => err_proxy_stored(),
+  }
+}
+
 /// The engines' names, the same in every language.
 pub(crate) fn engine(engine: TunnelEngine) -> &'static str {
   match engine {
@@ -316,6 +324,7 @@ pub(crate) fn notice(notice: &Notice, now: u64) -> Text {
       let (summary, body) = ended(reason);
       text(summary, body)
     }
+    Notice::ProxyRefused(refusal) => text(notify_error_title(), proxy_refused(refusal).to_owned()),
     Notice::SessionExpiring {
       expires_at,
       message,
@@ -496,6 +505,8 @@ pub(crate) fn install_note(kind: InstallKind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+  use gp_sso::proxy::ProxyError;
+
   use super::*;
 
   fn all_failure_kinds() -> Vec<FailureKind> {
@@ -710,6 +721,8 @@ mod tests {
       Notice::Ended(DisconnectReason::SmartCardRemoved),
       Notice::Ended(DisconnectReason::ExternalRequest),
       Notice::Ended(DisconnectReason::ControllerLost),
+      Notice::ProxyRefused(ProxyRefusal::Backend),
+      Notice::ProxyRefused(ProxyRefusal::Stored(ProxyError::Address)),
       expiring("", true),
       expiring("Save your work", false),
       Notice::SessionExtended,
@@ -734,9 +747,10 @@ mod tests {
       Notice::DisconnectFailed(_) => 5,
       Notice::BrowserSignInUnsupported => 6,
       Notice::UpdateAvailable { .. } => 7,
+      Notice::ProxyRefused(_) => 8,
     };
     let covered: std::collections::BTreeSet<_> = all_notices().iter().map(variant).collect();
-    assert_eq!(covered.len(), 8);
+    assert_eq!(covered.len(), 9);
     for locale in Locale::ALL {
       with_locale(locale, || {
         for n in all_notices() {
@@ -785,6 +799,14 @@ mod tests {
           ),
           text("GP Client disconnected", "Another program disconnected the VPN"),
           text("GP Client disconnected", "The VPN connection has ended"),
+          text(
+            "GP Client error",
+            "This backend does not support a proxy. Update the backend to connect."
+          ),
+          text(
+            "GP Client error",
+            "The proxy of this identity cannot be used. Correct it in the identity's connection settings."
+          ),
           (
             "Session ending soon".into(),
             "Your VPN session ends in 5m 0s".into(),
@@ -861,6 +883,40 @@ mod tests {
             let failure = Some(failure.clone());
             assert_eq!(body(DisconnectReason::Dropped { retries, failure }), text);
           }
+        }
+      });
+    }
+  }
+
+  #[test]
+  fn an_attempt_that_would_pass_the_proxy_has_its_own_text_in_every_locale() {
+    let expected = [
+      (
+        Locale::En,
+        "This backend does not support a proxy. Update the backend to connect.",
+        "The proxy of this identity cannot be used. Correct it in the identity's connection settings.",
+      ),
+      (
+        Locale::Nl,
+        "Deze backend ondersteunt geen proxy. Werk de backend bij om verbinding te maken.",
+        "De proxy van deze identiteit kan niet worden gebruikt. Pas hem aan in de verbindingsinstellingen van de \
+         identiteit.",
+      ),
+      (
+        Locale::Fy,
+        "Dizze backend stipet gjin proxy. Wurkje de backend by om ferbining te meitsjen.",
+        "De proxy fan dizze identiteit kin net br\u{fb}kt wurde. Pas him oan yn de ferbiningsynstellingen fan de \
+         identiteit.",
+      ),
+    ];
+    assert_eq!(expected.len(), Locale::ALL.len());
+    for (locale, backend, stored) in expected {
+      with_locale(locale, || {
+        for (refusal, text) in [
+          (ProxyRefusal::Backend, backend),
+          (ProxyRefusal::Stored(ProxyError::LoginInAddress), stored),
+        ] {
+          assert_eq!(notice(&Notice::ProxyRefused(refusal), 0).body, text);
         }
       });
     }

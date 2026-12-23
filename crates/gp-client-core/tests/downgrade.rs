@@ -45,6 +45,9 @@ fn a_downgraded_1_6_1_reads_the_vault_2_0_writes() {
       i.tunnel_engine = "native".into();
       i.rekey_policy = "minutes".into();
       i.rekey_minutes = 90;
+      i.proxy = Secret::new("http://proxy.example.com:3128");
+      i.proxy_username = Secret::new("alice");
+      i.proxy_password = Secret::new("hunter2-pw");
       i.remember_sign_in = true;
       i.saved_sign_in = Some(StoredSignIn {
         server: "vpn.example.com".into(),

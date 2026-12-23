@@ -249,6 +249,10 @@ pub(super) fn detected(editor: &mut EditorState, outcome: ProbeOutcome) -> bool 
       editor.session.hint = Hint::Failed(failure.kind);
       return false;
     }
+    ProbeOutcome::ProxyRefused(refusal) => {
+      editor.session.hint = Hint::ProxyRefused(refusal);
+      return false;
+    }
   };
   draft.set_auth_method(method);
   editor.session.hint = hint;
