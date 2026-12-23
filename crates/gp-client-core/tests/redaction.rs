@@ -60,7 +60,7 @@ fn debug_never_shows_a_secret() {
     "ignoreTlsErrors": false,
     "profile": {"os": "linux", "osVersion": null, "userAgent": null, "clientVersion": null},
     "sso": "embedded",
-    "proxy": {"url": "http://proxy.example.com:3128", "username": "alice", "password": PROXY_PASSWORD}
+    "proxy": {"url": "http://proxy.example.com:3128", "username": PROXY_USER, "password": PROXY_PASSWORD}
   });
   let tunnel = serde_json::to_value(identity.tunnel_options()).unwrap();
   let credentials = [

@@ -73,7 +73,7 @@ rcgen = "0.14"
 [patch.crates-io]
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 # Until gp-protocol 1.8.0 is on crates.io.
-gp-protocol = { git = "https://github.com/techneut92/gp-protocol", rev = "0d043929d518082d21b4eb10d73b8c9b62ae2ba0" }
+gp-protocol = { git = "https://github.com/techneut92/gp-protocol", rev = "69744610e6a212fb9fb4b8c5efbd472efe17926d" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
