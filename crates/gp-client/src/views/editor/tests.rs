@@ -876,11 +876,13 @@ fn the_parts_of_linux_are_not_shown_and_survive_a_save(cx: &mut TestAppContext) 
     e.session.scripts = Some(Vec::new());
     let draft = e.draft.as_mut().expect("a form");
     draft.os = "Linux".into();
+    draft.os_version = "Fedora 44".into();
     draft.vpnc_script = "/etc/vpnc/vpnc-script".into();
   });
   h.backend(&[features::TUNNEL_ENGINE, features::PROXY]);
   for selector in [
     "dropdown-editor-os",
+    "editor-os-version",
     "dropdown-editor-engine",
     "editor-engine-deprecated",
     "editor-rekey-native",
@@ -892,7 +894,6 @@ fn the_parts_of_linux_are_not_shown_and_survive_a_save(cx: &mut TestAppContext) 
   }
   h.click("dropdown-editor-rekey");
   h.click("editor-rekey-option-3");
-  h.type_into(Text::OsVersion, "Test 1");
   h.click("button-editor-save");
   let save = h.next("save_identity");
   let (_, identity) = save.saved().expect("an identity");
@@ -904,7 +905,7 @@ fn the_parts_of_linux_are_not_shown_and_survive_a_save(cx: &mut TestAppContext) 
       &identity.tunnel_engine,
       &identity.vpnc_script
     ],
-    ["Test 1", "Linux", "openconnect", "/etc/vpnc/vpnc-script"]
+    ["Fedora 44", "Linux", "openconnect", "/etc/vpnc/vpnc-script"]
   );
 }
 

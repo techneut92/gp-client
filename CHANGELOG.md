@@ -20,9 +20,10 @@ versions **independently** of the backend (which the GUI updates from
   sign-in window. The tray and the notifications are those of Windows. A second
   start shows the window of the first, the remembered PIN is kept in the
   Credential Manager, and GP Client starts at sign-in through the `Run` key of
-  the user. Every identity reports this Windows to the gateway, also one that
-  was made on Linux, and the diagnostics leave out what only Linux has. The
-  editor does not show the reported system, the engine and the VPNC script.
+  the user. Every identity reports this Windows and its version to the gateway,
+  also one that was made on Linux, and the diagnostics leave out what only Linux
+  has. The editor does not show the reported system and its version, the engine
+  and the VPNC script.
   One installer brings the app and the service: the window says to run it when
   the service is missing or too old, and the About tab offers no updates. For a
   look at every screen without a service there is a program with false data,

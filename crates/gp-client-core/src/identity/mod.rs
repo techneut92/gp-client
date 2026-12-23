@@ -578,7 +578,8 @@ impl Identity {
   }
 
   /// The reported client; an empty User-Agent means the default (M14). On Windows the system is always
-  /// Windows, also for an identity that was made elsewhere.
+  /// Windows, also for an identity that was made elsewhere, and a stored version, which can be that of
+  /// another system, stays out: the service then reports its own.
   pub fn client_profile(&self) -> ClientProfile {
     ClientProfile {
       os: match self.os.as_str() {
@@ -587,7 +588,7 @@ impl Identity {
         "Mac" => ClientOs::Mac,
         _ => ClientOs::Linux,
       },
-      os_version: non_empty(&self.os_version),
+      os_version: non_empty(&self.os_version).filter(|_| !cfg!(windows)),
       user_agent: non_empty(&self.user_agent),
       client_version: non_empty(&self.client_version),
     }
@@ -947,6 +948,7 @@ mod tests {
     for os in ["Linux", "Mac", ""] {
       let identity = Identity {
         os: os.into(),
+        os_version: "Fedora 44".into(),
         vpnc_script: "/etc/vpnc/vpnc-script".into(),
         tunnel_engine: "openconnect".into(),
         rekey_policy: "minutes".into(),

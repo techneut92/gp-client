@@ -680,17 +680,17 @@ impl Editor {
     .into_iter()
     .map(|(text, name)| div().child(label(name)).child(self.input(text, "")))
     .collect();
-    let os_version = div()
-      .child(label(i18n::settings_lbl_os_version()))
-      .child(self.input(Text::OsVersion, i18n::settings_ph_auto()));
-    let reported = if cfg!(windows) {
-      os_version
-    } else {
+    // On Windows an identity reports this Windows, whatever it holds.
+    let reported = (!cfg!(windows)).then(|| {
       let os = div()
         .child(label(i18n::settings_lbl_os()))
         .child(self.menu("editor-os", Pick::Os));
-      grid(12., vec![os, os_version])
-    };
+      let os_version = div()
+        .debug_selector(|| "editor-os-version".into())
+        .child(label(i18n::settings_lbl_os_version()))
+        .child(self.input(Text::OsVersion, i18n::settings_ph_auto()));
+      grid(12., vec![os, os_version]).mt(px(14.))
+    });
     let script_error = form::script_error(draft.script(), frame.session.scripts.as_deref());
     let toggles = [
       (
@@ -737,7 +737,7 @@ impl Editor {
       .child(self.menu("editor-gateway-ip", Pick::GatewayIp))
       .when(frame.engine, |tab| tab.child(self.engine(draft).mt(px(14.))))
       .when(frame.proxy, |tab| tab.child(self.proxy(frame).mt(px(14.))))
-      .child(reported.mt(px(14.)))
+      .children(reported)
       .child(label(i18n::settings_lbl_user_agent()).mt(px(14.)))
       .child(self.input(Text::UserAgent, ""))
       .child(label(i18n::settings_lbl_client_version()).mt(px(14.)))
