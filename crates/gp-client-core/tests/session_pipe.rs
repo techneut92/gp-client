@@ -1,0 +1,492 @@
+//! The backend's life on Windows, where it serves a named pipe and nothing starts it: a backend that comes,
+//! leaves, is replaced, is refused or does not answer, against gp-mock-service or a fake backend of the test.
+//! These take the place of the tests of D-Bus activation in `session_lifecycle.rs`.
+#![cfg(windows)]
+
+#[path = "session_harness.rs"]
+mod harness;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use gp_client_core::identity::AuthMethod;
+use gp_client_core::protocol::{DisconnectReason, FailureKind, Secret};
+use gp_client_core::session::snapshot::{Challenge, Phase};
+use gp_client_core::session::{ChallengeAnswer, Notice, ProxyRefusal};
+use gp_client_core::system::{BackendGate, test_support};
+use gp_client_core::{Bus, CoreOptions, Zeroizing};
+use gp_mock_service::Event;
+use harness::{
+  NAME, PORTAL, Session, WAIT, connected_state, dir, emit, expect, gate_is, identity, isolated, password_connect,
+  pipe_name, recheck, reply, session_info, start_core, user_disconnect,
+};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+
+const NOTHING: &str = "// no steps";
+
+fn failed(kind: FailureKind) -> impl Fn(&DisconnectReason) -> bool {
+  move |reason| matches!(reason, DisconnectReason::Failed { failure } if failure.kind == kind)
+}
+
+fn ended(notice: &Notice) -> bool {
+  matches!(notice, Notice::Ended(_))
+}
+
+/// One connect and its disconnect.
+fn one_round() -> String {
+  [
+    password_connect(1, 0),
+    emit(1, connected_state(session_info(), "interactive")),
+    user_disconnect(1),
+  ]
+  .join("\n")
+}
+
+/// [`one_round`] with a sign-in to keep.
+fn remembered_round() -> String {
+  let issued = json!({"server": PORTAL, "username": "alice", "hostId": "host-id-0001",
+    "lastGateway": {"name": "EU-West", "address": "gw1.example.com"},
+    "userAuthCookie": "cookie-ABCDEF", "prelogonUserAuthCookie": "cookie-PRELOGON"});
+  [
+    password_connect(1, 0),
+    emit(1, connected_state(session_info(), "issued")),
+    expect("TakeIssuedSignIn"),
+    reply(issued, 0),
+    user_disconnect(1),
+  ]
+  .join("\n")
+}
+
+// ---- a backend of the test's own
+
+fn free_pipe() -> NamedPipeServer {
+  ServerOptions::new()
+    .create(format!(r"\\.\pipe\{}", pipe_name()))
+    .unwrap()
+}
+
+/// The next message; `None` at the end of the pipe.
+async fn receive(pipe: &mut NamedPipeServer) -> Option<Value> {
+  let length = pipe.read_u32_le().await.ok()?;
+  let mut message = vec![0; length as usize];
+  pipe.read_exact(&mut message).await.ok()?;
+  Some(serde_json::from_slice(&message).unwrap())
+}
+
+async fn send(pipe: &mut NamedPipeServer, message: &str) {
+  let length = u32::try_from(message.len()).unwrap();
+  pipe.write_all(&length.to_le_bytes()).await.unwrap();
+  pipe.write_all(message.as_bytes()).await.unwrap();
+}
+
+async fn answer(pipe: &mut NamedPipeServer, request: &Value, result: Value) {
+  send(pipe, &json!({"id": request["id"], "result": result}).to_string()).await;
+}
+
+/// Waits for the app and answers its `Hello`.
+async fn greet(pipe: &mut NamedPipeServer) {
+  pipe.connect().await.unwrap();
+  let hello = receive(pipe).await.unwrap();
+  assert_eq!(hello["method"], "Hello");
+  let reply = json!({"range": [6, 6], "version": "1.8.0 (fake)", "features": []});
+  answer(pipe, &hello, reply).await;
+}
+
+fn idle() -> Value {
+  json!({"attempt": 0, "state": {"kind": "disconnected", "reason": {"kind": "idle"}}})
+}
+
+/// The end of the pipe is the backend leaving: a connected attempt ends as stopped instead of showing
+/// `Connected` over a tunnel that went down with the backend. The gate waits for one that restarts before it
+/// says that the backend is missing; from then on a connect is refused at once, until the next one comes.
+#[test]
+fn a_backend_that_leaves_ends_the_attempt_and_is_missing_after_a_while() {
+  isolated(
+    "a_backend_that_leaves_ends_the_attempt_and_is_missing_after_a_while",
+    None,
+    || async {
+      let connected = [
+        password_connect(1, 0),
+        emit(1, connected_state(session_info(), "interactive")),
+      ];
+      let mut s = Session::start_text(&connected.join("\n")).await;
+      s.save(identity(AuthMethod::Password)).await;
+      s.connect_and_wait().await;
+      s.stop_mock().await;
+      s.ended("backendStopped", |r| {
+        matches!(r, DisconnectReason::Dropped { failure: Some(failure), .. } if failure.kind == FailureKind::BackendStopped)
+      })
+      .await;
+      assert_eq!(s.core.app().borrow().system.gate, Some(BackendGate::Ok));
+      gate_is(&s, BackendGate::Missing).await;
+      let asked = Instant::now();
+      s.core.connect(NAME);
+      s.ended("a refused connect", failed(FailureKind::Internal)).await;
+      assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
+      let notices = s.notices_until(2, ended).await;
+      assert_eq!(notices.iter().filter(|n| ended(n)).count(), 2, "{notices:?}");
+
+      s.start_mock(&one_round()).await;
+      gate_is(&s, BackendGate::Ok).await;
+      s.connect_and_wait().await;
+      s.disconnect_and_wait().await;
+      s.finish().await;
+    },
+  );
+}
+
+/// A connect in the gap of a restart waits for the backend that comes back.
+#[test]
+fn a_connect_while_the_backend_restarts_waits_for_it() {
+  isolated("a_connect_while_the_backend_restarts_waits_for_it", None, || async {
+    let mut s = Session::start_text(NOTHING).await;
+    s.save(identity(AuthMethod::Password)).await;
+    gate_is(&s, BackendGate::Ok).await;
+    s.stop_mock().await;
+    s.core.connect(NAME);
+    s.until("preparing", |c| c.phase == Phase::Preparing).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    s.start_mock(&one_round()).await;
+    s.connected().await;
+    s.disconnect_and_wait().await;
+    assert!(!s.notices().iter().any(ended), "{:?}", s.notices());
+    s.finish().await;
+  });
+}
+
+/// An older backend takes the place of one that left idle: what the first said does not let a proxy go to the
+/// second.
+#[test]
+fn a_backend_replaced_while_idle_is_asked_again_for_the_proxy() {
+  isolated(
+    "a_backend_replaced_while_idle_is_asked_again_for_the_proxy",
+    None,
+    || async {
+      let mut s = Session::start_text(r#"{"property":"Features","value":["proxy"]}"#).await;
+      let mut proxied = identity(AuthMethod::Password);
+      proxied.proxy = Secret::new("http://proxy.example.com:3128");
+      s.save(proxied).await;
+      gate_is(&s, BackendGate::Ok).await;
+      assert!(s.core.app().borrow().system.backend.as_ref().unwrap().has("proxy"));
+      s.stop_mock().await;
+      s.core.connect(NAME);
+      s.start_mock(NOTHING).await;
+      s.until("a refused proxy", |c| c.proxy_refused == Some(ProxyRefusal::Backend))
+        .await;
+      assert!(s.calls("Probe").is_empty() && s.calls("ConnectAuth").is_empty());
+      s.finish().await;
+    },
+  );
+}
+
+/// Re-check after an install finds the backend at once, from `Missing` as well as from `TooOld`, and an update
+/// is found without it too. A refused backend gets nothing but the `Hello`.
+#[test]
+fn an_installed_or_updated_backend_is_found() {
+  isolated("an_installed_or_updated_backend_is_found", None, || async {
+    const OLD: &str = r#"{"property":"ProtocolRange","value":[5,5]}"#;
+    let mut s = Session::with_mock_elsewhere().await;
+    s.save(identity(AuthMethod::Password)).await;
+    gate_is(&s, BackendGate::Missing).await;
+    s.start_mock(&one_round()).await;
+    let asked = Instant::now();
+    assert_eq!(recheck(&s).await, BackendGate::Ok);
+    assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
+    s.connect_and_wait().await;
+    s.disconnect_and_wait().await;
+
+    s.start_mock(OLD).await;
+    gate_is(&s, BackendGate::TooOld).await;
+    s.core.connect(NAME);
+    s.ended("a refused connect", failed(FailureKind::Internal)).await;
+    let calls: Vec<String> = s
+      .mock()
+      .records()
+      .into_iter()
+      .filter_map(|r| match r.event {
+        Event::Call { member, .. } if member != "GPService2.Hello" => Some(member),
+        _ => None,
+      })
+      .collect();
+    assert!(calls.is_empty(), "{calls:?} reached a refused backend");
+
+    s.start_mock(NOTHING).await;
+    let asked = Instant::now();
+    assert_eq!(recheck(&s).await, BackendGate::Ok);
+    assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
+
+    s.start_mock(OLD).await;
+    gate_is(&s, BackendGate::TooOld).await;
+    s.start_mock(&one_round()).await;
+    gate_is(&s, BackendGate::Ok).await;
+    s.connect_and_wait().await;
+    s.disconnect_and_wait().await;
+    s.finish().await;
+  });
+}
+
+/// A backend that dies at each start is looked for now and then, and holds up no command.
+#[test]
+fn a_backend_that_dies_at_start_is_not_looked_for_all_the_time() {
+  isolated(
+    "a_backend_that_dies_at_start_is_not_looked_for_all_the_time",
+    None,
+    || async {
+      let starts = Arc::new(AtomicUsize::new(0));
+      let mut dying = free_pipe();
+      tokio::spawn({
+        let starts = Arc::clone(&starts);
+        async move {
+          loop {
+            dying.connect().await.unwrap();
+            starts.fetch_add(1, Ordering::SeqCst);
+            // There is always one, so that a look finds it.
+            dying = free_pipe();
+          }
+        }
+      });
+      let mut s = Session::with_mock_elsewhere().await;
+      s.save(identity(AuthMethod::Password)).await;
+      gate_is(&s, BackendGate::Missing).await;
+      let before = starts.load(Ordering::SeqCst);
+      tokio::time::sleep(Duration::from_secs(5)).await;
+      let looks = starts.load(Ordering::SeqCst) - before;
+      assert!((1..=4).contains(&looks), "{looks} looks in 5 s");
+      let asked = Instant::now();
+      s.core.connect(NAME);
+      s.ended("a refused connect", failed(FailureKind::Internal)).await;
+      assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
+    },
+  );
+}
+
+/// The quit cap holds from the first moment: while a backend that took the pipe does not answer the `Hello`,
+/// quit still answers within its 3 s, and the app then gives that backend up.
+#[test]
+fn quit_is_bounded_while_the_backend_does_not_answer() {
+  isolated("quit_is_bounded_while_the_backend_does_not_answer", None, || async {
+    let mut silent = free_pipe();
+    let core = start_core("nonexistent/gp-client-sso.exe".into());
+    silent.connect().await.unwrap();
+    assert_eq!(receive(&mut silent).await.unwrap()["method"], "Hello");
+    let start = Instant::now();
+    tokio::time::timeout(WAIT, core.quit())
+      .await
+      .expect("quit never answered")
+      .unwrap();
+    let took = start.elapsed();
+    assert!(took < Duration::from_millis(4500), "{took:?}");
+    let more = tokio::time::timeout(WAIT, receive(&mut silent)).await;
+    assert_eq!(more.expect("the app still waits for the answer"), None);
+  });
+}
+
+/// A state the backend sent before a `State()` reply that says something else may be the newer one:
+/// core reads `State()` again instead of keeping the older reply, here an attempt of another client
+/// shown as connected after it ended.
+#[test]
+fn a_state_sent_ahead_of_an_older_reply_is_read_again() {
+  isolated("a_state_sent_ahead_of_an_older_reply_is_read_again", None, || async {
+    let mut connected = connected_state(Value::Null, "interactive");
+    connected["info"]["establishedAt"] = json!(1);
+    let older = json!({"attempt": 7, "state": connected});
+    let newer = json!({"attempt": 7, "state": {"kind": "disconnected", "reason": {"kind": "externalRequest"}}});
+    let states = Arc::new(AtomicUsize::new(0));
+    let mut backend = free_pipe();
+    tokio::spawn({
+      let states = Arc::clone(&states);
+      async move {
+        greet(&mut backend).await;
+        while let Some(request) = receive(&mut backend).await {
+          if request["method"] != "State" {
+            answer(&mut backend, &request, json!([])).await;
+          } else if states.fetch_add(1, Ordering::SeqCst) == 0 {
+            send(
+              &mut backend,
+              &json!({"event": "StateChanged", "data": newer}).to_string(),
+            )
+            .await;
+            answer(&mut backend, &request, older.clone()).await;
+          } else {
+            answer(&mut backend, &request, newer.clone()).await;
+          }
+        }
+      }
+    });
+    let mut s = Session::with_mock_elsewhere().await;
+    let deadline = Instant::now() + WAIT;
+    while states.load(Ordering::SeqCst) < 2 {
+      assert!(Instant::now() < deadline, "State() was not read again");
+      tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let idle = s.until("the newer state", |c| c.phase == Phase::Idle).await;
+    assert_eq!((idle.identity, idle.ended), (None, None));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.conn.borrow().phase, Phase::Idle);
+    assert!(s.notices().is_empty(), "{:?}", s.notices());
+  });
+}
+
+/// A backend that comes back can have the state of an attempt that failed while `ConnectAuth` is on its way.
+/// That does not undo the reply of the call: the attempt stays this app's failure, and is not taken for
+/// another client's attempt and ended without a word.
+#[test]
+fn older_states_do_not_undo_the_reply_of_a_connect() {
+  isolated("older_states_do_not_undo_the_reply_of_a_connect", None, || async {
+    let mut s = Session::start_text(&remembered_round()).await;
+    let mut remember = identity(AuthMethod::Password);
+    remember.remember_sign_in = true;
+    s.save(remember).await;
+    s.connect_and_wait().await;
+    s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
+    s.disconnect_and_wait().await;
+    let offline = json!({"kind": "disconnected", "reason": {"kind": "failed", "failure": {
+      "kind": {"code": "network"}, "detail": "no route to the gateway", "server": "gw1.example.com"}}});
+    let failing = [
+      json!({"emit": {"attempt": 1, "state": {"kind": "authenticating", "portal": PORTAL, "step": "savedSignIn"}}})
+        .to_string(),
+      json!({"emit": {"attempt": 1, "state": offline}}).to_string(),
+      expect("ConnectAuth"),
+      reply(json!(1), 0),
+    ];
+    s.stop_mock().await;
+    s.core.connect(NAME);
+    s.start_mock(&failing.join("\n")).await;
+    s.ended("network", failed(FailureKind::Network)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let last = s.conn.borrow().clone();
+    assert_eq!((&last.phase, last.identity.as_deref()), (&Phase::Idle, Some(NAME)));
+    assert!(
+      last.ended.as_ref().is_some_and(failed(FailureKind::Network)),
+      "{last:?}"
+    );
+    let ends = s.notices().into_iter().filter(ended).count();
+    assert_eq!(ends, 1, "{:?}", s.notices());
+    s.finish().await;
+  });
+}
+
+/// The attempt belongs to the backend that answered, so a connect on each new one gets its notice.
+#[test]
+fn connects_on_new_backends_each_notify() {
+  isolated("connects_on_new_backends_each_notify", None, || async {
+    let mut s = Session::start_text(&remembered_round()).await;
+    let mut remember = identity(AuthMethod::Password);
+    remember.remember_sign_in = true;
+    s.save(remember).await;
+    s.connect_and_wait().await;
+    s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
+    s.disconnect_and_wait().await;
+    let saved = [
+      expect("ConnectAuth"),
+      reply(json!(1), 0),
+      emit(1, connected_state(session_info(), "saved")),
+      user_disconnect(1),
+    ];
+    for _ in 0..2 {
+      s.start_mock(&saved.join("\n")).await;
+      s.connect_and_wait().await;
+      s.disconnect_and_wait().await;
+    }
+    let connected = |n: &Notice| matches!(n, Notice::Connected { .. });
+    let notices = s.notices_until(3, connected).await;
+    assert_eq!(notices.iter().filter(|n| connected(n)).count(), 3, "{notices:?}");
+    s.finish().await;
+  });
+}
+
+/// The backend dies while an answer waits: the attempt ends with `backendStopped`, and the next backend hears
+/// nothing of it.
+#[test]
+fn a_backend_gone_during_an_answer_stays_gone() {
+  isolated("a_backend_gone_during_an_answer_stays_gone", None, || async {
+    let mfa = json!({"kind": "mfaChallenge", "promptId": 1, "portal": PORTAL,
+      "gateway": {"name": "EU-West", "address": "gw1.example.com"}, "message": "code"});
+    let scenario = [
+      password_connect(1, 0),
+      emit(1, mfa),
+      expect("Answer"),
+      reply(Value::Null, 10_000),
+    ];
+    let mut s = Session::start_text(&scenario.join("\n")).await;
+    s.save(identity(AuthMethod::Password)).await;
+    s.core.connect(NAME);
+    s.until("the MFA prompt", |c| {
+      matches!(c.challenge, Some(Challenge::Mfa { prompt_id: 1, .. }))
+    })
+    .await;
+    s.answer(ChallengeAnswer::Mfa {
+      prompt_id: 1,
+      response: Zeroizing::new("mfa-424242".into()),
+    });
+    s.call("Answer").await;
+    s.start_mock(NOTHING).await;
+    s.ended("backendStopped", failed(FailureKind::BackendStopped)).await;
+    s.call("State").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(s.calls("Answer").is_empty() && s.calls("Disconnect").is_empty());
+    s.finish().await;
+  });
+}
+
+/// A backend that breaks the protocol is left, and what it sent, here the request with the password, is in no
+/// log: every session test fails with a canary in it.
+#[test]
+fn an_undecodable_message_ends_the_attempt_and_stays_out_of_the_log() {
+  isolated(
+    "an_undecodable_message_ends_the_attempt_and_stays_out_of_the_log",
+    None,
+    || async {
+      let mut backend = free_pipe();
+      let served = tokio::spawn(async move {
+        greet(&mut backend).await;
+        loop {
+          let request = receive(&mut backend).await.unwrap();
+          match request["method"].as_str().unwrap() {
+            "State" => answer(&mut backend, &request, idle()).await,
+            "Probe" => {
+              let prompt = json!({"kind": "password", "usernameLabel": "Username", "passwordLabel": "Password"});
+              answer(&mut backend, &request, json!({"kind": "prompt", "prompt": prompt})).await;
+            }
+            "ConnectAuth" => {
+              let echo = request.to_string();
+              assert!(echo.contains("hunter2-pw"), "the request has no password");
+              send(&mut backend, &format!(r#"{{"id": {echo}, "#)).await;
+              return receive(&mut backend).await;
+            }
+            _ => answer(&mut backend, &request, json!([])).await,
+          }
+        }
+      });
+      let mut s = Session::with_mock_elsewhere().await;
+      s.save(identity(AuthMethod::Password)).await;
+      s.core.connect(NAME);
+      s.ended("backendStopped", failed(FailureKind::BackendStopped)).await;
+      assert_eq!(served.await.unwrap(), None, "the connection went on");
+      let log = harness::log();
+      assert!(log.contains("an undecodable message"), "the end was not logged");
+    },
+  );
+}
+
+/// Until the app can check that it talks to the installed service, it does not look for its pipe.
+#[test]
+fn the_installed_service_is_missing_until_it_can_be_checked() {
+  isolated(
+    "the_installed_service_is_missing_until_it_can_be_checked",
+    None,
+    || async {
+      let options = CoreOptions {
+        bus: Bus::System,
+        helper: "nonexistent/gp-client-sso.exe".into(),
+      };
+      let core = test_support::start(&dir(), options).unwrap();
+      let gate = tokio::time::timeout(WAIT, core.check_backend()).await.unwrap().unwrap();
+      assert_eq!(gate, BackendGate::Missing);
+      tokio::time::timeout(WAIT, core.quit()).await.unwrap().unwrap();
+    },
+  );
+}
