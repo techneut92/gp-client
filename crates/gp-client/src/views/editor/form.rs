@@ -4,7 +4,8 @@
 
 use gp_client_core::CertInfo;
 use gp_client_core::identity::{AuthMethod, Identity, NumericField};
-use gp_client_core::protocol::Secret;
+use gp_client_core::protocol::{Secret, features};
+use gp_client_core::session::snapshot::AppSnapshot;
 use gpui_kit::SharedString;
 
 use crate::i18n;
@@ -135,29 +136,45 @@ pub(crate) fn number(text: &str) -> u32 {
   text.parse().unwrap_or(0)
 }
 
-/// The error under the grid for a value outside its range (G10).
+/// Whether the backend takes an engine and a rekey policy, so the form shows them.
+pub(crate) fn takes_engine(app: &AppSnapshot) -> bool {
+  let backend = app.system.backend.as_ref();
+  backend.is_some_and(|backend| backend.has(features::TUNNEL_ENGINE))
+}
+
+/// The values a numeric field takes (G10).
+pub(crate) fn numeric_rule(field: NumericField) -> String {
+  match field {
+    NumericField::Mtu => i18n::manager_err_mtu().to_owned(),
+    NumericField::ReconnectTimeout | NumericField::ForceDpd | NumericField::RekeyMinutes => {
+      let (min, max) = field.range();
+      i18n::manager_err_range(i18n::ManagerErrRange { min, max })
+    }
+  }
+}
+
+/// The error for a value outside its range, with the field's label (G10).
 pub(crate) fn numeric_error(field: NumericField, value: u32) -> Option<String> {
   if field.accepts(value) {
     return None;
   }
-  let message = match field {
-    NumericField::Mtu => i18n::manager_err_mtu().to_owned(),
-    NumericField::ReconnectTimeout | NumericField::ForceDpd => {
-      let (min, max) = field.range();
-      i18n::manager_err_range(i18n::ManagerErrRange { min, max })
-    }
-  };
+  let message = numeric_rule(field);
   let label = match field {
     NumericField::Mtu => i18n::settings_lbl_mtu(),
     NumericField::ReconnectTimeout => i18n::settings_lbl_reconnect(),
     NumericField::ForceDpd => i18n::settings_lbl_force_dpd(),
+    NumericField::RekeyMinutes => i18n::settings_lbl_rekey_minutes(),
   };
   Some(format!("{label}: {message}"))
 }
 
-pub(crate) fn numeric_errors(draft: &Identity) -> Vec<String> {
-  NumericField::ALL
+/// The errors of the numbers out of range; the rekey minutes count with `engine`, as the form shows them
+/// only when [`takes_engine`] says so.
+pub(crate) fn numeric_errors(draft: &Identity, engine: bool) -> Vec<String> {
+  draft
+    .numeric_errors()
     .into_iter()
+    .filter(|field| engine || *field != NumericField::RekeyMinutes)
     .filter_map(|field| numeric_error(field, field.value(draft)))
     .collect()
 }
@@ -184,14 +201,14 @@ pub(crate) fn script_dirs(allowed: &[String]) -> String {
   dirs.join(", ")
 }
 
-/// Whether Save may run: every number in range and the script allowed.
-pub(crate) fn valid(draft: &Identity, scripts: Option<&[String]>) -> bool {
-  draft.numeric_errors().is_empty() && script_error(&draft.vpnc_script, scripts).is_none()
+/// Whether Save may run: every number the form shows in range and the script allowed.
+pub(crate) fn valid(draft: &Identity, scripts: Option<&[String]>, engine: bool) -> bool {
+  numeric_errors(draft, engine).is_empty() && script_error(&draft.vpnc_script, scripts).is_none()
 }
 
 /// The footer's line while Save is disabled: the first number out of range, else the script.
-pub(crate) fn invalid(draft: &Identity, scripts: Option<&[String]>) -> Option<String> {
-  numeric_errors(draft).into_iter().next().or_else(|| {
+pub(crate) fn invalid(draft: &Identity, scripts: Option<&[String]>, engine: bool) -> Option<String> {
+  numeric_errors(draft, engine).into_iter().next().or_else(|| {
     script_error(&draft.vpnc_script, scripts).map(|error| format!("{}: {error}", i18n::settings_lbl_vpnc_script()))
   })
 }
@@ -308,7 +325,8 @@ pub(crate) fn sign_in_saved(draft: &Identity) -> bool {
 
 #[cfg(test)]
 mod tests {
-  use gp_client_core::identity::StoredSignIn;
+  use gp_client_core::identity::{EngineSetting, RekeySetting, StoredSignIn};
+  use gp_client_core::system::BackendInfo;
 
   use super::*;
   use crate::i18n::{Locale, with_locale};
@@ -505,9 +523,47 @@ mod tests {
         mtu: 9216,
         ..blank(None)
       };
-      assert_eq!(numeric_errors(&stored).len(), 1);
-      assert!(!valid(&stored, None));
+      assert_eq!(numeric_errors(&stored, false).len(), 1);
+      assert!(!valid(&stored, None, false));
     });
+  }
+
+  #[test]
+  fn rekey_minutes_are_checked_only_where_the_form_shows_them() {
+    let mut draft = blank(None);
+    draft.rekey_policy = RekeySetting::Minutes.as_str().into();
+    assert!(valid(&draft, None, true), "60 at first");
+    for (minutes, ok) in [(0, false), (1, true), (1440, true), (1441, false)] {
+      draft.rekey_minutes = minutes;
+      assert_eq!(valid(&draft, None, true), ok, "{minutes}");
+      assert!(valid(&draft, None, false), "a backend without the option: {minutes}");
+    }
+    for (locale, text) in [
+      (Locale::En, "Rekey (min): Use a number from 1 to 1440"),
+      (Locale::Nl, "Vernieuwen (min): Gebruik een getal van 1 tot en met 1440"),
+      (Locale::Fy, "Fernije (min): Brûk in getal fan 1 oant en mei 1440"),
+    ] {
+      with_locale(locale, || {
+        assert_eq!(invalid(&draft, None, true).as_deref(), Some(text));
+      });
+    }
+    draft.tunnel_engine = EngineSetting::Openconnect.as_str().into();
+    assert_eq!(invalid(&draft, None, true), None, "openconnect has no minutes field");
+  }
+
+  #[test]
+  fn the_engine_shows_only_when_the_backend_lists_it() {
+    let mut app = AppSnapshot::default();
+    assert!(!takes_engine(&app));
+    let mut backend = |features: &[&str]| {
+      app.system.backend = Some(BackendInfo {
+        version: "1.8.0 (abc)".into(),
+        protocol: (5, 6),
+        features: features.iter().map(|&name| name.to_owned()).collect(),
+      });
+      takes_engine(&app)
+    };
+    assert!(!backend(&[]) && !backend(&["proxy"]) && backend(&["proxy", "tunnelEngine"]));
   }
 
   #[test]
@@ -531,21 +587,21 @@ mod tests {
       vpnc_script: "/tmp/evil".into(),
       ..blank(None)
     };
-    assert!(valid(&draft, None));
-    assert!(!valid(&draft, Some(&allowed)));
+    assert!(valid(&draft, None, false));
+    assert!(!valid(&draft, Some(&allowed), false));
     with_locale(Locale::En, || {
       assert_eq!(
-        invalid(&draft, Some(&allowed)).as_deref(),
+        invalid(&draft, Some(&allowed), false).as_deref(),
         Some("VPNC script: Only scripts in /etc/vpnc, /usr/libexec/vpnc-scripts can be used")
       );
       draft.mtu = 100;
       assert_eq!(
-        invalid(&draft, Some(&allowed)).as_deref(),
+        invalid(&draft, Some(&allowed), false).as_deref(),
         Some("MTU: Use 0 or a number from 576 to 9000"),
         "a number first"
       );
     });
-    assert_eq!(invalid(&blank(None), Some(&allowed)), None);
+    assert_eq!(invalid(&blank(None), Some(&allowed), false), None);
   }
 
   #[test]

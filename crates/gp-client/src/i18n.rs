@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use gp_client_core::ImportError;
 use gp_client_core::config::{ConfigError, LocaleChoice};
 use gp_client_core::notify::Text;
-use gp_client_core::protocol::{CertificateReason, DisconnectReason, FailureKind, FileField, RejectedField};
+use gp_client_core::protocol::{
+  CertificateReason, DisconnectReason, FailureKind, FileField, RejectedField, TunnelEngine,
+};
 use gp_client_core::session::Notice;
 use gp_client_core::session::snapshot::{ConnSnapshot, Phase, Step};
 use gp_client_core::system::{InstallKind, InstallOutcome, SelfUpdateOutcome, StepAction, UpdateCheckError};
@@ -200,6 +202,14 @@ pub(crate) fn tls_reason(reason: CertificateReason) -> &'static str {
     CertificateReason::Untrusted => tls_reason_untrusted(),
     CertificateReason::HostnameMismatch => tls_reason_hostname(),
     CertificateReason::Invalid => tls_reason_invalid(),
+  }
+}
+
+/// The engines' names, the same in every language.
+pub(crate) fn engine(engine: TunnelEngine) -> &'static str {
+  match engine {
+    TunnelEngine::Native => "Native",
+    TunnelEngine::Openconnect => "openconnect",
   }
 }
 

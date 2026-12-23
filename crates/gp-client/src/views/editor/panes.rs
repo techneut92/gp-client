@@ -1,6 +1,6 @@
 //! What the editor draws: the header, the rail, the three tabs (ui-manager 18.2) and the footer.
 
-use gp_client_core::identity::{AuthMethod, Identity};
+use gp_client_core::identity::{AuthMethod, EngineSetting, Identity, NumericField};
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -37,13 +37,15 @@ const VPNC_SCRIPT_PLACEHOLDER: &str = "/usr/libexec/openconnect/vpnc-script";
 pub(super) struct Frame {
   draft: Identity,
   session: Session,
+  /// The backend takes an engine and a rekey policy.
+  engine: bool,
   editing: bool,
   /// The line of M17 is up.
   pub(super) unsaved: bool,
 }
 
 impl Frame {
-  pub(super) fn of(editor: &EditorState) -> Self {
+  pub(super) fn of(editor: &EditorState, engine: bool) -> Self {
     let draft = editor.draft.clone().unwrap_or_else(|| Identity {
       name: editor.identity.clone().unwrap_or_default(),
       ..form::blank(None)
@@ -51,6 +53,7 @@ impl Frame {
     Self {
       draft,
       session: editor.session.clone(),
+      engine,
       editing: editor.identity.is_some(),
       unsaved: editor
         .pending
@@ -309,7 +312,7 @@ impl Editor {
   }
 
   pub(super) fn footer(&self, frame: &Frame, cx: &mut Context<Self>) -> impl IntoElement {
-    let invalid = form::invalid(&frame.draft, frame.session.scripts.as_deref());
+    let invalid = form::invalid(&frame.draft, frame.session.scripts.as_deref(), frame.engine);
     let (log, color): (Option<SharedString>, _) = if frame.unsaved {
       (Some(i18n::manager_unsaved_switch().into()), usage::FOOTER_LOG.text)
     } else {
@@ -590,6 +593,39 @@ impl Editor {
       .child(self.input(Text::Password, ""))
   }
 
+  /// The tunnel engine with, beside it, the rekey policy that only the native engine uses.
+  fn engine(&self, draft: &Identity) -> Div {
+    let minutes = NumericField::RekeyMinutes;
+    let openconnect = draft.tunnel_engine() == EngineSetting::Openconnect;
+    let rekey = div()
+      .child(label(i18n::settings_rekey()))
+      .child(self.menu("editor-rekey", Pick::Rekey).disabled(openconnect))
+      .when(openconnect, |column| {
+        column.child(
+          line()
+            .debug_selector(|| "editor-rekey-native".into())
+            .child(i18n::settings_rekey_native()),
+        )
+      })
+      .when(draft.uses_rekey_minutes(), |column| {
+        column
+          .child(label(i18n::settings_lbl_rekey_minutes()).mt(px(14.)))
+          .child(self.input(Text::RekeyMinutes, ""))
+          .when(!minutes.accepts(draft.rekey_minutes), |column| {
+            column.child(error(form::numeric_rule(minutes)).debug_selector(|| "editor-rekey-error".into()))
+          })
+      });
+    grid(
+      12.,
+      vec![
+        div()
+          .child(label(i18n::settings_engine()))
+          .child(self.menu("editor-engine", Pick::Engine)),
+        rekey,
+      ],
+    )
+  }
+
   fn connection(&self, frame: &Frame, this: &WeakEntity<Self>) -> Div {
     let draft = &frame.draft;
     let numbers = [
@@ -644,6 +680,7 @@ impl Editor {
       .child(self.menu("editor-gateway-mode", Pick::GatewayMode))
       .child(label(i18n::settings_gateway_ip()).mt(px(14.)))
       .child(self.menu("editor-gateway-ip", Pick::GatewayIp))
+      .when(frame.engine, |tab| tab.child(self.engine(draft).mt(px(14.))))
       .child(
         grid(
           12.,
@@ -664,7 +701,7 @@ impl Editor {
       .child(self.input(Text::ClientVersion, i18n::settings_ph_default()))
       .child(grid(10., numbers).mt(px(16.)))
       .children(
-        form::numeric_errors(draft)
+        form::numeric_errors(draft, false)
           .into_iter()
           .map(|text| error(text).debug_selector(|| "editor-numeric-error".into())),
       )

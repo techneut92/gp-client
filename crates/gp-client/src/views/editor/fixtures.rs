@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use gp_client_core::CertInfo;
-use gp_client_core::identity::{AuthMethod, GatewayModeSetting, Identity, StoredGateway};
+use gp_client_core::identity::{AuthMethod, EngineSetting, GatewayModeSetting, Identity, RekeySetting, StoredGateway};
 use gp_client_core::protocol::FailureKind;
 use gp_client_core::vault::VaultError;
 use gpui_kit::{point, px};
@@ -265,6 +265,19 @@ fn editor(name: &str) -> Option<EditorState> {
       let mut editor = editing(identity, Tab::Connection);
       editor.session.scroll = Some(point(px(0.), px(-300.)));
       editor
+    }
+    "editor-engine" => editing(vault("saml")?, Tab::Connection),
+    "editor-engine-minutes" | "editor-engine-invalid" => {
+      let mut identity = vault("saml")?;
+      identity.tunnel_engine = EngineSetting::Native.as_str().to_owned();
+      identity.rekey_policy = RekeySetting::Minutes.as_str().to_owned();
+      identity.rekey_minutes = if name.ends_with("invalid") { 1441 } else { 90 };
+      editing(identity, Tab::Connection)
+    }
+    "editor-engine-openconnect" => {
+      let mut identity = vault("saml")?;
+      identity.tunnel_engine = EngineSetting::Openconnect.as_str().to_owned();
+      editing(identity, Tab::Connection)
     }
     "editor-duplicate-name" => {
       let mut editor = editing(vault("auto")?, Tab::Details);

@@ -262,12 +262,13 @@ pub(super) fn detected(editor: &mut EditorState, outcome: ProbeOutcome) -> bool 
 pub(super) fn save(store: &Entity<Store>, cx: &mut App) {
   add_dns(store, cx);
   let request = store.update(cx, |store, cx| {
+    let engine = form::takes_engine(&store.app);
     let editor = &mut store.ui.editor;
     let draft = editor.draft.as_ref()?;
     if editor.session.busy {
       return None;
     }
-    let request = if !form::valid(draft, editor.session.scripts.as_deref()) {
+    let request = if !form::valid(draft, editor.session.scripts.as_deref(), engine) {
       show_invalid(editor);
       None
     } else if let Some(identity) = form::for_save(draft) {
