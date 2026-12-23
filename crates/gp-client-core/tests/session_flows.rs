@@ -1157,6 +1157,44 @@ fn an_identity_with_a_proxy_never_connects_past_it() {
   });
 }
 
+/// A backend without the feature `tunnelEngine` offers no engine to choose, so a stored openconnect stops
+/// nothing here: the backend decides what it does with the proxy.
+#[test]
+fn a_backend_without_an_engine_choice_takes_a_stored_openconnect_with_a_proxy() {
+  isolated(
+    "a_backend_without_an_engine_choice_takes_a_stored_openconnect_with_a_proxy",
+    None,
+    || async {
+      let address = "http://proxy.example.com:3128";
+      let target = json!({"server": PORTAL, "proxy": {"url": address}});
+      let scenario = [
+        json!({"property": "Features", "value": ["proxy"]}).to_string(),
+        expect_request("Probe", json!({"target": target})),
+        password_prompt(),
+        expect_request("Probe", json!({"target": target})),
+        password_prompt(),
+        expect_request(
+          "ConnectAuth",
+          json!({"target": target, "tunnel": {"engine": "openconnect"}}),
+        ),
+        reply(json!(1), 0),
+        emit(1, connected_state(session_info(), "interactive")),
+        user_disconnect(1),
+      ];
+      let mut s = Session::start_text(&scenario.join("\n")).await;
+      let mut stored = proxied(AuthMethod::Password, address, PROXY_USER, PROXY_PASSWORD);
+      stored.tunnel_engine = EngineSetting::Openconnect.as_str().into();
+      s.save(stored.clone()).await;
+      let outcome = s.core.probe(ProbeForm { draft: stored }).await.unwrap();
+      assert!(matches!(outcome, ProbeOutcome::Password { .. }), "{outcome:?}");
+      let connected = s.connect_and_wait().await;
+      assert_eq!((connected.has_proxy, connected.proxy_refused), (true, None));
+      s.disconnect_and_wait().await;
+      s.finish().await;
+    },
+  );
+}
+
 /// Nothing is sent and no PIN is asked for. The backend's own lack goes first: a backend without the
 /// feature offers no engine to choose. An identity that leaves the engine to the backend connects.
 #[test]
