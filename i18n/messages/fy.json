@@ -16,6 +16,7 @@
   "err_client_cert_rejected": "De server hat it clientsertifikaat net akseptearre",
   "err_client_cert_required": "De server fereasket in clientsertifikaat",
   "err_engine_unsupported": "De native tunnelengine kin dizze gateway net betsjinje: {reason}. Kies yn de ynstellingen de engine openconnect om ferbining te meitsjen.",
+  "err_engine_unsupported_proxy": "De native tunnelengine kin dizze gateway net betsjinje: {reason}.",
   "err_gateway_not_offered": "It portaal biedt {address} net mear oan",
   "err_gateway_rejected": "De gateway hat de oanmelding net akseptearre",
   "err_internal": "Der is in ûnferwachte flater bard",

@@ -691,7 +691,7 @@ impl Store {
       // Core sends each notice once per backend owner and attempt (1.14); the store adds none.
       CoreEvent::Notify(notice) => {
         if let Some(notifier) = &self.notifier {
-          notifier.show(&notice, i18n::notice(&notice, unix_now()));
+          notifier.show(&notice, i18n::notice(&notice, unix_now(), self.conn.has_proxy));
         }
       }
       CoreEvent::OpenUrl(url) => platform::open_url(&url, cx),

@@ -425,7 +425,7 @@ impl MainView {
             failure: Some(failure), ..
           },
         ),
-      ) if i18n::unsupported(failure).is_some() => (SharedString::default(), false),
+      ) if i18n::unsupported(failure, conn.has_proxy).is_some() => (SharedString::default(), false),
       (3, Some(DisconnectReason::Failed { failure })) => (failure.detail.clone().into(), true),
       (3, Some(DisconnectReason::Dropped { failure, .. })) => (
         failure.as_ref().map(|f| f.detail.clone()).unwrap_or_default().into(),
@@ -487,7 +487,7 @@ fn hero(conn: &ConnSnapshot, app: &AppSnapshot, compact: bool) -> Hero {
     (4, _, _) => (i18n::status_reconnecting().into(), None),
     (3, _, Some(DisconnectReason::Dropped { retries, failure })) => (
       i18n::main_status_dropped().into(),
-      i18n::dropped_sub(*retries, failure.as_ref()),
+      i18n::dropped_sub(*retries, failure.as_ref(), conn.has_proxy),
     ),
     (3, _, _) if restart_helps(conn, app) => (
       i18n::main_status_failed().into(),
@@ -497,9 +497,10 @@ fn hero(conn: &ConnSnapshot, app: &AppSnapshot, compact: bool) -> Hero {
       i18n::main_status_failed().into(),
       Some(i18n::proxy_refused(refusal).into()),
     ),
-    (3, _, Some(DisconnectReason::Failed { failure })) => {
-      (i18n::main_status_failed().into(), Some(i18n::failed(failure)))
-    }
+    (3, _, Some(DisconnectReason::Failed { failure })) => (
+      i18n::main_status_failed().into(),
+      Some(i18n::failed(failure, conn.has_proxy)),
+    ),
     (_, _, Some(DisconnectReason::SessionEnded { .. })) => (
       i18n::main_status_session_ended().into(),
       Some(i18n::main_sub_session_ended().into()),

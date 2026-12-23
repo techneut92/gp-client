@@ -1091,7 +1091,7 @@ async fn proxy_refused(s: &mut Session, refusal: ProxyRefusal, count: usize) {
     })
     .await;
   assert!(ended.ended.as_ref().is_some_and(failed(FailureKind::Internal)));
-  assert_eq!(ended.kind(), 3);
+  assert_eq!((ended.kind(), ended.has_proxy), (3, true));
   let notices = s.notices_until(count, |n| matches!(n, Notice::ProxyRefused(_))).await;
   assert_eq!(notices.len(), count, "{notices:?}");
   assert_eq!(notices.last(), Some(&Notice::ProxyRefused(refusal)));
@@ -1151,7 +1151,7 @@ fn an_identity_with_a_proxy_never_connects_past_it() {
 
     s.save(identity(AuthMethod::Password)).await;
     let connected = s.connect_and_wait().await;
-    assert_eq!(connected.proxy_refused, None);
+    assert_eq!((connected.has_proxy, connected.proxy_refused), (false, None));
     s.disconnect_and_wait().await;
     s.finish().await;
   });

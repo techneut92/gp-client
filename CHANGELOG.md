@@ -27,9 +27,10 @@ versions **independently** of the backend (which the GUI updates from
   ([#47](https://github.com/techneut92/gp-client/issues/47)).
 - **A clear message when the native engine cannot serve a gateway.** The
   window and the notification give the reason and advise the openconnect
-  engine. GP Client never switches engines by itself. When automatic
-  selection skipped such a gateway and connected to another one, the main
-  window says so once per connection and the details give the reason
+  engine, except for an identity with a proxy, which openconnect cannot use.
+  GP Client never switches engines by itself. When automatic selection skipped
+  such a gateway and connected to another one, the main window says so once per
+  connection and the details give the reason
   ([#47](https://github.com/techneut92/gp-client/issues/47)).
 - **HTTP and SOCKS5 proxy per identity.** With a backend that supports it, the
   Connection tab of an identity has a Proxy field, and a username and password

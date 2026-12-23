@@ -16,6 +16,7 @@
   "err_client_cert_rejected": "De server heeft het clientcertificaat niet geaccepteerd",
   "err_client_cert_required": "De server vereist een clientcertificaat",
   "err_engine_unsupported": "De native tunnelengine kan deze gateway niet bedienen: {reason}. Kies in de instellingen de engine openconnect om verbinding te maken.",
+  "err_engine_unsupported_proxy": "De native tunnelengine kan deze gateway niet bedienen: {reason}.",
   "err_gateway_not_offered": "Het portaal biedt {address} niet meer aan",
   "err_gateway_rejected": "De gateway heeft de aanmelding niet geaccepteerd",
   "err_internal": "Er is een onverwachte fout opgetreden",

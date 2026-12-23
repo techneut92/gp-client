@@ -225,6 +225,7 @@ struct Actor {
   gate: Option<BackendGate>,
   seq: u64,
   identity_name: Option<String>,
+  has_proxy: bool,
   ended: Option<DisconnectReason>,
   proxy_refused: Option<ProxyRefusal>,
   attempt: Option<Attempt>,
@@ -436,6 +437,7 @@ pub(super) async fn run(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<
     gate: None,
     seq: 0,
     identity_name: None,
+    has_proxy: false,
     ended: None,
     proxy_refused: None,
     attempt: None,
@@ -620,6 +622,7 @@ impl Actor {
     let snapshot = ConnSnapshot {
       seq: self.seq,
       identity: self.identity_name.clone(),
+      has_proxy: self.has_proxy,
       phase,
       step,
       challenge,
@@ -665,6 +668,7 @@ impl Actor {
     let identity = self.core.identity(&name).await;
     self.seq += 1;
     self.identity_name = Some(name);
+    self.has_proxy = identity.as_ref().is_ok_and(Identity::has_proxy);
     self.ended = None;
     self.proxy_refused = None;
     let refused = match (&self.backend, self.gate, identity) {
@@ -1086,6 +1090,7 @@ impl Actor {
       adopted.owner = owner.to_owned();
       self.attempt = Some(adopted);
       self.identity_name = None;
+      self.has_proxy = false;
       self.ended = None;
       self.proxy_refused = None;
     }

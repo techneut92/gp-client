@@ -624,17 +624,20 @@ mod fixtures {
           unsupported: None,
         },
       }),
-      "unsupported" => ended(DisconnectReason::Failed {
-        failure: Failure {
-          kind: FailureKind::TunnelFailed,
-          detail: "The native tunnel engine cannot serve this gateway: client key: no signature scheme the gateway \
-                   accepts. To connect, choose the openconnect engine (engine = openconnect in \
-                   /etc/gpservice/tunnel.conf)"
-            .into(),
-          server: Some("gw1.example.com".into()),
-          unsupported: Some("client key: no signature scheme the gateway accepts".into()),
-        },
-      }),
+      "unsupported" | "unsupported-proxy" => ConnSnapshot {
+        has_proxy: name == "unsupported-proxy",
+        ..ended(DisconnectReason::Failed {
+          failure: Failure {
+            kind: FailureKind::TunnelFailed,
+            detail: "The native tunnel engine cannot serve this gateway: client key: no signature scheme the gateway \
+                     accepts. To connect, choose the openconnect engine (engine = openconnect in \
+                     /etc/gpservice/tunnel.conf)"
+              .into(),
+            server: Some("gw1.example.com".into()),
+            unsupported: Some("client key: no signature scheme the gateway accepts".into()),
+          },
+        })
+      },
       "proxy-backend" | "proxy-engine" | "proxy-stored" => {
         let refusal = match name {
           "proxy-backend" => ProxyRefusal::Backend,
@@ -642,6 +645,7 @@ mod fixtures {
           _ => ProxyRefusal::Stored(ProxyError::Address),
         };
         ConnSnapshot {
+          has_proxy: true,
           proxy_refused: Some(refusal),
           ..ended(DisconnectReason::Failed {
             failure: Failure {

@@ -16,6 +16,7 @@
   "err_client_cert_rejected": "The server did not accept the client certificate",
   "err_client_cert_required": "The server requires a client certificate",
   "err_engine_unsupported": "The native tunnel engine cannot serve this gateway: {reason}. Choose the openconnect engine in the settings to connect.",
+  "err_engine_unsupported_proxy": "The native tunnel engine cannot serve this gateway: {reason}.",
   "err_gateway_not_offered": "{address} is no longer offered by the portal",
   "err_gateway_rejected": "The gateway did not accept the sign-in",
   "err_internal": "An unexpected error occurred",
