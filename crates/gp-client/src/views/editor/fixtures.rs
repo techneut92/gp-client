@@ -9,9 +9,10 @@ use gp_client_core::CertInfo;
 use gp_client_core::identity::{AuthMethod, EngineSetting, GatewayModeSetting, Identity, RekeySetting, StoredGateway};
 use gp_client_core::protocol::FailureKind;
 use gp_client_core::vault::VaultError;
-use gpui_kit::{point, px};
+use gpui_kit::point;
 
 use crate::store::{EditorState, UiState};
+use crate::theme::px;
 use crate::views::editor::form;
 use crate::views::editor::session::{Hint, Log, Session, Tab};
 

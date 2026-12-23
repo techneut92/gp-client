@@ -18,7 +18,7 @@ use gp_client_core::system::{
   APP_VERSION, BackendGate, BackendInfo, InstallKind, InstallOutcome, Release, RestartKind, RunningAs,
   SelfUpdateOutcome,
 };
-use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, base, point, px};
+use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, base, point};
 
 use super::SettingsView;
 use super::about::{self, run_message};
@@ -26,7 +26,7 @@ use super::support::ETH_ADDR;
 use crate::i18n::{self, Locale, with_locale};
 use crate::store::headless::{Core, english, start};
 use crate::store::{self, SettingsTab, Store, UiState, UpdateRun, UpdateStep};
-use crate::theme::motion;
+use crate::theme::{motion, px};
 use crate::views::SurfaceView;
 use crate::windows::{self, Surface};
 

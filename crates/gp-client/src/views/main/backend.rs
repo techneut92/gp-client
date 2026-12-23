@@ -6,14 +6,14 @@ use gp_client_core::session::snapshot::AppSnapshot;
 use gp_client_core::system::{InstallKind, InstallOption, InstallOutcome, ManualUpdate, SelfUpdateOutcome};
 use gpui_kit::{
   Animation, AnimationExt as _, AnyElement, App, ClipboardItem, Context, Div, InteractiveElement, IntoElement,
-  ParentElement, Rgba, Styled, Transformation, Window, div, percentage, px, relative,
+  ParentElement, Rgba, Styled, Transformation, Window, div, percentage, relative,
 };
 
 use super::{DASH, IconLink, MainView, StatusLine};
 use crate::i18n;
 use crate::store::{AppUpdate, Install};
 use crate::theme::tokens::*;
-use crate::theme::{gradient, line_carry, motion, shadow};
+use crate::theme::{exact, gradient, line_carry, motion, px, shadow, text_px, text_size};
 use crate::views::app_version;
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card::{self, Status, TermCard};
@@ -94,14 +94,14 @@ impl MainView {
               .mb(px(9.))
               .child(
                 div()
-                  .text_size(px(11.))
+                  .text_size(text_px(11.))
                   .font_weight(W600)
                   .text_color(FAINT)
                   .child(i18n::main_system_type().to_uppercase()),
               )
               .child(
                 div()
-                  .text_size(px(11.))
+                  .text_size(text_px(11.))
                   .text_color(HINT)
                   .child(i18n::main_system_type_hint()),
               ),
@@ -257,7 +257,7 @@ impl MainView {
               div()
                 .mt(px(6.))
                 .mb(px(9.))
-                .text_size(px(12.5))
+                .text_size(text_px(12.5))
                 .font_weight(W550)
                 .text_color(STEP_LABEL)
                 .child(title),
@@ -431,7 +431,7 @@ fn hero(glyph: Icon, dot: Icon, title: &'static str, sub: &'static str) -> Div {
     .child(
       div()
         .mt(px(18.))
-        .text_size(px(21.))
+        .text_size(text_px(21.))
         .font_weight(W680)
         .text_color(TEXT_HEADING)
         .child(title),
@@ -440,13 +440,16 @@ fn hero(glyph: Icon, dot: Icon, title: &'static str, sub: &'static str) -> Div {
       div()
         .mt(px(7.))
         .max_w(px(330.))
-        .text_size(px(13.))
+        .text_size(text_px(13.))
         .line_height(relative(SUB_LINE))
         .text_color(MUTED)
         .child(sub),
     )
     // One sub-line stands for any number: the carry is the same pixel for one to four.
-    .pb(px(line_carry(&[21. * LINE_HEIGHT_TEXT, 13. * SUB_LINE])))
+    .pb(exact(line_carry(&[
+      text_size(21.) * LINE_HEIGHT_TEXT,
+      text_size(13.) * SUB_LINE,
+    ])))
 }
 
 /// `.svc-sub`'s line height.
@@ -455,13 +458,13 @@ const SUB_LINE: f32 = 1.55;
 /// `.svc-or`: a label between two rules. Its 2 px bottom margin collapses into the larger top margin of
 /// whatever follows in 1.6.1, so it has none here.
 fn or_rule(text: &'static str) -> Div {
-  let rule = || div().flex_1().h(px(1.)).bg(LINE2);
+  let rule = || div().flex_1().h(exact(1.)).bg(LINE2);
   div()
     .mt(px(18.))
     .flex()
     .items_center()
     .gap(px(12.))
-    .text_size(px(11.))
+    .text_size(text_px(11.))
     .text_color(FAINT)
     .child(rule())
     .child(text)
@@ -487,14 +490,14 @@ fn version_card(label: &'static str, version: String, hot: bool) -> Div {
     .py(px(13.))
     .child(
       div()
-        .text_size(px(10.5))
+        .text_size(text_px(10.5))
         .text_color(label_color)
         .child(label.to_uppercase()),
     )
     .child(
       div()
         .mt(px(5.))
-        .text_size(px(15.))
+        .text_size(text_px(15.))
         .font_weight(W620)
         .font_features(tabular_nums())
         .text_color(version_color)

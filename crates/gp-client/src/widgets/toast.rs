@@ -7,12 +7,12 @@ use std::sync::Arc;
 use gpui_kit::base::{Transition, transition};
 use gpui_kit::{
   App, Context, Div, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-  Styled, Task, Window, div, px,
+  Styled, Task, Window, div,
 };
 
 use super::icons::{self, Icon};
 use crate::theme::tokens::{ON_GREEN, W650};
-use crate::theme::{gradient, motion, shadow};
+use crate::theme::{gradient, motion, px, shadow, text_px};
 
 #[derive(Default)]
 pub struct ToastState {
@@ -96,7 +96,7 @@ pub fn pill(text: impl Into<SharedString>) -> Div {
     .rounded_full()
     .bg(gradient::green())
     .shadow(shadow::saved())
-    .text_size(px(12.))
+    .text_size(text_px(12.))
     .font_weight(W650)
     .text_color(ON_GREEN)
     .child(icons::icon(Icon::Check, 13., 3.0, ON_GREEN))

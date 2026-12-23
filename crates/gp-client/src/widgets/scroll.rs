@@ -6,10 +6,11 @@ use std::sync::Arc;
 use gpui_kit::base::{ElementExt as _, Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, ScrollHandle,
-  StatefulInteractiveElement, Styled, Window, div, px,
+  AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle,
+  StatefulInteractiveElement, Styled, Window, div,
 };
 
+use crate::theme::px;
 use crate::theme::tokens::{SCROLL_THUMB, SCROLL_THUMB_HOVER};
 
 pub const TRACK: f32 = 9.0;
@@ -21,7 +22,7 @@ pub const THUMB: f32 = 5.0;
 pub struct ScrollArea {
   id: ElementId,
   handle: ScrollHandle,
-  max_h: Option<f32>,
+  max_h: Option<Pixels>,
   gap: f32,
   children: Vec<AnyElement>,
 }
@@ -37,7 +38,7 @@ impl ScrollArea {
     }
   }
 
-  pub fn max_h(mut self, max_h: f32) -> Self {
+  pub fn max_h(mut self, max_h: Pixels) -> Self {
     self.max_h = Some(max_h);
     self
   }
@@ -75,7 +76,7 @@ impl RenderOnce for ScrollArea {
       .overflow_y_scroll()
       .track_scroll(&self.handle)
       .map(|this| match self.max_h {
-        Some(max_h) => this.max_h(px(max_h)),
+        Some(max_h) => this.max_h(max_h),
         None => this.h_full(),
       })
       .when(shown, |this| this.pr(px(TRACK)))

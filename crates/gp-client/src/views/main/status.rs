@@ -10,14 +10,13 @@ use gp_client_core::session::snapshot::{AppSnapshot, ConnSnapshot, IdentitySumma
 use gp_client_core::system::RestartKind;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
-  relative,
+  AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div, relative,
 };
 
 use super::{DASH, IconLink, MainView, elapsed, expires_soon, or_dash};
 use crate::store::{self, MainRoute, SettingsTab, UiState};
-use crate::theme::gradient;
 use crate::theme::tokens::*;
+use crate::theme::{gradient, px, text_px};
 use crate::views::unix_now_ms;
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card::{self, DetailCard, DetailRow};
@@ -302,7 +301,7 @@ impl MainView {
       .justify_between()
       .gap(px(12.))
       .py(px(11.))
-      .text_size(px(12.5))
+      .text_size(text_px(12.5))
       .child(div().flex_none().text_color(MUTED).child(i18n::main_session_expires()))
       .child(
         div()
@@ -401,7 +400,7 @@ impl MainView {
           .min_h(px(15.))
           .mb(px(9.))
           .text_center()
-          .text_size(px(11.5))
+          .text_size(text_px(11.5))
           .text_color(if error { RED } else { FAINT })
           .when(!log.is_empty(), |this| this.child(log)),
       )
@@ -529,7 +528,7 @@ fn strip() -> Div {
     .bg(ACCENT_A10)
     .border_1()
     .border_color(hexa(0x54a8ff, 0.28))
-    .text_size(px(12.))
+    .text_size(text_px(12.))
     .line_height(relative(1.35))
     .text_color(ACCENT_PALE)
 }
@@ -576,7 +575,7 @@ fn banner(app: &AppSnapshot) -> Option<Div> {
               div()
                 .mt(px(1.))
                 .truncate()
-                .text_size(px(11.))
+                .text_size(text_px(11.))
                 .text_color(MUTED)
                 .child(sub),
             )
@@ -601,7 +600,7 @@ fn empty_card() -> AnyElement {
         .mt(px(2.))
         .mb(px(12.))
         .text_center()
-        .text_size(px(12.5))
+        .text_size(text_px(12.5))
         .line_height(relative(1.5))
         .text_color(MUTED)
         .child(i18n::main_no_identities()),

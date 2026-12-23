@@ -1,14 +1,20 @@
 //! Every 1.6.1 `box-shadow` (theme-i18n 2.7) and the focus ring.
 
-use gpui_kit::{BoxShadow, Div, Rgba, Styled, div, px};
+use gpui_kit::{BoxShadow, Div, Rgba, Styled, div};
 
 use super::tokens::{RING_WIDTH, SHADOW_BLUE, SHADOW_BLUE_BTN, hexa};
+use super::{exact, px};
 
 /// A CSS `box-shadow: x y blur spread color`. GPUI's blur is the Gaussian sigma; CSS's blur radius is 2 sigma.
 pub fn css_shadow(x: f32, y: f32, blur: f32, spread: f32, color: Rgba) -> BoxShadow {
   BoxShadow::new(px(x), px(y), color.into())
     .blur_radius(px(blur / 2.0))
     .spread_radius(px(spread))
+}
+
+/// A 1 px line drawn as a shadow, which is no thinner in the compact design.
+fn line(y: f32, spread: f32, color: Rgba) -> BoxShadow {
+  BoxShadow::new(exact(0.), exact(y), color.into()).spread_radius(exact(spread))
 }
 
 pub fn css_inset(x: f32, y: f32, blur: f32, spread: f32, color: Rgba) -> BoxShadow {
@@ -31,7 +37,7 @@ pub fn focus_ring(radius: f32, color: Rgba) -> Div {
 
 /// `inset 0 0 0 1px c`: a 1 px inner ring that keeps the layout (`.settings-nav.active`, `.id-item.active`).
 pub fn inner_ring(color: Rgba) -> Vec<BoxShadow> {
-  vec![css_inset(0., 0., 0., 1., color)]
+  vec![line(0., 1., color).inset()]
 }
 
 pub fn brand_mark() -> Vec<BoxShadow> {
@@ -50,7 +56,7 @@ pub fn btn_action() -> Vec<BoxShadow> {
 pub fn menu() -> Vec<BoxShadow> {
   vec![
     css_shadow(0., 18., 50., -12., hexa(0, 0.75)),
-    css_shadow(0., 0., 0., 1., hexa(0, 0.4)),
+    line(0., 1., hexa(0, 0.4)),
   ]
 }
 
@@ -78,7 +84,7 @@ pub fn chal_btn() -> Vec<BoxShadow> {
 
 pub fn svc_badge() -> Vec<BoxShadow> {
   vec![
-    css_inset(0., 1., 0., 0., hexa(0xffffff, 0.05)),
+    line(1., 0., hexa(0xffffff, 0.05)).inset(),
     css_shadow(0., 16., 38., -20., hexa(0xfbbf24, 0.55)),
   ]
 }
@@ -95,7 +101,7 @@ pub fn saved() -> Vec<BoxShadow> {
 
 pub fn vault_badge() -> Vec<BoxShadow> {
   vec![
-    css_inset(0., 1., 0., 0., hexa(0xffffff, 0.06)),
+    line(1., 0., hexa(0xffffff, 0.06)).inset(),
     css_shadow(0., 18., 40., -22., hexa(SHADOW_BLUE, 0.7)),
   ]
 }
@@ -106,7 +112,7 @@ pub fn avatar() -> Vec<BoxShadow> {
 
 pub fn orb_disc(scale: f32) -> Vec<BoxShadow> {
   vec![
-    css_inset(0., scale, 0., 0., hexa(0xffffff, 0.06)),
+    line(scale, 0., hexa(0xffffff, 0.06)).inset(),
     css_inset(0., -10. * scale, 24. * scale, -12. * scale, hexa(0, 0.9)),
   ]
 }

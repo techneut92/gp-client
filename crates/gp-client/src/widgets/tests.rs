@@ -12,7 +12,7 @@ use gpui_kit::{
   HeadlessAtlas, Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
   ParentElement, Pixels, PlatformAtlas, PlatformHeadlessRenderer, Point, Render, Rgba, ScaledPixels, Scene,
   ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Size, Styled, TestAppContext, VisualTestContext, Window,
-  WindowBounds, WindowOptions, div, point, px, size,
+  WindowBounds, WindowOptions, div, point, size,
 };
 
 use super::button::{Button, CopyButton, Kind};
@@ -29,10 +29,10 @@ use super::rail::{Entry, Rail, Tab};
 use super::scroll::{self, ScrollArea};
 use super::switch::{self as switch_mod, CheckRow, OptinRow, Switch, SwitchRow};
 use super::toast::{Toast, ToastState};
-use crate::theme::motion;
 use crate::theme::tokens::{
   BG, DISABLED_BG, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
 };
+use crate::theme::{motion, px};
 
 type Build<S> = Rc<dyn Fn(&S, &mut Window, &mut Context<Host<S>>) -> AnyElement>;
 
@@ -357,7 +357,7 @@ fn a_click_opens_the_menu_and_a_pick_selects_closes_and_reports(cx: &mut TestApp
   let trigger = bounds(&mut vcx, "dropdown-pick");
   let gap = f32::from(menu.top() - trigger.bottom());
   assert!(
-    (gap - super::menu::OFFSET).abs() <= 1.0,
+    (gap - f32::from(px(super::menu::OFFSET))).abs() <= 1.0,
     "6 px below the trigger, snapped to the pixel grid: {gap}"
   );
   assert_eq!(menu.size.width, trigger.size.width, "as wide as the trigger");
@@ -454,6 +454,30 @@ fn a_menu_without_room_below_flips_above_its_trigger_and_stays_in_the_window(cx:
     menu.top() >= px(super::menu::WINDOW_MARGIN),
     "clamped into the window: {menu:?}"
   );
+}
+
+#[gpui_kit::test]
+fn a_long_list_fills_the_menu_to_its_largest_height_with_a_search_field_too(cx: &mut TestAppContext) {
+  for searchable in [false, true] {
+    let many: Vec<Choice> = (0..20)
+      .map(|i| Choice::new(format!("v{i}"), format!("Option {i}")))
+      .collect();
+    let (host, mut vcx) = mount(cx, 400., 600., picker(many, None, searchable), |picker, _, _| {
+      crate::theme::text_root(div())
+        .p(px(20.))
+        .child(Dropdown::new("pick", &picker.state, "Select"))
+        .into_any_element()
+    });
+    click(&mut vcx, "dropdown-pick");
+    assert!(open(&host, &mut vcx));
+    let height = bounds(&mut vcx, "pick-menu").size.height;
+    // Each part of the menu is rounded to the pixel grid by itself.
+    let short = f32::from(px(super::menu::MAX_HEIGHT) - height);
+    assert!(
+      (-0.5..=1.5).contains(&short),
+      "the list takes what the field leaves: {height:?}"
+    );
+  }
 }
 
 #[gpui_kit::test]
@@ -722,10 +746,14 @@ fn a_scroll_area_takes_its_gutter_only_while_the_content_overflows(cx: &mut Test
       };
       div()
         .p(px(10.))
-        .child(ScrollArea::new("long", long).max_h(100.).children(rows(10, "long-row")))
+        .child(
+          ScrollArea::new("long", long)
+            .max_h(px(100.))
+            .children(rows(10, "long-row")),
+        )
         .child(
           ScrollArea::new("short", short)
-            .max_h(100.)
+            .max_h(px(100.))
             .children(rows(2, "short-row")),
         )
         .into_any_element()
@@ -738,7 +766,7 @@ fn a_scroll_area_takes_its_gutter_only_while_the_content_overflows(cx: &mut Test
   let long = bounds(&mut vcx, "long-row").size.width;
   let short = bounds(&mut vcx, "short-row").size.width;
   assert_eq!(short, px(280.), "no gutter without overflow");
-  assert_eq!(long, short - px(scroll::TRACK), "the rows make room for the bar");
+  assert_near(long, short - px(scroll::TRACK), "the rows make room for the bar");
 }
 
 #[gpui_kit::test]
@@ -1013,7 +1041,7 @@ fn the_hero_centres_every_line_of_its_sub_line() {
     for row in rows {
       let left = row.iter().map(Bounds::left).fold(f32::MAX, f32::min);
       let right = row.iter().map(Bounds::right).fold(0., f32::max);
-      let off = f32::midpoint(left, right) - MAIN_SIZE.0 / 2.;
+      let off = f32::midpoint(left, right) - f32::from(px(MAIN_SIZE.0)) / 2.;
       assert!(off.abs() < 3., "{sub:?}: a line lies {off} px off the middle");
     }
   }

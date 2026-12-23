@@ -9,13 +9,14 @@ use gp_client_core::session::snapshot::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div, px, relative,
+  AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div, relative,
 };
 
 use super::{MainView, PinError, Secret};
 use crate::i18n;
 use crate::store::{self, GatewayChoice};
 use crate::theme::tokens::{PLACEHOLDER_UA, WARN_TEXT};
+use crate::theme::{px, text_px};
 use crate::widgets::Mark as _;
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card;
@@ -406,7 +407,7 @@ impl MainView {
       .children(problem.map(|text| {
         div()
           .mt(px(14.))
-          .text_size(px(11.5))
+          .text_size(text_px(11.5))
           .line_height(relative(1.5))
           .text_color(WARN_TEXT)
           .child(text)

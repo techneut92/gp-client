@@ -9,7 +9,7 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::{
   AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, InteractiveElement, IntoElement, Keystroke,
   Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels, PlatformInput, Render, ScrollHandle,
-  SharedString, Size, Styled, Task, WeakEntity, Window, WindowBounds, WindowOptions, div, point, px, size,
+  SharedString, Size, Styled, Task, WeakEntity, Window, WindowBounds, WindowOptions, div, point, size,
 };
 
 use super::button::{Button, Kind};
@@ -28,6 +28,7 @@ use super::scroll::ScrollArea;
 use super::switch::{CheckRow, OptinRow, RowLook, Switch, SwitchRow};
 use super::toast;
 use crate::theme;
+use crate::theme::px;
 use crate::theme::tokens::*;
 
 /// The gallery's content size: four columns.

@@ -22,9 +22,10 @@ use gp_client_core::system::{
 };
 use gp_client_core::vault::VaultError;
 use gp_sso::proxy::ProxyError;
-use gpui_kit::{point, px};
+use gpui_kit::point;
 
 use crate::store::{MainRoute, SettingsTab, UiState, UpdateRun, UpdateStep};
+use crate::theme::px;
 
 /// The time every capture is drawn at, in Unix seconds: 2026-12-01 00:00 UTC.
 pub(crate) const NOW: u64 = 1_796_083_200;

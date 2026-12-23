@@ -5,7 +5,7 @@ use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   Animation, AnimationExt as _, AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-  SharedString, StatefulInteractiveElement as _, Styled, WeakEntity, div, px, relative,
+  SharedString, StatefulInteractiveElement as _, Styled, WeakEntity, div, relative,
 };
 
 use super::session::{Log, Session, Tab};
@@ -14,7 +14,7 @@ use crate::i18n;
 use crate::store::{DISCARD_WINDOW, EditorState};
 use crate::theme::motion::{T_IDN_SLIDE, idn_slide};
 use crate::theme::tokens::*;
-use crate::theme::{gradient, usage};
+use crate::theme::{gradient, px, text_px, usage};
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card;
 use crate::widgets::confirm::ConfirmButton;
@@ -84,7 +84,7 @@ fn secret_label(text: &str) -> Div {
   div()
     .flex()
     .mb(px(8.))
-    .text_size(px(11.))
+    .text_size(text_px(11.))
     .font_weight(W600)
     .text_color(usage::BODY_FAINT.text)
     .child(text.to_uppercase())
@@ -102,7 +102,7 @@ fn line() -> Div {
   div()
     .mt(px(9.))
     .pl(px(2.))
-    .text_size(px(11.5))
+    .text_size(text_px(11.5))
     .text_color(usage::BODY_FAINT.text)
 }
 
@@ -115,7 +115,7 @@ fn error(text: impl Into<SharedString>) -> Div {
   div()
     .mt(px(7.))
     .pl(px(2.))
-    .text_size(px(11.5))
+    .text_size(text_px(11.5))
     .text_color(usage::BODY_ERROR.text)
     .child(text.into())
 }
@@ -175,7 +175,7 @@ fn sso_note() -> Div {
         .min_w_0()
         .child(
           div()
-            .text_size(px(13.))
+            .text_size(text_px(13.))
             .font_weight(W600)
             .text_color(usage::NOTE_HEAD.text)
             .child(i18n::manager_sso_title()),
@@ -183,7 +183,7 @@ fn sso_note() -> Div {
         .child(
           div()
             .mt(px(3.))
-            .text_size(px(12.))
+            .text_size(text_px(12.))
             .line_height(relative(1.5))
             .text_color(usage::NOTE_TEXT.text)
             .child(i18n::manager_sso_note()),
@@ -235,7 +235,7 @@ impl Editor {
       .flex()
       .items_center()
       .justify_center()
-      .text_size(px(13.))
+      .text_size(text_px(13.))
       .font_weight(W700)
       .text_color(usage::ON_ACCENT_BUTTON.text)
       .child(form::avatar(&frame.draft));
@@ -248,7 +248,7 @@ impl Editor {
         div()
           .debug_selector(|| "editor-title".into())
           .truncate()
-          .text_size(px(14.5))
+          .text_size(text_px(14.5))
           .font_weight(W650)
           .text_color(usage::BRAND.text)
           .child(form::title(&frame.draft, frame.editing)),
@@ -257,7 +257,7 @@ impl Editor {
         div()
           .mt(px(1.))
           .truncate()
-          .text_size(px(11.))
+          .text_size(text_px(11.))
           .text_color(usage::BODY_FAINT.text)
           .child(sub),
       );
@@ -365,7 +365,7 @@ impl Editor {
           .flex_1()
           .min_w_0()
           .min_h(px(15.))
-          .text_size(px(11.5))
+          .text_size(text_px(11.5))
           .text_color(color)
           .children(log),
       )
@@ -782,7 +782,7 @@ impl Editor {
           .accessibility_label(i18n::manager_dns_remove(domain))
           .debug_selector(move || format!("editor-dns-remove-{i}"))
           .ml(px(2.))
-          .text_size(px(13.))
+          .text_size(text_px(13.))
           .line_height(relative(1.))
           .cursor_pointer()
           .child("\u{d7}")

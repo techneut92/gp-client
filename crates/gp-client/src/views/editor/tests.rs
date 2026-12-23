@@ -10,7 +10,7 @@ use gp_client_core::session::{ProbeOutcome, ProxyRefusal};
 use gp_client_core::system::BackendInfo;
 use gp_client_core::vault::VaultError;
 use gp_client_core::{CertInfo, Held};
-use gpui_kit::{AnyWindowHandle, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui_kit::{AnyWindowHandle, Entity, Modifiers, TestAppContext, VisualTestContext, point};
 
 use super::session::{Hint, Log, Tab};
 use super::{Pick, Text, actions, form};
@@ -18,6 +18,7 @@ use crate::editor_fixtures;
 use crate::i18n::{self, Locale, with_locale};
 use crate::store::headless::{Core, english, start};
 use crate::store::{EditorState, Store};
+use crate::theme::px;
 use crate::windows::{self, Surface};
 
 const MODULE: &str = "/usr/lib64/pkcs11/opensc-pkcs11.so";

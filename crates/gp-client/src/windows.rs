@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 use gp_client_core::APP_ID;
 use gpui_kit::{
   AnyWindowHandle, App, Bounds, Global, Size, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-  WindowId, WindowKind, WindowOptions, px, size,
+  WindowId, WindowKind, WindowOptions, size,
 };
 use image::{ImageFormat, RgbaImage};
 
 use crate::store::{self, EditorState, SettingsTab};
+use crate::theme::px;
 use crate::theme::tokens::{EDITOR_SIZE, MAIN_SIZE, SETTINGS_SIZE};
 use crate::views::SurfaceView;
 use crate::{i18n, platform};

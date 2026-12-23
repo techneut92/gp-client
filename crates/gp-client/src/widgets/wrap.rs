@@ -33,11 +33,12 @@ pub(crate) mod tests {
   use std::ops::Range;
   use std::sync::{Arc, LazyLock};
 
-  use gpui_kit::{SharedString, TextRun, TextSystem, WindowTextSystem, font, px};
+  use gpui_kit::{SharedString, TextRun, TextSystem, WindowTextSystem, font};
 
   use super::*;
   use crate::i18n::{self, Locale, with_locale};
   use crate::theme::fonts::{self, UI_FAMILY};
+  use crate::theme::{exact, text_px};
 
   static SYSTEM: LazyLock<Arc<TextSystem>> = LazyLock::new(|| Arc::new(TextSystem::new(fonts::tests::text_system())));
 
@@ -54,9 +55,9 @@ pub(crate) mod tests {
       let mut lines = system
         .shape_text(
           SharedString::from(text.to_owned()),
-          px(size),
+          text_px(size),
           &[run],
-          width.map(px),
+          width.map(exact),
           None,
         )
         .expect("the text shapes");

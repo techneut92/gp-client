@@ -101,11 +101,12 @@ use futures::FutureExt as _;
 use gpui_kit::{
   AnyWindowHandle, AppContext as _, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
   MouseUpEvent, Pixels, PlatformHeadlessRenderer, PlatformInput, PlatformTextSystem, Render, ScrollDelta, ScrollEvent,
-  Size, Styled as _, px, size,
+  Size, Styled as _, size,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 
+use crate::theme::{exact, px};
 use crate::widgets::gallery::{self, Gallery, GalleryPage};
 use crate::windows::Surface;
 
@@ -869,7 +870,7 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
           window.dispatch_event(mouse(at, 0), cx);
           let wheel = PlatformInput::Scroll(ScrollEvent {
             position: at,
-            delta: ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-100_000.))),
+            delta: ScrollDelta::Pixels(gpui_kit::point(exact(0.), exact(-100_000.))),
             ..ScrollEvent::default()
           });
           window.dispatch_event(wheel, cx);
@@ -895,7 +896,7 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
   if !case.stage.is_empty() {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
-      window.dispatch_event(mouse(gpui_kit::point(px(-1.), px(-1.)), 0), cx);
+      window.dispatch_event(mouse(gpui_kit::point(exact(-1.), exact(-1.)), 0), cx);
     })?;
   }
   Ok(())
@@ -996,14 +997,14 @@ struct Sample;
 
 impl Render for Sample {
   fn render(&mut self, _: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
-    use gpui_kit::{ParentElement as _, div, px};
+    use gpui_kit::{ParentElement as _, div};
     let label = |top: f32, width: f32| {
       div()
         .absolute()
-        .left(px(20.))
-        .top(px(top))
-        .w(px(width))
-        .h(px(24.))
+        .left(exact(20.))
+        .top(exact(top))
+        .w(exact(width))
+        .h(exact(24.))
         .overflow_hidden()
         .whitespace_nowrap()
         .child("Verbinding wordt verbroken")
@@ -1016,10 +1017,10 @@ impl Render for Sample {
       .child(
         div()
           .absolute()
-          .left(px(20.))
-          .top(px(100.))
-          .w(px(120.))
-          .h(px(28.))
+          .left(exact(20.))
+          .top(exact(100.))
+          .w(exact(120.))
+          .h(exact(28.))
           .overflow_hidden()
           .child("Opnij kontrolearje en dan wer ferbine mei de tsjinner"),
       )
@@ -1029,7 +1030,7 @@ impl Render for Sample {
 fn self_test(text: &Arc<dyn PlatformTextSystem>) -> Result<Vec<Clip>> {
   let clips = probe_with(text, LOCALE, |cx| {
     cx.update(app::init);
-    let window = cx.open_window(size(gpui_kit::px(460.), gpui_kit::px(200.)), |_, cx| cx.new(|_| Sample))?;
+    let window = cx.open_window(size(exact(460.), exact(200.)), |_, cx| cx.new(|_| Sample))?;
     let window: AnyWindowHandle = window.into();
     cx.simulate_window_scale_factor_change(window, 1.0);
     cx.run_until_parked();

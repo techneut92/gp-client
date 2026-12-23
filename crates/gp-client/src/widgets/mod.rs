@@ -36,10 +36,10 @@ mod tests;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{App, Div, ElementId, FocusHandle, InteractiveElement, ParentElement, Rgba, Styled, Window, div, px};
+use gpui_kit::{App, Div, ElementId, FocusHandle, InteractiveElement, ParentElement, Rgba, Styled, Window, div};
 
-use crate::theme::shadow;
 use crate::theme::tokens::{FOCUS_BORDER, RING_ACCENT};
+use crate::theme::{exact, px, shadow};
 
 /// A callback without an argument: a click, a pick, a submit.
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -96,10 +96,10 @@ pub fn keyboard_focused(focus: &FocusHandle, window: &Window) -> bool {
 fn border_box(border: f32) -> Div {
   div()
     .absolute()
-    .top(px(-border))
-    .left(px(-border))
-    .right(px(-border))
-    .bottom(px(-border))
+    .top(exact(-border))
+    .left(exact(-border))
+    .right(exact(-border))
+    .bottom(exact(-border))
 }
 
 fn ring_halo(radius: f32, color: Rgba) -> Div {

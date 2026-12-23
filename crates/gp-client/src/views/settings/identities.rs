@@ -5,13 +5,13 @@ use gp_client_core::identity::AuthMethod;
 use gp_client_core::session::snapshot::{AppSnapshot, IdentitySummary};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement, Styled, Window, div, px,
+  AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement, Styled, Window, div,
 };
 
 use super::{SettingsView, footnote, pressable, pressable_id};
 use crate::i18n;
 use crate::theme::tokens::*;
-use crate::theme::{gradient, shadow};
+use crate::theme::{gradient, px, shadow, text_px};
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::focus_ring;
 use crate::widgets::icons::{self, Icon};
@@ -51,7 +51,7 @@ pub(super) fn render(app: &AppSnapshot, window: &mut Window, cx: &mut Context<Se
         .min_w_0()
         .child(
           div()
-            .text_size(px(16.))
+            .text_size(text_px(16.))
             .font_weight(W680)
             .text_color(TEXT_HEADING)
             .child(i18n::settings_nav_identities()),
@@ -59,7 +59,7 @@ pub(super) fn render(app: &AppSnapshot, window: &mut Window, cx: &mut Context<Se
         .child(
           div()
             .mt(px(5.))
-            .text_size(px(12.5))
+            .text_size(text_px(12.5))
             .text_color(MUTED)
             .child(i18n::settings_identities_desc()),
         ),
@@ -102,7 +102,7 @@ fn add_button(window: &mut Window, cx: &mut App) -> AnyElement {
     .bg(gradient::accent())
     .hover(|s| s.bg(gradient::accent_hover()))
     .shadow(shadow::id_add_btn())
-    .text_size(px(12.5))
+    .text_size(text_px(12.5))
     .font_weight(W650)
     .text_color(ON_ACCENT)
     .on_click(|_, _, cx| windows::open_editor(None, cx))
@@ -149,7 +149,7 @@ fn row(index: usize, identity: &IdentitySummary, window: &mut Window, cx: &mut A
         .child(
           div()
             .truncate()
-            .text_size(px(13.5))
+            .text_size(text_px(13.5))
             .font_weight(W600)
             .text_color(TEXT)
             .child(identity.name.clone()),
@@ -158,7 +158,7 @@ fn row(index: usize, identity: &IdentitySummary, window: &mut Window, cx: &mut A
           div()
             .mt(px(2.))
             .truncate()
-            .text_size(px(11.5))
+            .text_size(text_px(11.5))
             .text_color(MUTED)
             .child(identity.portal.clone()),
         ),
@@ -174,7 +174,7 @@ fn row(index: usize, identity: &IdentitySummary, window: &mut Window, cx: &mut A
         .border_1()
         .border_color(hexa(0xffffff, 0.07))
         .whitespace_nowrap()
-        .text_size(px(11.))
+        .text_size(text_px(11.))
         .font_weight(W600)
         .text_color(TEXT_PILL)
         .child(auth_name(identity.auth_method)),
@@ -205,7 +205,7 @@ fn empty() -> impl IntoElement {
     .child(
       div()
         .mb(px(14.))
-        .text_size(px(13.))
+        .text_size(text_px(13.))
         .text_color(TEXT_SUBTLE)
         .child(i18n::settings_identities_empty()),
     )
@@ -224,7 +224,7 @@ fn locked() -> impl IntoElement {
     .child(div().mb(px(12.)).child(icons::icon(Icon::Lock, 22., 1.8, TEXT_SUBTLE)))
     .child(
       div()
-        .text_size(px(13.5))
+        .text_size(text_px(13.5))
         .font_weight(W600)
         .text_color(TEXT_SOFT)
         .child(i18n::manager_vault_locked()),
@@ -232,7 +232,7 @@ fn locked() -> impl IntoElement {
     .child(
       div()
         .mt(px(4.))
-        .text_size(px(12.5))
+        .text_size(text_px(12.5))
         .text_color(TEXT_SUBTLE)
         .child(i18n::manager_vault_locked_sub()),
     )

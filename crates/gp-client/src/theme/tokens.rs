@@ -19,6 +19,10 @@ pub const fn hexa(rgb: u32, a: f32) -> Rgba {
   }
 }
 
+/// Whether the app draws the compact design: smaller sizes with texts that stay readable
+/// (`super::size`). Nothing else decides this.
+pub const COMPACT: bool = false;
+
 // :root custom properties (theme.css:1-25).
 pub const BG: Rgba = hex(0x0d1019);
 pub const BG_GRAD_FROM: Rgba = hex(0x1b2236);

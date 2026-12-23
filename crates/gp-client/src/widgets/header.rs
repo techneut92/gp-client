@@ -6,13 +6,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   Animation, AnimationExt as _, AnyElement, App, BoxShadow, Div, ElementId, InteractiveElement, IntoElement,
   MouseButton, ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled, Window,
-  WindowControlArea, div, point, px,
+  WindowControlArea, div, point,
 };
 
 use super::icons::{self, Art, Icon};
 use super::{Handler, Mark as _, focus_handle, focus_ring, keyboard_focused, tooltip};
 use crate::theme::tokens::*;
-use crate::theme::{gradient, motion, shadow};
+use crate::theme::{gradient, motion, px, shadow, text_px};
 
 pub const HEIGHT: f32 = 52.0;
 
@@ -118,7 +118,7 @@ pub fn brand(first: impl Into<SharedString>, second: impl Into<SharedString>) ->
       div()
         .flex()
         .gap(px(4.))
-        .text_size(px(14.5))
+        .text_size(text_px(14.5))
         .font_weight(W650)
         .text_color(TEXT)
         .child(first.into())
@@ -189,7 +189,7 @@ impl RenderOnce for StatusPill {
       .border_color(LINE)
       .bg(BLACK_A28)
       .whitespace_nowrap()
-      .text_size(px(11.5))
+      .text_size(text_px(11.5))
       .text_color(TEXT_PILL)
       .child(dot)
       .child(div().min_w_0().truncate().child(self.text))

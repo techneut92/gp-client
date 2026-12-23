@@ -26,7 +26,7 @@ use gp_client_core::protocol::{IpPreference, TunnelEngine};
 use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::{
   AnyView, App, AppContext as _, Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Point, Render,
-  ScrollHandle, Styled, Subscription, Task, Window, div, point, px,
+  ScrollHandle, Styled, Subscription, Task, Window, div, point,
 };
 
 pub(crate) use session::Session;
@@ -35,6 +35,7 @@ use session::{Hint, Tab};
 use crate::i18n;
 use crate::store::{self, DISCARD_WINDOW, EditorState, Store};
 use crate::theme::motion::T_IDN_SLIDE;
+use crate::theme::px;
 use crate::widgets::dropdown::{Choice, DropdownEvent, DropdownState};
 use crate::widgets::field::FieldState;
 

@@ -22,14 +22,14 @@ use gpui_kit::base::input::InputEvent;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   AnyElement, AnyView, App, AppContext as _, Context, ElementId, Entity, InteractiveElement, IntoElement,
-  ParentElement, Render, RenderOnce, Rgba, ScrollHandle, SharedString, Styled, Subscription, Task, Window, div, px,
+  ParentElement, Render, RenderOnce, Rgba, ScrollHandle, SharedString, Styled, Subscription, Task, Window, div,
 };
 use zeroize::Zeroizing;
 
 use crate::i18n;
 use crate::store::{self, Store, Typed};
-use crate::theme::control_line_height;
 use crate::theme::tokens::{MUTED, WHITE_A04};
+use crate::theme::{control_line_height, px, text_px};
 use crate::widgets::dropdown::{DropdownEvent, DropdownState};
 use crate::widgets::field::{self, FieldState};
 use crate::widgets::language;
@@ -577,7 +577,7 @@ impl RenderOnce for IconLink {
       .py(px(self.pad.1))
       .gap(px(self.gap))
       .rounded(px(8.))
-      .text_size(px(12.5))
+      .text_size(text_px(12.5))
       .line_height(control_line_height(12.5))
       .text_color(MUTED)
       .cursor_pointer()

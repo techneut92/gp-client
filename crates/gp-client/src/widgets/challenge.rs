@@ -9,14 +9,14 @@ use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   Animation, AnimationExt as _, AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
-  ParentElement, RenderOnce, ScrollHandle, SharedString, Styled, Window, div, px, relative,
+  ParentElement, RenderOnce, ScrollHandle, SharedString, Styled, Window, div, relative,
 };
 
 use super::icons::{self, Icon};
 use super::scroll::ScrollArea;
 use super::{Handler, Mark as _, focus_handle, focus_ring, keyboard_focused, menu, rail};
 use crate::theme::tokens::*;
-use crate::theme::{motion, shadow};
+use crate::theme::{motion, px, shadow, text_px};
 
 /// `.chal-card`: amber-edged, fading in over 220 ms each time it mounts.
 #[derive(IntoElement)]
@@ -89,7 +89,7 @@ impl RenderOnce for ChallengeCard {
           .when(wrap, |this| this.flex_1())
           .child(
             div()
-              .text_size(px(14.))
+              .text_size(text_px(14.))
               .font_weight(W680)
               .text_color(TEXT_HEADING)
               .child(self.title),
@@ -99,7 +99,7 @@ impl RenderOnce for ChallengeCard {
               div()
                 .mt(px(2.))
                 .when(!wrap, |this| this.truncate())
-                .text_size(px(11.5))
+                .text_size(text_px(11.5))
                 .text_color(TEXT_PILL)
                 .child(sub),
             )
@@ -134,7 +134,7 @@ pub fn error(text: impl Into<SharedString>) -> Div {
   div()
     .mt(px(11.))
     .text_center()
-    .text_size(px(11.5))
+    .text_size(text_px(11.5))
     .text_color(RED)
     .child(text.into())
 }
@@ -144,7 +144,7 @@ pub fn hint(text: impl Into<SharedString>) -> Div {
   div()
     .mt(px(11.))
     .text_center()
-    .text_size(px(11.5))
+    .text_size(text_px(11.5))
     .line_height(relative(1.5))
     .text_color(MUTED)
     .child(text.into())
@@ -205,7 +205,7 @@ impl RenderOnce for Link {
       .mark(selector)
       .relative()
       .rounded(px(4.))
-      .text_size(px(12.))
+      .text_size(text_px(12.))
       .text_color(color)
       .cursor_pointer()
       .hover(|s| s.text_color(hover))
@@ -388,7 +388,7 @@ impl RenderOnce for GatewayList {
               .child(
                 div()
                   .truncate()
-                  .text_size(px(12.5))
+                  .text_size(text_px(12.5))
                   .font_weight(W600)
                   .text_color(TEXT)
                   .child(row.name),
@@ -397,7 +397,7 @@ impl RenderOnce for GatewayList {
                 div()
                   .mt(px(1.))
                   .truncate()
-                  .text_size(px(11.))
+                  .text_size(text_px(11.))
                   .text_color(MUTED)
                   .child(row.sub),
               ),
@@ -406,7 +406,7 @@ impl RenderOnce for GatewayList {
             this.child(
               div()
                 .flex_none()
-                .text_size(px(11.))
+                .text_size(text_px(11.))
                 .font_features(tabular_nums())
                 .text_color(ping.color())
                 .child(ping.text()),
@@ -428,7 +428,7 @@ impl RenderOnce for GatewayList {
       .on_action(move |_: &menu::Last, window, cx| last(window, cx))
       .child(
         ScrollArea::new(ElementId::NamedChild(Arc::new(self.id), "list".into()), &scroll)
-          .max_h(LIST_MAX_HEIGHT)
+          .max_h(px(LIST_MAX_HEIGHT))
           .gap(7.0)
           .children(rows),
       )

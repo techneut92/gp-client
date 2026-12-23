@@ -6,11 +6,11 @@ use std::sync::LazyLock;
 
 use gpui_kit::{
   Animation, AnimationExt, App, BoxShadow, IntoElement, ParentElement, RenderOnce, Rgba, Styled, Transformation,
-  Window, div, percentage, point, px, svg,
+  Window, div, percentage, point, svg,
 };
 
 use super::tokens::{LINE, state_color};
-use super::{gradient, motion, shadow};
+use super::{gradient, motion, px, shadow};
 
 pub const CONIC_PATH: &str = "gp/orb-conic.svg";
 pub const GLYPH_OK_PATH: &str = "gp/orb-shield-check.svg";
@@ -20,7 +20,7 @@ const SIZE: f32 = 148.0;
 const GLOW: f32 = 138.0;
 const DISC: f32 = 106.0;
 const GLYPH: f32 = 40.0;
-const COMPACT: f32 = 0.6;
+const SMALL: f32 = 0.6;
 const WEDGES: usize = 180;
 
 /// 180 wedges of the annulus r 52 to 74 whose opacity rises clockwise from 12 o'clock: an alpha mask
@@ -86,7 +86,7 @@ impl Orb {
 
 impl RenderOnce for Orb {
   fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-    let s = if self.compact { COMPACT } else { 1.0 };
+    let s = if self.compact { SMALL } else { 1.0 };
     let c = state_color(self.kind);
     let connecting = matches!(self.kind, 1 | 4);
     let connected = self.kind == 2;

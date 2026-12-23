@@ -20,7 +20,7 @@ use gp_client_core::system::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   AnyElement, App, AsyncApp, ClipboardItem, Context, HighlightStyle, InteractiveElement as _, IntoElement,
-  ParentElement, Rgba, Styled, StyledText, Task, WeakEntity, Window, div, px, relative,
+  ParentElement, Rgba, Styled, StyledText, Task, WeakEntity, Window, div, relative,
 };
 use tokio::sync::oneshot;
 
@@ -29,7 +29,7 @@ use crate::i18n;
 use crate::platform;
 use crate::store::{self, Store, UpdateRun, UpdateStep};
 use crate::theme::tokens::*;
-use crate::theme::{gradient, motion, shadow};
+use crate::theme::{gradient, motion, px, shadow, text_px};
 use crate::views::app_version;
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card::{self, DetailCard, DetailRow, Pill, Status, UpdateRow};
@@ -686,7 +686,7 @@ fn hero_block(version: String) -> impl IntoElement {
       div()
         .child(
           div()
-            .text_size(px(15.5))
+            .text_size(text_px(15.5))
             .font_weight(W680)
             .text_color(TEXT_HEADING)
             .child(name),
@@ -694,7 +694,7 @@ fn hero_block(version: String) -> impl IntoElement {
         .child(
           div()
             .mt(px(2.))
-            .text_size(px(12.))
+            .text_size(text_px(12.))
             .font_features(tabular_nums())
             .text_color(MUTED)
             .child(version),

@@ -7,14 +7,13 @@ use gp_client_core::session::snapshot::AppSnapshot;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Styled, Subscription, Window, div,
-  px,
 };
 
 use super::{SettingsView, footnote, handler, pressable};
 use crate::i18n;
 use crate::store;
 use crate::theme::tokens::*;
-use crate::theme::{gradient, shadow};
+use crate::theme::{gradient, px, shadow, text_px};
 use crate::widgets::card::{self, Status};
 use crate::widgets::dropdown::{DropdownEvent, DropdownState};
 use crate::widgets::focus_ring;
@@ -173,7 +172,7 @@ impl SettingsView {
             div()
               .flex()
               .items_center()
-              .text_size(px(13.))
+              .text_size(text_px(13.))
               .font_weight(W500)
               .text_color(TEXT_SOFT)
               .child(
@@ -186,7 +185,7 @@ impl SettingsView {
           .child(
             div()
               .mt(px(2.))
-              .text_size(px(11.5))
+              .text_size(text_px(11.5))
               .text_color(FAINT)
               .child(i18n::language_sub()),
           ),
@@ -297,7 +296,13 @@ fn tray_card(icon: TrayIcon, selected: TrayIcon, window: &mut Window, cx: &mut C
         .flex()
         .items_center()
         .justify_between()
-        .child(div().text_size(px(13.)).font_weight(W600).text_color(TEXT).child(name))
+        .child(
+          div()
+            .text_size(text_px(13.))
+            .font_weight(W600)
+            .text_color(TEXT)
+            .child(name),
+        )
         .when(on, |this| {
           this.child(
             div()

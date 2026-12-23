@@ -76,9 +76,10 @@ pub fn register(cx: &App) {
 pub(crate) mod tests {
   use std::sync::Arc;
 
-  use gpui_kit::{Font, FontWeight, PlatformTextSystem, RenderGlyphParams, font, point, px};
+  use gpui_kit::{Font, FontWeight, PlatformTextSystem, RenderGlyphParams, font, point};
 
   use super::*;
+  use crate::theme::exact;
   use crate::theme::tokens::WEIGHTS;
 
   /// The system's own text with the bundled fonts. A headless platform has it on Linux, not on Windows.
@@ -100,7 +101,7 @@ pub(crate) mod tests {
       font_id,
       glyph_id,
       // Large enough that faces 10 apart do not round to the same pixels.
-      font_size: px(256.),
+      font_size: exact(256.),
       subpixel_variant: point(0, 0),
       scale_factor: 1.0,
       is_emoji: false,
