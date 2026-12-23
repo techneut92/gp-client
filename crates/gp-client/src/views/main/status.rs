@@ -229,13 +229,7 @@ impl MainView {
     if self.store.read(cx).ui.skipped_closed {
       return None;
     }
-    let names: Vec<String> = info?
-      .skipped
-      .iter()
-      .filter(|skipped| skipped.unsupported.is_some())
-      .filter_map(|skipped| i18n::reason(&skipped_name(skipped)))
-      .collect();
-    let names = i18n::reason(&names.join(", "))?;
+    let names = unsupported_names(info?)?;
     let close = self.act(cx, |this, _, cx| {
       this.store.update(cx, |store, cx| {
         store.ui.skipped_closed = true;
@@ -705,9 +699,25 @@ fn skipped_name(skipped: &SkippedGateway) -> String {
   }
 }
 
+/// Why the native engine cannot serve the skipped gateway; `None` when it was skipped for another reason.
+fn unsupported(skipped: &SkippedGateway) -> Option<String> {
+  skipped.unsupported.as_deref().and_then(i18n::reason)
+}
+
+/// The skipped gateways the native engine cannot serve, as the notice names them.
+fn unsupported_names(info: &ConnectedInfo) -> Option<String> {
+  let names: Vec<String> = info
+    .skipped
+    .iter()
+    .filter(|skipped| unsupported(skipped).is_some())
+    .filter_map(|skipped| i18n::reason(&skipped_name(skipped)))
+    .collect();
+  i18n::reason(&names.join(", "))
+}
+
 /// Why the gateway was skipped: the backend's reason when the native engine cannot serve it.
 fn skipped_reason(skipped: &SkippedGateway) -> SharedString {
-  if let Some(reason) = skipped.unsupported.as_deref().and_then(i18n::reason) {
+  if let Some(reason) = unsupported(skipped) {
     return reason.into();
   }
   match skipped.reason {
@@ -822,17 +832,19 @@ mod tests {
       .map(|row| row.value.to_string())
   }
 
-  #[test]
-  fn the_details_name_the_engine_and_why_a_gateway_was_skipped() {
-    let skipped = |name: &str, unsupported: Option<&str>| SkippedGateway {
+  fn skipped(name: &str, reason: SkipReason, unsupported: Option<&str>) -> SkippedGateway {
+    SkippedGateway {
       gateway: Gateway {
         name: name.into(),
         address: "gw2.example.com".into(),
       },
-      reason: SkipReason::TunnelFailed,
+      reason,
       unsupported: unsupported.map(str::to_owned),
-    };
-    let mut info = ConnectedInfo {
+    }
+  }
+
+  fn connected(skipped: Vec<SkippedGateway>) -> ConnectedInfo {
+    ConnectedInfo {
       portal: "vpn.example.com".into(),
       gateway: Gateway {
         name: "EU-West".into(),
@@ -843,14 +855,20 @@ mod tests {
       session: None,
       tunnel: tunnel(),
       transport: TunnelTransport::Esp,
-      skipped: vec![
-        skipped("US-East", Some("no common\nTLS version")),
-        skipped("", None),
-        skipped("AP-South", Some(" ")),
-      ],
+      skipped,
       sign_in: SignInUse::Interactive,
       engine: None,
-    };
+    }
+  }
+
+  #[test]
+  fn the_details_name_the_engine_and_why_a_gateway_was_skipped() {
+    let failed = SkipReason::TunnelFailed;
+    let mut info = connected(vec![
+      skipped("US-East", failed, Some("no common\nTLS version")),
+      skipped("", failed, None),
+      skipped("AP-South", failed, Some(" ")),
+    ]);
     for locale in i18n::Locale::ALL {
       i18n::with_locale(locale, || {
         let engine = i18n::settings_engine();
@@ -869,24 +887,36 @@ mod tests {
   }
 
   #[test]
-  fn the_notice_names_the_gateways_in_every_locale() {
+  fn the_notice_names_only_the_gateways_the_native_engine_cannot_serve() {
+    let reason = Some("no common TLS version");
+    let others = [
+      skipped("AP-South", SkipReason::Unreachable, None),
+      skipped("SA-East", SkipReason::Rejected, None),
+      skipped("AF-North", SkipReason::TunnelFailed, Some(" ")),
+    ];
+    let mut mixed = others.to_vec();
+    mixed.insert(1, skipped("US-East", SkipReason::TunnelFailed, reason));
+    mixed.push(skipped("", SkipReason::TunnelFailed, reason));
+    let names = unsupported_names(&connected(mixed)).expect("two gateways have a reason");
     for (locale, text) in [
       (
         i18n::Locale::En,
-        "Skipped: the native tunnel engine cannot serve EU-West, US-East.",
+        "Skipped: the native tunnel engine cannot serve US-East, gw2.example.com.",
       ),
       (
         i18n::Locale::Nl,
-        "Overgeslagen: de native tunnelengine kan EU-West, US-East niet bedienen.",
+        "Overgeslagen: de native tunnelengine kan US-East, gw2.example.com niet bedienen.",
       ),
       (
         i18n::Locale::Fy,
-        "Oerslein: de native tunnelengine kin EU-West, US-East net betsjinje.",
+        "Oerslein: de native tunnelengine kin US-East, gw2.example.com net betsjinje.",
       ),
     ] {
-      let shown = i18n::with_locale(locale, || i18n::main_engine_skipped("EU-West, US-East"));
+      let shown = i18n::with_locale(locale, || i18n::main_engine_skipped(&names));
       assert_eq!(shown, text);
     }
+    assert_eq!(unsupported_names(&connected(others.to_vec())), None);
+    assert_eq!(unsupported_names(&connected(Vec::new())), None);
   }
 
   fn tunnel() -> TunnelConfiguration {
