@@ -101,6 +101,7 @@ pub(super) fn loaded(editor: &mut EditorState, result: Result<Identity, VaultErr
       if draft.auth_method() == AuthMethod::Auto {
         editor.session.hint = Hint::Detect;
       }
+      editor.session.had_proxy = draft.has_proxy();
       editor.draft = Some(draft);
     }
     Err(error) => {

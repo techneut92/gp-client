@@ -60,13 +60,16 @@ pub(crate) enum Text {
   Reconnect,
   Dpd,
   RekeyMinutes,
+  Proxy,
+  ProxyUsername,
+  ProxyPassword,
   VpncScript,
   LocalHostname,
   DnsEntry,
 }
 
 impl Text {
-  const ALL: [Text; 18] = [
+  const ALL: [Text; 21] = [
     Text::Name,
     Text::Portal,
     Text::Username,
@@ -82,6 +85,9 @@ impl Text {
     Text::Reconnect,
     Text::Dpd,
     Text::RekeyMinutes,
+    Text::Proxy,
+    Text::ProxyUsername,
+    Text::ProxyPassword,
     Text::VpncScript,
     Text::LocalHostname,
     Text::DnsEntry,
@@ -98,7 +104,10 @@ impl Text {
   }
 
   fn masked(self) -> bool {
-    matches!(self, Text::Password | Text::Pin | Text::KeyPassword)
+    matches!(
+      self,
+      Text::Password | Text::Pin | Text::KeyPassword | Text::ProxyPassword
+    )
   }
 
   /// What the store holds for the input; a secret is borrowed, never copied.
@@ -125,6 +134,9 @@ impl Text {
       Text::Reconnect => return Cow::Owned(d.reconnect_timeout.to_string()),
       Text::Dpd => return Cow::Owned(d.force_dpd.to_string()),
       Text::RekeyMinutes => return Cow::Owned(d.rekey_minutes.to_string()),
+      Text::Proxy => d.proxy.expose(),
+      Text::ProxyUsername => d.proxy_username.expose(),
+      Text::ProxyPassword => d.proxy_password.expose(),
       Text::VpncScript => &d.vpnc_script,
       Text::LocalHostname => &d.local_hostname,
       Text::DnsEntry => "",
@@ -161,6 +173,9 @@ impl Text {
       Text::Reconnect => d.reconnect_timeout = form::number(&value),
       Text::Dpd => d.force_dpd = form::number(&value),
       Text::RekeyMinutes => d.rekey_minutes = form::number(&value),
+      Text::Proxy => d.proxy = value.into(),
+      Text::ProxyUsername => d.proxy_username = value.into(),
+      Text::ProxyPassword => d.proxy_password = value.into(),
       Text::VpncScript => d.vpnc_script = value,
       Text::LocalHostname => d.local_hostname = value,
       Text::DnsEntry => {}
@@ -791,7 +806,11 @@ impl Render for Editor {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     self.follow_scroll(cx);
     let store = self.store.read(cx);
-    let frame = panes::Frame::of(&store.ui.editor, form::takes_engine(&store.app));
+    let frame = panes::Frame::of(
+      &store.ui.editor,
+      form::takes_engine(&store.app),
+      form::takes_proxy(&store.app),
+    );
     div()
       .size_full()
       .flex()

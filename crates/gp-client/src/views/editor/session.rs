@@ -117,6 +117,8 @@ pub(crate) struct Session {
   pub scanning: bool,
   /// The scripts the backend allows (1.18), read once per opening; `None` while unknown.
   pub scripts: Option<Vec<String>>,
+  /// The identity came with a proxy, so its field stays while the user removes it.
+  pub had_proxy: bool,
   pub probing: bool,
   /// A save, delete or forget in flight.
   pub busy: bool,

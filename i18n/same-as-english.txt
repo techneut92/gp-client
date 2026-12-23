@@ -39,6 +39,7 @@ settings_app_section product name
 settings_footer_copyright copyright line with a name
 settings_gateway_mode "gateway" is the GlobalProtect term every Dutch and Frisian text uses; neither language has its own word
 settings_lbl_mtu network term (MTU)
+settings_lbl_proxy "proxy" is also the Dutch and Frisian word
 settings_lbl_user_agent HTTP header name
 settings_running_flatpak product name
 settings_updates "Updates" is also the Dutch word (fy: Fernijings)

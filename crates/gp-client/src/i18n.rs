@@ -14,6 +14,7 @@ use gp_client_core::session::{Notice, ProxyRefusal};
 use gp_client_core::system::{InstallKind, InstallOutcome, SelfUpdateOutcome, StepAction, UpdateCheckError};
 use gp_client_core::vault::VaultError;
 use gp_sso::contract::SsoStrings;
+use gp_sso::proxy::{ProxyError, ProxyKind};
 use gpui_kit::SharedString;
 
 /// A key no code calls fails the build as dead code, unless `i18n/pending-keys.txt` lists it (1.12).
@@ -246,6 +247,17 @@ pub(crate) fn proxy_refused(refusal: &ProxyRefusal) -> &'static str {
   match refusal {
     ProxyRefusal::Backend => err_proxy_backend(),
     ProxyRefusal::Stored(_) => err_proxy_stored(),
+  }
+}
+
+/// The editor's error for a proxy it cannot save.
+pub(crate) fn proxy_error(error: ProxyError) -> &'static str {
+  match error {
+    ProxyError::Address => manager_err_proxy_address(),
+    ProxyError::LoginInAddress => manager_err_proxy_login(),
+    ProxyError::NoUsername => manager_err_proxy_no_username(),
+    ProxyError::Login(ProxyKind::Http) => manager_err_proxy_login_http(),
+    ProxyError::Login(ProxyKind::Socks5) => manager_err_proxy_login_socks5(),
   }
 }
 
@@ -505,8 +517,6 @@ pub(crate) fn install_note(kind: InstallKind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-  use gp_sso::proxy::ProxyError;
-
   use super::*;
 
   fn all_failure_kinds() -> Vec<FailureKind> {

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gp_client_core::identity::{AuthMethod, EngineSetting, Identity, RekeySetting};
 use gp_client_core::protocol::{Failure, FailureKind, features};
-use gp_client_core::session::ProbeOutcome;
+use gp_client_core::session::{ProbeOutcome, ProxyRefusal};
 use gp_client_core::system::BackendInfo;
 use gp_client_core::vault::VaultError;
 use gp_client_core::{CertInfo, Held};
@@ -697,6 +697,91 @@ fn a_hidden_engine_choice_survives_a_save(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_proxy_takes_a_login_once_it_is_filled_in(cx: &mut TestAppContext) {
+  const LOGIN: [&str; 2] = ["editor-proxy-username", "editor-proxy-password"];
+  let mut h = open(None, Some("editor-new-connection"), cx);
+  h.update(|e| e.draft.as_mut().expect("a form").name = "Work".into());
+  assert!(!h.drawn("editor-proxy"), "an unknown backend");
+  h.backend(&[features::TUNNEL_ENGINE]);
+  assert!(!h.drawn("editor-proxy"), "a backend without it");
+  h.backend(&[features::PROXY]);
+  assert!(h.drawn("editor-proxy") && !LOGIN.iter().any(|selector| h.drawn(selector)));
+
+  h.type_into(Text::Proxy, "proxy.example.com");
+  assert!(LOGIN.iter().all(|selector| h.drawn(selector)));
+  assert!(h.drawn("editor-proxy-error"));
+  h.click("button-editor-save");
+  assert!(h.sent().is_empty(), "Save is disabled");
+  h.keys("ctrl-a");
+  h.type_into(Text::Proxy, "http://proxy.example.com:3128");
+  assert!(!h.drawn("editor-proxy-error"));
+
+  h.type_into(Text::ProxyPassword, "hunter2-pw");
+  assert!(h.drawn("editor-proxy-error"), "a password without a username");
+  h.type_into(Text::ProxyUsername, "jdoe");
+  assert!(!h.drawn("editor-proxy-error"));
+  let view = h.view();
+  let copied = view.read_with(&h.vcx, |editor, _| {
+    editor.seen.values().any(|text| text == "hunter2-pw")
+  });
+  assert!(!copied, "the password stays in the draft and its input");
+  h.click("button-editor-save");
+  let save = h.next("save_identity");
+  let (_, identity) = save.saved().expect("an identity");
+  assert_eq!(
+    [&identity.proxy, &identity.proxy_username, &identity.proxy_password].map(|value| value.expose()),
+    ["http://proxy.example.com:3128", "jdoe", "hunter2-pw"]
+  );
+}
+
+/// An identity with a proxy shows it whatever the backend lists, also while the user empties the field.
+#[gpui_kit::test]
+fn a_stored_proxy_can_always_be_seen_and_removed(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-new-connection"), cx);
+  h.backend(&[]);
+  h.update(|e| {
+    let stored = Identity {
+      name: "Work".into(),
+      proxy: "http://proxy.example.com:3128".into(),
+      proxy_username: "jdoe".into(),
+      proxy_password: "hunter2-pw".into(),
+      ..form::blank(None)
+    };
+    actions::loaded(e, Ok(stored));
+  });
+  assert!(h.drawn("editor-proxy") && h.drawn("editor-proxy-password"));
+  assert_eq!(h.shown(Text::Proxy), "http://proxy.example.com:3128");
+  h.type_into(Text::Proxy, "");
+  h.keys("ctrl-a backspace");
+  assert_eq!(h.draft().proxy.expose(), "");
+  assert!(h.drawn("editor-proxy") && !h.drawn("editor-proxy-password"));
+  h.click("button-editor-save");
+  let save = h.next("save_identity");
+  let (_, identity) = save.saved().expect("an identity");
+  assert_eq!(
+    [&identity.proxy, &identity.proxy_username, &identity.proxy_password].map(|value| value.expose()),
+    [""; 3]
+  );
+}
+
+#[gpui_kit::test]
+fn detect_never_goes_past_the_proxy(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-proxy-login"), cx);
+  h.update(|e| {
+    actions::detected(e, ProbeOutcome::ProxyRefused(ProxyRefusal::Backend));
+  });
+  assert_eq!(h.draft().auth_method(), AuthMethod::Saml, "the method stays");
+  let hint = h.editor(|e| e.session.hint.clone());
+  assert_eq!(hint, Hint::ProxyRefused(ProxyRefusal::Backend));
+  with_locale(Locale::En, || {
+    assert_eq!(
+      hint.text().as_deref(),
+      Some("Probe failed: This backend does not support a proxy. Update the backend to connect.")
+    );
+  });
+}
+
+#[gpui_kit::test]
 fn save_checks_the_script_with_the_backend_first(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-auto"), cx);
   h.update(|e| e.draft.as_mut().expect("a form").vpnc_script = "/etc/vpnc/vpnc-script".into());
@@ -875,7 +960,7 @@ fn another_identity_while_dirty_takes_a_second_open(cx: &mut TestAppContext) {
   h.sent();
   h.vcx.update(|_, cx| windows::open_editor(Some("Password".into()), cx));
   draw(&mut h.vcx);
-  let unsaved = h.editor(|e| super::panes::Frame::of(e, false).unsaved);
+  let unsaved = h.editor(|e| super::panes::Frame::of(e, false, false).unsaved);
   assert!(unsaved, "M17");
   assert_eq!(h.editor(|e| e.identity.clone()).as_deref(), Some("Auto detect"));
   assert!(h.sent().is_empty());

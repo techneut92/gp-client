@@ -6,6 +6,7 @@ use gp_client_core::CertInfo;
 use gp_client_core::identity::{AuthMethod, Identity, NumericField};
 use gp_client_core::protocol::{Secret, features};
 use gp_client_core::session::snapshot::AppSnapshot;
+use gp_sso::proxy::ProxyError;
 use gpui_kit::SharedString;
 
 use crate::i18n;
@@ -103,6 +104,11 @@ pub(crate) fn for_save(draft: &Identity) -> Option<Identity> {
     identity.password = Secret::default();
   }
   identity.remember_sign_in = draft.remember_sign_in && !draft.as_gateway;
+  identity.proxy = Secret::new(draft.proxy.expose().trim());
+  if !draft.has_proxy() {
+    identity.proxy_username = Secret::default();
+    identity.proxy_password = Secret::default();
+  }
   Some(identity)
 }
 
@@ -138,8 +144,22 @@ pub(crate) fn number(text: &str) -> u32 {
 
 /// Whether the backend takes an engine and a rekey policy, so the form shows them.
 pub(crate) fn takes_engine(app: &AppSnapshot) -> bool {
+  lists(app, features::TUNNEL_ENGINE)
+}
+
+/// Whether the backend takes a proxy.
+pub(crate) fn takes_proxy(app: &AppSnapshot) -> bool {
+  lists(app, features::PROXY)
+}
+
+fn lists(app: &AppSnapshot, feature: &str) -> bool {
   let backend = app.system.backend.as_ref();
-  backend.is_some_and(|backend| backend.has(features::TUNNEL_ENGINE))
+  backend.is_some_and(|backend| backend.has(feature))
+}
+
+/// Why the proxy of the form cannot be used; none without a proxy.
+pub(crate) fn proxy_error(draft: &Identity) -> Option<ProxyError> {
+  draft.proxy_options().err()
 }
 
 /// The values a numeric field takes (G10).
@@ -201,16 +221,22 @@ pub(crate) fn script_dirs(allowed: &[String]) -> String {
   dirs.join(", ")
 }
 
-/// Whether Save may run: every number the form shows in range and the script allowed.
+/// Whether Save may run: every number the form shows in range, the proxy usable and the script allowed.
 pub(crate) fn valid(draft: &Identity, scripts: Option<&[String]>, engine: bool) -> bool {
-  numeric_errors(draft, engine).is_empty() && script_error(&draft.vpnc_script, scripts).is_none()
+  invalid(draft, scripts, engine).is_none()
 }
 
-/// The footer's line while Save is disabled: the first number out of range, else the script.
+/// The footer's line while Save is disabled: the first number out of range, else the proxy, else the script.
 pub(crate) fn invalid(draft: &Identity, scripts: Option<&[String]>, engine: bool) -> Option<String> {
-  numeric_errors(draft, engine).into_iter().next().or_else(|| {
-    script_error(&draft.vpnc_script, scripts).map(|error| format!("{}: {error}", i18n::settings_lbl_vpnc_script()))
-  })
+  let proxy =
+    || proxy_error(draft).map(|error| format!("{}: {}", i18n::settings_lbl_proxy(), i18n::proxy_error(error)));
+  let script =
+    || script_error(&draft.vpnc_script, scripts).map(|error| format!("{}: {error}", i18n::settings_lbl_vpnc_script()));
+  numeric_errors(draft, engine)
+    .into_iter()
+    .next()
+    .or_else(proxy)
+    .or_else(script)
 }
 
 /// A domain as gpservice accepts it: dot-separated labels of `a-z`, `0-9`, `_` and `-`, none empty
@@ -564,6 +590,105 @@ mod tests {
       takes_engine(&app)
     };
     assert!(!backend(&[]) && !backend(&["proxy"]) && backend(&["proxy", "tunnelEngine"]));
+  }
+
+  fn proxied(proxy: &str, username: &str, password: &str) -> Identity {
+    Identity {
+      name: "Work".into(),
+      proxy: proxy.into(),
+      proxy_username: username.into(),
+      proxy_password: password.into(),
+      ..blank(None)
+    }
+  }
+
+  #[test]
+  fn the_proxy_shows_only_when_the_backend_lists_it() {
+    let mut app = AppSnapshot::default();
+    assert!(!takes_proxy(&app));
+    for (features, takes) in [(&["tunnelEngine"][..], false), (&["proxy"], true)] {
+      app.system.backend = Some(BackendInfo {
+        version: "1.8.0 (abc)".into(),
+        protocol: (5, 6),
+        features: features.iter().map(|&name| name.to_owned()).collect(),
+      });
+      assert_eq!(takes_proxy(&app), takes, "{features:?}");
+    }
+  }
+
+  /// The error never repeats what was typed, so a login in the address stays out of it.
+  #[test]
+  fn a_proxy_that_cannot_be_used_blocks_save_in_every_locale() {
+    let cases = [
+      (
+        proxied("proxy.example.com:3128", "", ""),
+        [
+          "Proxy: Use http://host:port or socks5://host:port",
+          "Proxy: Gebruik http://host:port of socks5://host:port",
+          "Proxy: Br\u{fb}k http://host:port of socks5://host:port",
+        ],
+      ),
+      (
+        proxied("http://jdoe:hunter2-pw@proxy.example.com:3128", "", ""),
+        [
+          "Proxy: Enter the username and password in their own fields, not in the address",
+          "Proxy: Vul de gebruikersnaam en het wachtwoord in hun eigen velden in, niet in het adres",
+          "Proxy: Folje de br\u{fb}kersnamme en it wachtwurd yn har eigen fjilden yn, net yn it adres",
+        ],
+      ),
+      (
+        proxied("http://proxy.example.com:3128", "", "hunter2-pw"),
+        [
+          "Proxy: Enter the username that goes with the password",
+          "Proxy: Vul de gebruikersnaam in die bij het wachtwoord hoort",
+          "Proxy: Folje de br\u{fb}kersnamme yn dy't by it wachtwurd heart",
+        ],
+      ),
+      (
+        proxied("http://proxy.example.com:3128", "j:doe", ""),
+        [
+          "Proxy: The username of an HTTP proxy cannot have a colon in it",
+          "Proxy: De gebruikersnaam van een HTTP-proxy mag geen dubbele punt bevatten",
+          "Proxy: De br\u{fb}kersnamme fan in HTTP-proxy mei gjin d\u{fb}bele punt hawwe",
+        ],
+      ),
+      (
+        proxied("socks5://proxy.example.com:1080", &"j".repeat(256), ""),
+        [
+          "Proxy: The username and password of a SOCKS5 proxy can have at most 255 bytes each",
+          "Proxy: De gebruikersnaam en het wachtwoord van een SOCKS5-proxy mogen elk hoogstens 255 bytes lang zijn",
+          "Proxy: De br\u{fb}kersnamme en it wachtwurd fan in SOCKS5-proxy meie elk op syn heechst 255 bytes lang w\u{ea}ze",
+        ],
+      ),
+    ];
+    for (draft, texts) in cases {
+      assert!(!valid(&draft, None, false));
+      for (locale, text) in [Locale::En, Locale::Nl, Locale::Fy].into_iter().zip(texts) {
+        with_locale(locale, || {
+          assert_eq!(invalid(&draft, None, false).as_deref(), Some(text))
+        });
+      }
+    }
+    for draft in [
+      proxied("", "jdoe", ""),
+      proxied(" http://proxy.example.com:3128 ", "", ""),
+      proxied("socks5://[::1]:1080", "j:doe", "hunter2-pw"),
+    ] {
+      assert!(valid(&draft, None, false));
+    }
+  }
+
+  #[test]
+  fn a_login_is_saved_only_with_its_proxy() {
+    let saved = |draft: &Identity| {
+      let saved = for_save(draft).expect("named");
+      [saved.proxy, saved.proxy_username, saved.proxy_password].map(|value| value.expose().to_owned())
+    };
+    assert_eq!(
+      saved(&proxied(" http://proxy.example.com:3128 ", "jdoe", " hunter2-pw ")),
+      ["http://proxy.example.com:3128", "jdoe", " hunter2-pw "]
+    );
+    assert_eq!(saved(&proxied("  ", "jdoe", "hunter2-pw")), ["", "", ""]);
   }
 
   #[test]
