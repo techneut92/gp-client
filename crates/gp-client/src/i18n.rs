@@ -7,7 +7,7 @@ use gp_client_core::ImportError;
 use gp_client_core::config::{ConfigError, LocaleChoice};
 use gp_client_core::notify::Text;
 use gp_client_core::protocol::{
-  CertificateReason, DisconnectReason, FailureKind, FileField, RejectedField, TunnelEngine,
+  CertificateReason, DisconnectReason, Failure, FailureKind, FileField, RejectedField, TunnelEngine,
 };
 use gp_client_core::session::Notice;
 use gp_client_core::session::snapshot::{ConnSnapshot, Phase, Step};
@@ -205,6 +205,42 @@ pub(crate) fn tls_reason(reason: CertificateReason) -> &'static str {
   }
 }
 
+/// The most characters of a reason the window and a notification show.
+const REASON_CHARS: usize = 120;
+
+/// A reason from the backend as one bounded line of plain text, without the full stop the sentence around
+/// it adds; `None` when it says nothing.
+pub(crate) fn reason(text: &str) -> Option<String> {
+  // Zero-width and direction marks could hide or reorder the text around the reason.
+  let mark = |c: &char| matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+  let text: String = text.chars().filter(|c| !mark(c)).collect();
+  let words: Vec<&str> = text
+    .split(|c: char| c.is_whitespace() || c.is_control())
+    .filter(|word| !word.is_empty())
+    .collect();
+  let line = words.join(" ");
+  let line = line.trim_end_matches(['.', ' ']);
+  if line.is_empty() {
+    return None;
+  }
+  if line.chars().count() <= REASON_CHARS {
+    return Some(line.to_owned());
+  }
+  let cut: String = line.chars().take(REASON_CHARS - 3).collect();
+  Some(cut.trim_end().to_owned() + "...")
+}
+
+/// The advice for a gateway the native engine cannot serve; `None` for every other failure.
+pub(crate) fn unsupported(failure: &Failure) -> Option<SharedString> {
+  let reason = reason(failure.unsupported.as_deref()?)?;
+  Some(err_engine_unsupported(reason).into())
+}
+
+/// The text of the failure that ended an attempt.
+pub(crate) fn failed(f: &Failure) -> SharedString {
+  unsupported(f).unwrap_or_else(|| failure(&f.kind))
+}
+
 /// The engines' names, the same in every language.
 pub(crate) fn engine(engine: TunnelEngine) -> &'static str {
   match engine {
@@ -258,13 +294,12 @@ pub(crate) fn failure(kind: &FailureKind) -> SharedString {
   }
 }
 
-/// The sub-line of a dropped connection: the attempts when it retried, else the failure, else none.
-pub(crate) fn dropped_sub(retries: u32, failure_kind: Option<&FailureKind>) -> Option<SharedString> {
-  if retries > 0 {
-    Some(main_sub_dropped(retries).into())
-  } else {
-    failure_kind.map(failure)
-  }
+/// The sub-line of a dropped connection: a gateway the native engine cannot serve, else the attempts when
+/// it retried, else the failure, else none.
+pub(crate) fn dropped_sub(retries: u32, f: Option<&Failure>) -> Option<SharedString> {
+  f.and_then(unsupported)
+    .or_else(|| (retries > 0).then(|| main_sub_dropped(retries).into()))
+    .or_else(|| f.map(|f| failure(&f.kind)))
 }
 
 /// The desktop notification of a notice (1.14). `now` is in Unix seconds, for the time the expiry
@@ -307,7 +342,10 @@ pub(crate) fn notice(notice: &Notice, now: u64) -> Text {
 fn ended(reason: &DisconnectReason) -> (&'static str, String) {
   let disconnected = notify_disconnected_title();
   match reason {
-    DisconnectReason::Failed { failure: f } => (notify_error_title(), failure(&f.kind).to_string()),
+    DisconnectReason::Failed { failure: f } => (notify_error_title(), failed(f).to_string()),
+    DisconnectReason::Dropped { failure: Some(f), .. } if let Some(text) = unsupported(f) => {
+      (disconnected, text.to_string())
+    }
     DisconnectReason::Dropped { retries, .. } if *retries > 0 => (disconnected, notify_dropped().to_owned()),
     DisconnectReason::Dropped { failure: Some(f), .. } => (disconnected, failure(&f.kind).to_string()),
     DisconnectReason::SessionEnded { message } => {
@@ -458,8 +496,6 @@ pub(crate) fn install_note(kind: InstallKind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-  use gp_client_core::protocol::Failure;
-
   use super::*;
 
   fn all_failure_kinds() -> Vec<FailureKind> {
@@ -632,7 +668,7 @@ mod tests {
     });
   }
 
-  fn failed(kind: FailureKind) -> Failure {
+  fn a_failure(kind: FailureKind) -> Failure {
     Failure {
       kind,
       detail: String::new(),
@@ -653,15 +689,15 @@ mod tests {
         portal: "vpn.example.com".into(),
       },
       Notice::Ended(DisconnectReason::Failed {
-        failure: failed(FailureKind::Network),
+        failure: a_failure(FailureKind::Network),
       }),
       Notice::Ended(DisconnectReason::Dropped {
         retries: 3,
-        failure: Some(failed(FailureKind::Network)),
+        failure: Some(a_failure(FailureKind::Network)),
       }),
       Notice::Ended(DisconnectReason::Dropped {
         retries: 0,
-        failure: Some(failed(FailureKind::BackendStopped)),
+        failure: Some(a_failure(FailureKind::BackendStopped)),
       }),
       Notice::Ended(DisconnectReason::Dropped {
         retries: 0,
@@ -677,8 +713,8 @@ mod tests {
       expiring("", true),
       expiring("Save your work", false),
       Notice::SessionExtended,
-      Notice::SessionExtendFailed(failed(FailureKind::GatewayRejected)),
-      Notice::DisconnectFailed(failed(FailureKind::NotAuthorized)),
+      Notice::SessionExtendFailed(a_failure(FailureKind::GatewayRejected)),
+      Notice::DisconnectFailed(a_failure(FailureKind::NotAuthorized)),
       Notice::BrowserSignInUnsupported,
       Notice::UpdateAvailable {
         version: "2.1.0".into(),
@@ -775,6 +811,86 @@ mod tests {
   }
 
   #[test]
+  fn a_reason_is_one_bounded_line_of_text() {
+    assert_eq!(
+      reason(" no common\tTLS\r\n version.\u{202e}\u{200b} ").as_deref(),
+      Some("no common TLS version")
+    );
+    for empty in ["", " \n", ".", "\u{200b}"] {
+      assert_eq!(reason(empty), None, "{empty:?}");
+    }
+    assert_eq!(reason(&"x".repeat(120)).unwrap(), "x".repeat(120));
+    let long = reason(&"\u{e9}".repeat(121)).unwrap();
+    assert_eq!((long.chars().count(), long.ends_with("\u{e9}...")), (120, true));
+  }
+
+  #[test]
+  fn an_unsupported_gateway_has_its_own_text_in_every_locale() {
+    let expected = [
+      (
+        Locale::En,
+        "The native tunnel engine cannot serve this gateway: no common TLS version. Choose the openconnect engine in the settings to connect.",
+      ),
+      (
+        Locale::Nl,
+        "De native tunnelengine kan deze gateway niet bedienen: no common TLS version. Kies in de instellingen de engine openconnect om verbinding te maken.",
+      ),
+      (
+        Locale::Fy,
+        "De native tunnelengine kin dizze gateway net betsjinje: no common TLS version. Kies yn de ynstellingen de engine openconnect om ferbining te meitsjen.",
+      ),
+    ];
+    assert_eq!(expected.len(), Locale::ALL.len());
+    let body = |reason| notice(&Notice::Ended(reason), 0).body;
+    for (locale, text) in expected {
+      with_locale(locale, || {
+        for kind in [FailureKind::TunnelFailed, FailureKind::AllGatewaysFailed { count: 2 }] {
+          let failure = Failure {
+            unsupported: Some("no common\nTLS version".into()),
+            ..a_failure(kind)
+          };
+          assert_eq!(failed(&failure), text, "{locale:?}");
+          assert_eq!(
+            body(DisconnectReason::Failed {
+              failure: failure.clone()
+            }),
+            text
+          );
+          for retries in [0, 3] {
+            assert_eq!(dropped_sub(retries, Some(&failure)).as_deref(), Some(text));
+            let failure = Some(failure.clone());
+            assert_eq!(body(DisconnectReason::Dropped { retries, failure }), text);
+          }
+        }
+      });
+    }
+  }
+
+  #[test]
+  fn no_other_failure_gives_the_advice() {
+    for locale in Locale::ALL {
+      with_locale(locale, || {
+        for kind in all_failure_kinds() {
+          let expected = failure(&kind);
+          assert!(!expected.contains("openconnect"), "{locale:?} {expected}");
+          for unsupported in [None, Some(" ".to_owned())] {
+            let failure = Failure {
+              unsupported,
+              ..a_failure(kind.clone())
+            };
+            assert_eq!(failed(&failure), expected, "{locale:?}");
+            assert_eq!(dropped_sub(0, Some(&failure)), Some(expected.clone()));
+            assert_eq!(dropped_sub(2, Some(&failure)).unwrap(), main_sub_dropped(2));
+          }
+        }
+        for n in all_notices() {
+          assert!(!notice(&n, 1_000).body.contains("openconnect"), "{locale:?} {n:?}");
+        }
+      });
+    }
+  }
+
+  #[test]
   fn status_and_progress_follow_kind_phase_and_step() {
     let failed = Some(DisconnectReason::Failed {
       failure: Failure {
@@ -821,7 +937,7 @@ mod tests {
         Some("Reconnecting failed after 4 attempts")
       );
       assert_eq!(
-        dropped_sub(0, Some(&FailureKind::BackendStopped)).as_deref(),
+        dropped_sub(0, Some(&a_failure(FailureKind::BackendStopped))).as_deref(),
         Some("The VPN service stopped")
       );
       assert_eq!(dropped_sub(0, None), None);

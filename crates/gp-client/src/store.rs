@@ -333,6 +333,8 @@ pub(crate) struct UiState {
   /// The session row's inline result of an extension, for [`EXTENSION_RESULT_VISIBLE`]: `true`
   /// extended, `false` failed (1.18).
   pub extension_result: Option<bool>,
+  /// The user closed the notice about gateways the native engine cannot serve, for this connection.
+  pub skipped_closed: bool,
   pub vault: VaultUi,
   pub import: ImportUi,
   pub backend: BackendUi,
@@ -361,6 +363,10 @@ impl UiState {
     if new.connected.is_none() && !matches!(new.phase, Phase::Reconnecting { .. }) {
       self.main_route = MainRoute::Status;
       self.extension_result = None;
+      self.skipped_closed = false;
+    }
+    if new.seq != old.seq {
+      self.skipped_closed = false;
     }
   }
 
@@ -1212,6 +1218,7 @@ mod tests {
     };
     ui.main_route = MainRoute::Details;
     ui.extension_result = Some(true);
+    ui.skipped_closed = true;
     let reconnecting = snapshot(
       1,
       Phase::Reconnecting {
@@ -1221,8 +1228,15 @@ mod tests {
     );
     ui.on_conn(&up, &reconnecting);
     assert_eq!((ui.main_route, ui.extension_result), (MainRoute::Details, Some(true)));
+    assert!(ui.skipped_closed);
+    let mut next = up.clone();
+    next.seq += 1;
+    ui.on_conn(&up, &next);
+    assert!(!ui.skipped_closed, "the next connection, its start unseen");
+    ui.skipped_closed = true;
     ui.on_conn(&up, &snapshot(1, Phase::Idle));
     assert_eq!((ui.main_route, ui.extension_result), (MainRoute::Status, None));
+    assert!(!ui.skipped_closed);
   }
 
   /// A refused password comes back as a new prompt after a step without one (3.7): the typed password

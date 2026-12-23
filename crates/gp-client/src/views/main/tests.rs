@@ -6,7 +6,8 @@ use std::sync::Arc;
 use gp_client_core::Sent;
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::protocol::{
-  ConnectedInfo, DisconnectReason, Failure, FailureKind, Gateway, SignInUse, TunnelConfiguration, TunnelTransport,
+  ConnectedInfo, DisconnectReason, Failure, FailureKind, Gateway, SignInUse, SkipReason, SkippedGateway,
+  TunnelConfiguration, TunnelTransport,
 };
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, IdentitySummary, Phase};
 use gp_client_core::system::{BackendGate, InstallOutcome};
@@ -74,6 +75,21 @@ fn connected() -> ConnSnapshot {
     })),
     ..ConnSnapshot::default()
   }
+}
+
+/// Connected after a gateway that automatic mode skipped, with the backend's `unsupported` for it.
+fn skipped(unsupported: Option<&str>) -> ConnSnapshot {
+  let mut conn = connected();
+  let info = Arc::make_mut(conn.connected.as_mut().expect("it is connected"));
+  info.skipped = vec![SkippedGateway {
+    gateway: Gateway {
+      name: "US-East".into(),
+      address: "gw2.example.com".into(),
+    },
+    reason: SkipReason::TunnelFailed,
+    unsupported: unsupported.map(str::to_owned),
+  }];
+  conn
 }
 
 fn challenge(challenge: Challenge) -> ConnSnapshot {
@@ -205,6 +221,68 @@ fn a_crashed_sign_in_after_an_update_offers_a_restart(cx: &mut TestAppContext) {
     sent(&mut core.sent);
     click(&mut vcx, "button-action");
     assert_eq!(sent(&mut core.sent), [command], "{case}");
+  }
+}
+
+/// The notice stays away once it is closed, however often the state of its connection changes, and comes
+/// back for the next connection.
+#[gpui_kit::test]
+fn a_gateway_the_native_engine_cannot_serve_is_noticed_once_per_connection(cx: &mut TestAppContext) {
+  const NOTICE: &str = "engine-skipped";
+  let (core, mut vcx) = open(skipped(None), unlocked(), cx);
+  assert!(vcx.debug_bounds(NOTICE).is_none(), "skipped for another reason");
+  let first = skipped(Some("no common TLS version"));
+  core.conn.send_replace(first.clone());
+  draw(&mut vcx);
+  assert!(vcx.debug_bounds(NOTICE).is_some());
+  click(&mut vcx, "button-engine-skipped-close");
+  assert!(vcx.debug_bounds(NOTICE).is_none());
+  let reconnecting = ConnSnapshot {
+    phase: Phase::Reconnecting {
+      retry: 1,
+      gives_up_at: 0,
+    },
+    ..first.clone()
+  };
+  for conn in [reconnecting, first.clone()] {
+    core.conn.send_replace(conn);
+    draw(&mut vcx);
+    assert!(vcx.debug_bounds(NOTICE).is_none());
+  }
+  core.conn.send_replace(ConnSnapshot { seq: 2, ..first });
+  draw(&mut vcx);
+  assert!(vcx.debug_bounds(NOTICE).is_some());
+}
+
+/// The hero gives the reason, so the footer does not repeat it.
+#[gpui_kit::test]
+fn the_footer_leaves_an_unsupported_gateway_to_the_hero(cx: &mut TestAppContext) {
+  let (_core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
+  let view = view(&mut vcx);
+  let log = |unsupported: Option<&str>, dropped: bool| {
+    let failure = Failure {
+      kind: FailureKind::TunnelFailed,
+      detail: "the detail".into(),
+      server: None,
+      unsupported: unsupported.map(str::to_owned),
+    };
+    let ended = if dropped {
+      DisconnectReason::Dropped {
+        retries: 1,
+        failure: Some(failure),
+      }
+    } else {
+      DisconnectReason::Failed { failure }
+    };
+    let conn = ConnSnapshot {
+      ended: Some(ended),
+      ..ConnSnapshot::default()
+    };
+    view.read_with(&vcx, |view, _| view.footer_log(&conn).0.to_string())
+  };
+  for dropped in [false, true] {
+    assert_eq!(log(None, dropped), "the detail");
+    assert_eq!(log(Some("no common TLS version"), dropped), "");
   }
 }
 
