@@ -405,6 +405,7 @@ name = "editor-engine-openconnect"
 window = "editor"
 app = "tunnel-engine"
 ui = "editor-engine-openconnect"
+pending_review = true
 
 [[case.clip]]
 rect = [160, 52, 538, 623]
@@ -447,6 +448,17 @@ name = "editor-proxy-refused"
 window = "editor"
 app = "proxy"
 ui = "editor-proxy-refused"
+
+[[case.clip]]
+rect = [160, 52, 538, 623]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-proxy-openconnect"
+window = "editor"
+app = "proxy"
+ui = "editor-proxy-openconnect"
+pending_review = true
 
 [[case.clip]]
 rect = [160, 52, 538, 623]

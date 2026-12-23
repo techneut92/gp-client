@@ -635,9 +635,10 @@ mod fixtures {
           unsupported: Some("client key: no signature scheme the gateway accepts".into()),
         },
       }),
-      "proxy-backend" | "proxy-stored" => {
+      "proxy-backend" | "proxy-engine" | "proxy-stored" => {
         let refusal = match name {
           "proxy-backend" => ProxyRefusal::Backend,
+          "proxy-engine" => ProxyRefusal::Engine,
           _ => ProxyRefusal::Stored(ProxyError::Address),
         };
         ConnSnapshot {
