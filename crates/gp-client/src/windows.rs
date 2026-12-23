@@ -54,7 +54,11 @@ static ICON: LazyLock<Arc<RgbaImage>> = LazyLock::new(|| {
   Arc::new(icon.into_rgba8())
 });
 
+/// `bounds` is smaller than the surface on a screen that is too low for it.
 pub(crate) fn options(surface: Surface, bounds: Bounds<gpui_kit::Pixels>) -> WindowOptions {
+  // Windows keeps a window at its smallest size even where that is larger than the screen, and then the
+  // button at the bottom is out of sight.
+  let smallest = if cfg!(windows) { bounds.size } else { surface.size() };
   WindowOptions {
     window_bounds: Some(WindowBounds::Windowed(bounds)),
     titlebar: None,
@@ -64,7 +68,7 @@ pub(crate) fn options(surface: Surface, bounds: Bounds<gpui_kit::Pixels>) -> Win
     is_resizable: false,
     window_background: WindowBackgroundAppearance::Opaque,
     app_id: Some(APP_ID.to_owned()),
-    window_min_size: Some(surface.size()),
+    window_min_size: Some(smallest),
     window_decorations: Some(WindowDecorations::Client),
     inactive_frame_interval: None,
     icon: Some(ICON.clone()),
@@ -330,6 +334,15 @@ mod tests {
       assert_eq!(o.inactive_frame_interval, None);
       assert_eq!(o.icon.as_deref().map(RgbaImage::dimensions), Some((128, 128)));
     }
+    let low = Bounds {
+      origin: point(px(0.), px(0.)),
+      size: size(px(460.), px(752.)),
+    };
+    let smallest = options(Surface::Main, low).window_min_size;
+    assert_eq!(
+      smallest.map(|size| size.height),
+      Some(px(if cfg!(windows) { 752. } else { 822. }))
+    );
   }
 
   #[test]

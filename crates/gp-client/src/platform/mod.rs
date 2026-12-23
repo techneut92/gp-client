@@ -42,6 +42,10 @@ pub fn activate(window: &Window) -> bool {
   return x11_activate(window);
   #[cfg(windows)]
   {
+    // The windows of the tests have nothing to bring forward, as on Linux.
+    if cfg!(test) {
+      return false;
+    }
     window.activate_window();
     true
   }

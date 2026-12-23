@@ -5,8 +5,8 @@ use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   Animation, AnimationExt as _, AnyElement, App, BoxShadow, Div, ElementId, InteractiveElement, IntoElement,
-  MouseButton, ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, div, point,
-  px,
+  MouseButton, ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled, Window,
+  WindowControlArea, div, point, px,
 };
 
 use super::icons::{self, Art, Icon};
@@ -65,6 +65,8 @@ impl RenderOnce for Header {
       .border_b_1()
       .border_color(LINE)
       .on_mouse_down(MouseButton::Left, |_, window, _| start_move(window))
+      // There the system moves the window by the part that says it is the title bar.
+      .when(cfg!(windows), |bar| bar.window_control_area(WindowControlArea::Drag))
       .children(self.left)
       .child(div().min_w_0().flex().items_center().gap(px(10.)).children(self.right))
   }

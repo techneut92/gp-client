@@ -649,6 +649,7 @@ fn each_tab_keeps_its_own_scroll_offset(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+#[cfg_attr(windows, ignore = "it reads the autostart file of Linux")]
 fn the_saves_go_through_core_and_only_a_written_save_shows_the_toast(cx: &mut TestAppContext) {
   let mut w = open_served(
     fedora("/usr/bin/gp-client"),
