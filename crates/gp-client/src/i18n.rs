@@ -47,6 +47,7 @@ other_on_windows! {
   manager_keyfile_placeholder => manager_keyfile_placeholder_windows,
   settings_about_desc => settings_about_desc_windows,
   settings_about_title => settings_nav_about,
+  settings_not_installed => settings_not_installed_windows,
   settings_remember_unlock_desc => settings_remember_unlock_desc_windows,
 }
 

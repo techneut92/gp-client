@@ -824,29 +824,34 @@ impl Editor {
         )
       })
       .child(line().child(hint))
-      .child(
-        detail()
-          .mt(px(7.))
-          .items_center()
-          .text_color(usage::DNS_WARNING.text)
-          .child(icons::icon(Icon::Warning, 13., 1.9, usage::DNS_WARNING.text).mr(px(5.)))
-          .child(
-            div()
-              .flex_1()
-              .min_w_0()
-              .child(wrap::keep_urls_whole(i18n::manager_dns_chrome_warn())),
-          )
-          .child(
-            div()
-              .id("editor-dns-learn")
-              .flex_none()
-              .text_color(usage::DNS_WARNING_LINK.text)
-              .underline()
-              .cursor_pointer()
-              .hover(|style| style.text_color(usage::DNS_WARNING_LINK_HOVER.text))
-              .child(i18n::manager_dns_chrome_learn())
-              .on_click(|_, _, cx| crate::platform::open_url(SCOPED_DNS_DOC, cx)),
-          ),
-      )
+      .children((!cfg!(windows)).then(chrome_advice))
   }
+}
+
+/// How Chrome looks up names beside a VPN on Linux (ui-manager 9.1): what it gets wrong there is its use of
+/// systemd-resolved.
+fn chrome_advice() -> Div {
+  detail()
+    .debug_selector(|| "editor-dns-chrome".into())
+    .mt(px(7.))
+    .items_center()
+    .text_color(usage::DNS_WARNING.text)
+    .child(icons::icon(Icon::Warning, 13., 1.9, usage::DNS_WARNING.text).mr(px(5.)))
+    .child(
+      div()
+        .flex_1()
+        .min_w_0()
+        .child(wrap::keep_urls_whole(i18n::manager_dns_chrome_warn())),
+    )
+    .child(
+      div()
+        .id("editor-dns-learn")
+        .flex_none()
+        .text_color(usage::DNS_WARNING_LINK.text)
+        .underline()
+        .cursor_pointer()
+        .hover(|style| style.text_color(usage::DNS_WARNING_LINK_HOVER.text))
+        .child(i18n::manager_dns_chrome_learn())
+        .on_click(|_, _, cx| crate::platform::open_url(SCOPED_DNS_DOC, cx)),
+    )
 }

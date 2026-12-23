@@ -5,7 +5,8 @@
 //! installed itself (S3, S4), a backend-only update hides "Update all" (S5), a backend failure skips the
 //! app (S6), and "Check again" waits for the running check (S18). The run of "Update all" lives in the
 //! store, so a re-created window shows it where it is. On Windows the tab has only the versions, the system
-//! and "Copy diagnostics", as [`UPDATES`] says.
+//! and "Copy diagnostics", as [`UPDATES`] says, and a missing backend reads "not running": it can be
+//! installed and stopped.
 
 use std::pin::pin;
 
@@ -730,6 +731,7 @@ mod tests {
   use gp_client_core::system::{APP_VERSION, BackendInfo, Release};
 
   use super::*;
+  use crate::i18n::{Locale, with_locale};
 
   fn release(version: &str) -> Release {
     Release {
@@ -790,7 +792,8 @@ mod tests {
     app.system.gate = Some(BackendGate::Missing);
     app.system.backend = None;
     assert_eq!(backend_cell(&app), Cell::Missing);
-    assert_eq!(backend_text(&app), i18n::settings_not_installed());
+    let missing = if cfg!(windows) { "not running" } else { "not installed" };
+    assert_eq!(with_locale(Locale::En, || backend_text(&app)), missing);
     let look = row(UpdateStep::Idle, &Cell::Missing, &backend_text(&app), false);
     assert_eq!((look.pill, look.spinning), (None, false));
     assert!(!has_update(&app));

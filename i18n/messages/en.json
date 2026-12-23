@@ -440,6 +440,7 @@
   "settings_no_xmlpost": "No XML POST",
   "settings_no_xmlpost_desc": "Skip the XML POST handshake step",
   "settings_not_installed": "not installed",
+  "settings_not_installed_windows": "not running",
   "settings_ph_auto": "auto",
   "settings_ph_default": "default",
   "settings_queued": "Queued",

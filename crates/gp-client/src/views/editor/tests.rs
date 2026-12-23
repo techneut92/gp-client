@@ -883,6 +883,7 @@ fn the_parts_of_linux_are_not_shown_and_survive_a_save(cx: &mut TestAppContext) 
   for selector in [
     "dropdown-editor-os",
     "editor-os-version",
+    "editor-dns-chrome",
     "dropdown-editor-engine",
     "editor-engine-deprecated",
     "editor-rekey-native",
