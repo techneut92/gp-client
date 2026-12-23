@@ -14,9 +14,10 @@ use webkit6::{
 use crate::end::note;
 
 const UNUSABLE: &str = "the proxy address cannot be used";
+const HTTP_PORT: u32 = 80;
 
 pub struct Proxy {
-  /// The host and port WebKit names when this proxy asks for a login.
+  /// The host WebKit names when this proxy asks for a login, and the port.
   asks_as: (String, u32),
   /// The login of an HTTP proxy; a SOCKS5 proxy never asks, so its login is part of the URI.
   login: Option<(String, Secret)>,
@@ -50,9 +51,10 @@ impl Proxy {
   /// Answers the proxy's request for a login. `false` when there is none to give or the proxy refused it before: the
   /// request is then cancelled, so a wrong password is sent once.
   pub fn authenticate(&self, request: &AuthenticationRequest) -> bool {
-    let asked_by = (request.host().unwrap_or_default().to_string(), request.port());
+    let host = request.host().unwrap_or_default();
+    let asked = asked_by(&self.asks_as, &host, request.port());
     match &self.login {
-      Some((username, password)) if !request.is_retry() && !self.refused.get() && asked_by == self.asks_as => {
+      Some((username, password)) if !request.is_retry() && !self.refused.get() && asked => {
         let credential = Credential::new(username, password.expose(), CredentialPersistence::None);
         request.authenticate(Some(&credential));
         true
@@ -96,7 +98,17 @@ fn uri(address: &ProxyAddress, login: Option<&(String, Secret)>) -> Secret {
 fn asks_as(address: &ProxyAddress) -> (String, u32) {
   let host = address.host.trim_matches(['[', ']']);
   let origin = SecurityOrigin::for_uri(&format!("http://{host}:{}", address.port));
-  (origin.host().unwrap_or_default().to_string(), u32::from(origin.port()))
+  origin
+    .host()
+    .map(|host| (host.into(), address.port.into()))
+    .unwrap_or_default()
+}
+
+/// Whether the proxy that `asks_as` is the one a request with this host and port comes from. WebKitGTK gives the
+/// default port as 0 up to 2.54.5, and as 80 since.
+fn asked_by(asks_as: &(String, u32), host: &str, port: u32) -> bool {
+  let port = if port == 0 && !host.is_empty() { HTTP_PORT } else { port };
+  (asks_as.0.as_str(), asks_as.1) == (host, port)
 }
 
 #[cfg(test)]
@@ -124,6 +136,28 @@ mod tests {
       uri_of("socks5://127.0.0.1:1080", "jdoe", ""),
       "socks5://jdoe:@127.0.0.1:1080"
     );
+  }
+
+  #[test]
+  fn only_the_proxy_itself_asks_for_its_login() {
+    let host = "proxy.example.com";
+    let proxy = |port| (host.to_owned(), port);
+    assert!(asked_by(&proxy(80), host, 0) && asked_by(&proxy(80), host, 80));
+    assert!(asked_by(&proxy(3128), host, 3128));
+    assert!(asked_by(&Default::default(), "", 0));
+    for (asks_as, asked, port) in [
+      (proxy(80), host, 3128),
+      (proxy(80), "idp.example.com", 80),
+      (proxy(80), "idp.example.com", 0),
+      (proxy(80), "", 0),
+      (proxy(3128), host, 0),
+      (proxy(3128), host, 80),
+      (proxy(3128), "idp.example.com", 3128),
+      (Default::default(), host, 0),
+      (Default::default(), "", 80),
+    ] {
+      assert!(!asked_by(&asks_as, asked, port), "{asks_as:?} {asked:?} {port}");
+    }
   }
 
   /// What GLib reads back from the URI is the login byte for byte.
