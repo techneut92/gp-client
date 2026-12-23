@@ -10,8 +10,6 @@ use gp_protocol::{
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use zbus::message::{Header, Message};
-use zbus::names::{ErrorName, OwnedErrorName};
 
 use crate::json::{self, Context};
 use crate::pattern::{Check, check};
@@ -276,7 +274,7 @@ pub(crate) enum Outcome {
   Ok(Value),
   /// `body` is the reply without `error`: its `message` or `failure`, templates unresolved.
   Err {
-    name: OwnedErrorName,
+    name: String,
     body: Value,
   },
 }
@@ -305,36 +303,20 @@ impl Outcome {
 /// A D-Bus error with any name, as a scenario's `reply` gives it.
 #[derive(Debug, Clone)]
 pub(crate) struct MockError {
-  pub name: OwnedErrorName,
+  pub name: String,
   pub message: String,
 }
 
 impl MockError {
   pub(crate) fn of(interface: Interface, short: &str, message: impl Into<String>) -> Self {
-    let name = OwnedErrorName::try_from(interface.error_name(short))
-      .unwrap_or_else(|_| ErrorName::from_static_str_unchecked("org.freedesktop.DBus.Error.Failed").into());
     Self {
-      name,
+      name: interface.error_name(short),
       message: message.into(),
     }
   }
 
   pub(crate) fn failed(message: impl Into<String>) -> Self {
     Self::of(Interface::V5, "Failed", message)
-  }
-}
-
-impl zbus::DBusError for MockError {
-  fn create_reply(&self, call: &Header<'_>) -> zbus::Result<Message> {
-    Message::error(call, self.name.as_ref()).build(&(self.message.as_str(),))
-  }
-
-  fn name(&self) -> ErrorName<'_> {
-    self.name.as_ref()
-  }
-
-  fn description(&self) -> Option<&str> {
-    Some(&self.message)
   }
 }
 
@@ -722,7 +704,7 @@ fn error_outcome(interface: Interface, object: &Map<String, Value>) -> Result<Ou
   } else {
     interface.error_name(short)
   };
-  let name = OwnedErrorName::try_from(full.clone()).map_err(|err| format!("`{full}` is no error name: {err}"))?;
+  zbus::names::ErrorName::try_from(full.as_str()).map_err(|err| format!("`{full}` is no error name: {err}"))?;
   if object.contains_key("message") && object.contains_key("failure") {
     return Err("an error reply has a `message` or a `failure`, not both".to_owned());
   }
@@ -735,7 +717,7 @@ fn error_outcome(interface: Interface, object: &Map<String, Value>) -> Result<Ou
     .map(|(key, value)| (key.clone(), value.clone()))
     .collect();
   Ok(Outcome::Err {
-    name,
+    name: full,
     body: Value::Object(body),
   })
 }

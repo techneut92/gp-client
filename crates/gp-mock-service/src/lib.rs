@@ -14,7 +14,7 @@ mod service;
 pub use blackhole::Blackhole;
 pub use record::{Event, Record};
 pub use scenario::{LoadError, Scenario};
-pub use service::{Bus, Mock, Sink};
+pub use service::{Bus, Mock, Sink, StartError};
 
 pub const BUS_NAME: &str = "io.github.techneut92.GPService";
 pub const OBJECT_PATH: &str = "/io/github/techneut92/GPService";
