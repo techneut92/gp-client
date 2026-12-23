@@ -94,10 +94,12 @@ pub(super) fn moves() -> usize {
   MOVES.with(std::cell::Cell::get)
 }
 
-/// `.brand`: the shield mark and "GP Client", the second word in the soft accent.
+/// `.brand`: the shield mark and "GP Client", the second word in the soft accent. The margin keeps it clear
+/// of a state that fills the rest of the header.
 pub fn brand(first: impl Into<SharedString>, second: impl Into<SharedString>) -> Div {
   div()
     .flex_none()
+    .mr(px(10.))
     .flex()
     .items_center()
     .gap(px(10.))

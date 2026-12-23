@@ -1273,18 +1273,20 @@ fn a_long_state_leaves_the_window_buttons_in_the_header(cx: &mut TestAppContext)
     |_, _| (),
     |_, _, _| {
       Header::new()
-        .left(header::brand("GP", "Client"))
-        .child(StatusPill::new(
+        .left(header::brand("GP", "Client").debug_selector(|| "brand".into()))
+        .child(div().min_w_0().debug_selector(|| "state".into()).child(StatusPill::new(
           "A state that takes more words than there is room for",
           crate::theme::tokens::GREEN,
           true,
-        ))
+        )))
         .child(WindowButton::new("close", Icon::Close, 14., 2., "Close"))
         .into_any_element()
     },
   );
   let close = bounds(&mut vcx, "button-close");
   assert_eq!((close.size.width, close.right()), (px(30.), px(292.)));
+  let (brand, state) = (bounds(&mut vcx, "brand"), bounds(&mut vcx, "state"));
+  assert_eq!(state.left() - brand.right(), px(10.));
 }
 
 #[gpui_kit::test]

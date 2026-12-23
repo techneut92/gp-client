@@ -33,7 +33,8 @@ versions **independently** of the backend (which the GUI updates from
 ### Fixed
 
 - **The close button stays in the main window.** In Dutch and Frisian the text
-  "Disconnecting" in the header is so long that it pushed the button out.
+  "Disconnecting" in the header is so long that it pushed the button out. It is
+  cut now, and stays clear of the name of the app.
 
 ## [2.1.0] - 2026-12-24
 
