@@ -151,7 +151,7 @@ fn proxy(identity: &IdentitySummary) -> &'static str {
 fn tunnel_options(identity: &IdentitySummary) -> String {
   let rekey = match identity.tunnel_rekey {
     None => "default".into(),
-    Some(TunnelRekey::Gateway) => "openconnect".into(),
+    Some(TunnelRekey::Gateway) => "gateway".into(),
     Some(TunnelRekey::Lifetime) => "lifetime".into(),
     Some(TunnelRekey::Off) => "off".into(),
     Some(TunnelRekey::Seconds(seconds)) => format!("every {seconds} s"),
@@ -445,7 +445,7 @@ mod tests {
       (
         Some(TunnelEngine::Openconnect),
         Some(TunnelRekey::Gateway),
-        "openconnect, rekey openconnect",
+        "openconnect, rekey gateway",
       ),
       (None, Some(TunnelRekey::Lifetime), "default, rekey lifetime"),
       (None, Some(TunnelRekey::Off), "default, rekey off"),

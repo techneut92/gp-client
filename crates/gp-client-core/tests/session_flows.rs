@@ -883,7 +883,7 @@ fn tunnel_engine_option() {
     );
     s.disconnect_and_wait().await;
 
-    s.save(engine(EngineSetting::Openconnect, RekeySetting::Off)).await;
+    s.save(engine(EngineSetting::Openconnect, RekeySetting::Gateway)).await;
     let connected = s.connect_and_wait().await.connected.unwrap();
     assert_eq!(connected.engine, Some(TunnelEngine::Openconnect));
     s.disconnect_and_wait().await;

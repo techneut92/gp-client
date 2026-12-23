@@ -334,7 +334,7 @@ impl Pick {
         .map(|policy| {
           let label = match policy {
             RekeySetting::Default => i18n::settings_engine_default(),
-            RekeySetting::Openconnect => i18n::settings_rekey_openconnect(),
+            RekeySetting::Gateway => i18n::settings_rekey_gateway(),
             RekeySetting::Lifetime => i18n::settings_rekey_lifetime(),
             RekeySetting::Minutes => i18n::settings_rekey_minutes(),
             RekeySetting::Off => i18n::settings_rekey_off(),

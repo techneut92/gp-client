@@ -696,6 +696,25 @@ fn a_hidden_engine_choice_survives_a_save(cx: &mut TestAppContext) {
   );
 }
 
+/// The former name of a policy, which no release stored, is an unknown value: it means the default and
+/// goes only when the user chooses another.
+#[gpui_kit::test]
+fn an_unknown_rekey_policy_reads_as_the_default_and_survives_a_save(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-engine"), cx);
+  h.backend(&[features::TUNNEL_ENGINE]);
+  h.update(|e| e.draft.as_mut().expect("a form").rekey_policy = "openconnect".into());
+  let draft = h.draft();
+  assert_eq!(draft.rekey_policy(), RekeySetting::Default);
+  assert_eq!(draft.tunnel_options().rekey, None);
+  h.type_into(Text::Mtu, "1");
+  h.keys("ctrl-a");
+  h.type_into(Text::Mtu, "1400");
+  h.click("button-editor-save");
+  let save = h.next("save_identity");
+  let (_, identity) = save.saved().expect("an identity");
+  assert_eq!((identity.mtu, identity.rekey_policy.as_str()), (1400, "openconnect"));
+}
+
 #[gpui_kit::test]
 fn the_proxy_takes_a_login_once_it_is_filled_in(cx: &mut TestAppContext) {
   const LOGIN: [&str; 2] = ["editor-proxy-username", "editor-proxy-password"];

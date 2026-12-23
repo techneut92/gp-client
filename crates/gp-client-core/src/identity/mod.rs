@@ -64,7 +64,7 @@ pub struct Identity {
   /// `"default"`, `"native"` or `"openconnect"`; see [`Identity::tunnel_engine`].
   #[serde(skip_serializing_if = "is_default_choice")]
   pub tunnel_engine: String,
-  /// `"default"`, `"openconnect"`, `"lifetime"`, `"minutes"` or `"off"`; see [`Identity::rekey_policy`].
+  /// `"default"`, `"gateway"`, `"lifetime"`, `"minutes"` or `"off"`; see [`Identity::rekey_policy`].
   #[serde(skip_serializing_if = "is_default_choice")]
   pub rekey_policy: String,
   /// Used by `"minutes"` only.
@@ -352,7 +352,8 @@ impl EngineSetting {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RekeySetting {
   Default,
-  Openconnect,
+  /// At the interval the gateway gives.
+  Gateway,
   Lifetime,
   /// Every [`Identity::rekey_minutes`].
   Minutes,
@@ -360,18 +361,12 @@ pub enum RekeySetting {
 }
 
 impl RekeySetting {
-  pub const ALL: [Self; 5] = [
-    Self::Default,
-    Self::Openconnect,
-    Self::Lifetime,
-    Self::Minutes,
-    Self::Off,
-  ];
+  pub const ALL: [Self; 5] = [Self::Default, Self::Gateway, Self::Lifetime, Self::Minutes, Self::Off];
 
   pub fn as_str(self) -> &'static str {
     match self {
       Self::Default => DEFAULT_CHOICE,
-      Self::Openconnect => "openconnect",
+      Self::Gateway => "gateway",
       Self::Lifetime => "lifetime",
       Self::Minutes => "minutes",
       Self::Off => "off",
@@ -561,7 +556,7 @@ impl Identity {
       },
       rekey: match self.rekey_policy() {
         RekeySetting::Default => None,
-        RekeySetting::Openconnect => Some(TunnelRekey::Gateway),
+        RekeySetting::Gateway => Some(TunnelRekey::Gateway),
         RekeySetting::Lifetime => Some(TunnelRekey::Lifetime),
         RekeySetting::Minutes => Some(TunnelRekey::Seconds(self.rekey_minutes.saturating_mul(60))),
         RekeySetting::Off => Some(TunnelRekey::Off),
@@ -820,11 +815,7 @@ mod tests {
     }
     let policies = [
       (RekeySetting::Default, None, Value::Null),
-      (
-        RekeySetting::Openconnect,
-        Some("openconnect"),
-        serde_json::json!("gateway"),
-      ),
+      (RekeySetting::Gateway, Some("gateway"), serde_json::json!("gateway")),
       (RekeySetting::Lifetime, Some("lifetime"), serde_json::json!("lifetime")),
       (
         RekeySetting::Minutes,
