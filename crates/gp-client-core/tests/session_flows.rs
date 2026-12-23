@@ -975,6 +975,112 @@ fn a_proxy_goes_with_the_probe_the_connect_and_the_sign_in() {
   );
 }
 
+/// `member`, called with a request that has these fields.
+fn expect_request(member: &str, request: Value) -> String {
+  json!({"expect": format!("GPService2.{member}"), "args": {"request": request}}).to_string()
+}
+
+/// A saved sign-in skips the probe, so its connect is the first call that could go past the proxy.
+#[test]
+fn a_saved_sign_in_never_connects_past_the_proxy() {
+  isolated("a_saved_sign_in_never_connects_past_the_proxy", None, || async {
+    let address = "http://proxy.example.com:3128";
+    let target =
+      json!({"server": PORTAL, "proxy": {"url": address, "username": PROXY_USER, "password": PROXY_PASSWORD}});
+    let scenario = [
+      json!({"property": "Features", "value": ["proxy"]}).to_string(),
+      expect_request("Probe", json!({"target": target})),
+      password_prompt(),
+      expect_request("ConnectAuth", json!({"target": target, "rememberSignIn": true})),
+      reply(json!(1), 0),
+      emit(1, connected_state(session_info(), "issued")),
+      expect("TakeIssuedSignIn"),
+      reply(
+        json!({"server": PORTAL, "username": "alice", "hostId": "host-id-0001",
+          "lastGateway": {"name": "EU-West", "address": "gw1.example.com"}, "userAuthCookie": "cookie-ABCDEF"}),
+        0,
+      ),
+      user_disconnect(1),
+      expect_request(
+        "ConnectAuth",
+        json!({"target": target, "credential": {"kind": "savedSignIn", "signIn": {"hostId": "host-id-0001"}}}),
+      ),
+      reply(json!(2), 0),
+      emit(2, connected_state(session_info(), "saved")),
+      user_disconnect(2),
+      json!({"property": "Features", "value": ["tunnelEngine"]}).to_string(),
+    ];
+    let mut s = Session::start_text(&scenario.join("\n")).await;
+    let mut remember = proxied(AuthMethod::Password, address, PROXY_USER, PROXY_PASSWORD);
+    remember.remember_sign_in = true;
+    s.save(remember).await;
+    s.connect_and_wait().await;
+    s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
+    s.disconnect_and_wait().await;
+
+    let reused = s.connect_and_wait().await;
+    assert_eq!(reused.connected.unwrap().sign_in, SignInUse::Saved);
+    s.disconnect_and_wait().await;
+
+    let replaced = s.mock().wait_for(WAIT, |r| r.event == Event::Finished).await;
+    assert!(replaced.is_some(), "the backend kept the feature");
+    s.core.connect(NAME);
+    let refusal = ProxyRefusal::Backend;
+    s.until("a refused proxy", |c| {
+      c.phase == Phase::Idle && c.proxy_refused == Some(refusal)
+    })
+    .await;
+    s.notice("a refused proxy", |n| *n == Notice::ProxyRefused(refusal))
+      .await;
+    assert!(s.stored().await.saved_sign_in.is_some());
+    assert_eq!((s.calls("Probe").len(), s.calls("ConnectAuth").len()), (1, 2));
+    s.finish().await;
+  });
+}
+
+/// The gateway asks for a sign-in of its own, which is a launch apart from the portal's.
+#[test]
+fn a_gateway_sign_in_goes_through_the_proxy() {
+  isolated(
+    "a_gateway_sign_in_goes_through_the_proxy",
+    Some("success.jsonl"),
+    || async {
+      let address = "http://proxy.example.com:3128";
+      let gateway = json!({"name": "EU-West", "address": "gw1.example.com"});
+      let scenario = [
+        json!({"property": "Features", "value": ["proxy"]}).to_string(),
+        password_connect(1, 0),
+        emit(
+          1,
+          json!({"kind": "authRequired", "promptId": 1, "portal": PORTAL, "gateway": gateway, "promptKind": "saml",
+            "rejected": false}),
+        ),
+        expect("PromptDetails"),
+        reply(
+          json!({"kind": "saml", "samlRequest": "https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL",
+            "samlMethod": "REDIRECT", "supportsBrowser": false}),
+          0,
+        ),
+        expect("Answer"),
+        emit(1, connected_state(session_info(), "interactive")),
+        user_disconnect(1),
+      ];
+      let mut s = Session::start_text(&scenario.join("\n")).await;
+      s.save(proxied(AuthMethod::Password, address, PROXY_USER, PROXY_PASSWORD))
+        .await;
+      s.connect_and_wait().await;
+      let starts = sso_starts();
+      assert_eq!(starts.len(), 1);
+      let launch = request(&starts[0]);
+      assert_eq!(launch["gateway"], true);
+      let wanted = json!({"url": address, "username": PROXY_USER, "password": PROXY_PASSWORD});
+      assert_eq!(launch["proxy"], wanted);
+      s.disconnect_and_wait().await;
+      s.finish().await;
+    },
+  );
+}
+
 /// Waits for the end of an attempt whose proxy was refused, and checks that it notifies as such.
 async fn proxy_refused(s: &mut Session, refusal: ProxyRefusal, count: usize) {
   let ended = s

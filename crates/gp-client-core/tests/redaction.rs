@@ -59,7 +59,8 @@ fn debug_never_shows_a_secret() {
     "clientCertificate": {"kind": "pkcs11", "uri": "pkcs11:manufacturer=piv_II;id=%01;type=cert", "pin": "S3cr3t-PIN-4711"},
     "ignoreTlsErrors": false,
     "profile": {"os": "linux", "osVersion": null, "userAgent": null, "clientVersion": null},
-    "sso": "embedded"
+    "sso": "embedded",
+    "proxy": {"url": "http://proxy.example.com:3128", "username": "alice", "password": PROXY_PASSWORD}
   });
   let tunnel = serde_json::to_value(identity.tunnel_options()).unwrap();
   let credentials = [
