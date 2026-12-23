@@ -112,12 +112,9 @@ impl PinStore for NoPins {
   fn clear(&self) {}
 }
 
-/// A core as tests start it (design 1.6), with its files and the host's `~/.config` under `root`; the
-/// sign-in helper prints versions. Within a tokio runtime.
-pub(crate) fn build(root: &Path) -> runtime::Started {
-  let helper = root.join("gp-client-sso");
-  write_helper(&helper);
-  let env = Env {
+/// The files of core and the host's `~/.config` under `root`.
+fn env(root: &Path) -> Env {
+  Env {
     config_file: root.join("gp-client/config.json"),
     vault_file: root.join("gp-client/identities.enc"),
     host_config_dir: Some(root.join("host-config")),
@@ -127,12 +124,26 @@ pub(crate) fn build(root: &Path) -> runtime::Started {
     import: None,
     flatpak: false,
     pins: Box::new(NoPins),
-  };
+  }
+}
+
+/// Starts core as the app does, but in `root` and without the keyring and the registry. The tests of the
+/// session need it on Windows, where a process of their own has no profile of its own.
+#[cfg(windows)]
+pub fn start(root: &Path, options: CoreOptions) -> anyhow::Result<CoreHandle> {
+  runtime::Core::start_in(options, env(root))
+}
+
+/// A core as tests start it (design 1.6), in `root`; the sign-in helper prints versions. Within a tokio
+/// runtime.
+pub(crate) fn build(root: &Path) -> runtime::Started {
+  let helper = root.join("gp-client-sso");
+  write_helper(&helper);
   let options = CoreOptions {
     bus: Bus::Session,
     helper,
   };
-  runtime::build(options, env, &tokio::runtime::Handle::current())
+  runtime::build(options, env(root), &tokio::runtime::Handle::current())
 }
 
 /// Windows starts no script by this name, so there the versions stay unknown.

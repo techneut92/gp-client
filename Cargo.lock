@@ -2730,6 +2730,7 @@ dependencies = [
  "dbus-secret-service-keyring-store",
  "directories",
  "futures",
+ "gp-client-core",
  "gp-mock-service",
  "gp-protocol",
  "gp-sso",

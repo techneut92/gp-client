@@ -73,8 +73,12 @@ impl Core {
   /// Loads the config and the vault state, starts core's runtime and tasks, and returns the handle.
   /// Call it before the toolkit starts; the first snapshot is complete when this returns.
   pub fn start(options: CoreOptions) -> anyhow::Result<CoreHandle> {
+    Self::start_in(options, Env::here()?)
+  }
+
+  pub(crate) fn start_in(options: CoreOptions, env: Env) -> anyhow::Result<CoreHandle> {
     let runtime = runtime()?;
-    let started = build(options, Env::here()?, runtime.handle());
+    let started = build(options, env, runtime.handle());
     runtime.spawn(session::handle(Arc::clone(&started.state), started.session));
     runtime.spawn(system::handle(started.state, started.system, started.handle.clone()));
     Ok(started.handle)
