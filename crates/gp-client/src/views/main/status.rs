@@ -863,6 +863,7 @@ mod tests {
       skipped,
       sign_in: SignInUse::Interactive,
       engine: None,
+      advised_engine: None,
     }
   }
 

@@ -2,8 +2,8 @@
     {
         "type": "git",
         "url": "https://github.com/techneut92/gp-protocol",
-        "commit": "69744610e6a212fb9fb4b8c5efbd472efe17926d",
-        "dest": "flatpak-cargo/git/gp-protocol-6974461"
+        "commit": "0a06d37c387aeb1a3c6675ed8f355e51779f7bca",
+        "dest": "flatpak-cargo/git/gp-protocol-0a06d37"
     },
     {
         "type": "archive",
@@ -3414,7 +3414,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/gp-protocol-6974461/.\" \"cargo/vendor/gp-protocol\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/gp-protocol-0a06d37/.\" \"cargo/vendor/gp-protocol\""
         ]
     },
     {
@@ -12375,7 +12375,7 @@
     },
     {
         "type": "inline",
-        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/techneut92/gp-protocol\"]\ngit = \"https://github.com/techneut92/gp-protocol\"\nreplace-with = \"vendored-sources\"\nrev = \"69744610e6a212fb9fb4b8c5efbd472efe17926d\"\n",
+        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/techneut92/gp-protocol\"]\ngit = \"https://github.com/techneut92/gp-protocol\"\nreplace-with = \"vendored-sources\"\nrev = \"0a06d37c387aeb1a3c6675ed8f355e51779f7bca\"\n",
         "dest": "cargo",
         "dest-filename": "config"
     }

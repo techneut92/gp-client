@@ -561,7 +561,7 @@ impl Identity {
       },
       rekey: match self.rekey_policy() {
         RekeySetting::Default => None,
-        RekeySetting::Openconnect => Some(TunnelRekey::Openconnect),
+        RekeySetting::Openconnect => Some(TunnelRekey::Gateway),
         RekeySetting::Lifetime => Some(TunnelRekey::Lifetime),
         RekeySetting::Minutes => Some(TunnelRekey::Seconds(self.rekey_minutes.saturating_mul(60))),
         RekeySetting::Off => Some(TunnelRekey::Off),
@@ -823,7 +823,7 @@ mod tests {
       (
         RekeySetting::Openconnect,
         Some("openconnect"),
-        serde_json::json!("openconnect"),
+        serde_json::json!("gateway"),
       ),
       (RekeySetting::Lifetime, Some("lifetime"), serde_json::json!("lifetime")),
       (
