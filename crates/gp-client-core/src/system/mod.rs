@@ -373,9 +373,10 @@ pub(crate) async fn handle(core: Arc<CoreState>, commands: mpsc::UnboundedReceiv
 /// core on the session bus (design 1.6), and it has no release server: its checks answer
 /// [`UpdateCheckError::Unreachable`] without a connection, so a test run never reaches GitHub or spends
 /// the rate limit the user's own GP Client shares. A test that needs releases serves them on loopback
-/// through [`run`].
+/// through [`run`]. On Windows the installer brings a new version, so nothing is looked up.
 fn release_lookup(bus: Bus) -> Lookup {
   match bus {
+    Bus::System if cfg!(windows) => Lookup::nowhere(),
     Bus::System => Lookup::at(updates::GITHUB_API),
     Bus::Session => Lookup::nowhere(),
   }
@@ -583,16 +584,22 @@ impl System {
   }
 
   async fn diagnostics(&self) -> String {
-    let toolkit = diagnostics::toolkit(&self.core.options.helper).await;
+    let session_type = std::env::var("XDG_SESSION_TYPE").ok();
+    let desktop = if cfg!(windows) {
+      None
+    } else {
+      Some(diagnostics::Desktop {
+        session_type: session_type.as_deref(),
+        name: &self.core.env.current_desktop,
+        toolkit: diagnostics::toolkit(&self.core.options.helper).await,
+      })
+    };
     let app = self.core.app.borrow().clone();
     let conn = self.core.conn.borrow().clone();
-    let session_type = std::env::var("XDG_SESSION_TYPE").ok();
     diagnostics::render(&diagnostics::Facts {
       app: &app,
       conn: &conn,
-      session_type: session_type.as_deref(),
-      desktop: &self.core.env.current_desktop,
-      toolkit,
+      desktop,
     })
   }
 
@@ -864,8 +871,11 @@ mod tests {
       report.starts_with(&format!("GP Client {APP_VERSION} (native package, dnf)\n")),
       "{report}"
     );
-    #[cfg(unix)]
-    assert!(report.contains("WebKitGTK: 2.54.1; GTK: 4.24.1"), "{report}");
+    assert_eq!(
+      report.contains("WebKitGTK: 2.54.1; GTK: 4.24.1"),
+      !cfg!(windows),
+      "{report}"
+    );
     assert!(core.app().borrow().updates.checking, "the lookup still waits");
     assert!(begun.elapsed() < timeout, "something waited for the release server");
 
@@ -888,8 +898,12 @@ mod tests {
   #[tokio::test]
   async fn a_test_core_never_looks_releases_up_on_github() {
     let github = release_lookup(Bus::System);
-    assert_eq!(github.api.as_deref(), Some(updates::GITHUB_API));
-    assert!(github.public);
+    if cfg!(windows) {
+      assert_eq!(github.api, None);
+    } else {
+      assert_eq!(github.api.as_deref(), Some(updates::GITHUB_API));
+      assert!(github.public);
+    }
     assert_eq!(release_lookup(Bus::Session).api, None);
 
     let root = tempfile::tempdir().unwrap();

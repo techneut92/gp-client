@@ -20,10 +20,11 @@ versions **independently** of the backend (which the GUI updates from
   sign-in window. The tray and the notifications are those of Windows. A second
   start shows the window of the first, the remembered PIN is kept in the
   Credential Manager, and GP Client starts at sign-in through the `Run` key of
-  the user. For a look at every screen without a service there is a program
-  with false data, `demo`, for developers. A release build has no console
-  window and writes its log to
-  `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`.
+  the user. Every identity reports this Windows to the gateway, also one that
+  was made on Linux, and the diagnostics leave out what only Linux has. For a
+  look at every screen without a service there is a program with false data,
+  `demo`, for developers. A release build has no console window and writes its
+  log to `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`.
 
 ### Fixed
 

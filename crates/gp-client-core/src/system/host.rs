@@ -27,6 +27,10 @@ pub(crate) trait Host: Send + Sync {
   /// `/.flatpak-info`; `None` outside the Flatpak.
   fn flatpak_info(&self) -> Option<String>;
   fn exe(&self) -> Option<PathBuf>;
+  /// The name of the system where no probe is needed to read it.
+  fn os_name(&self) -> Option<String> {
+    None
+  }
   /// Runs `argv` on the host with `input` on its stdin, else none, and waits for it. Blocking.
   fn run(&self, argv: &[String], input: Option<&str>) -> io::Result<Output>;
   /// Starts `argv` on the host without waiting.
@@ -72,6 +76,11 @@ impl Host for RealHost {
 
   fn exe(&self) -> Option<PathBuf> {
     std::env::current_exe().ok()
+  }
+
+  #[cfg(windows)]
+  fn os_name(&self) -> Option<String> {
+    crate::edition::name()
   }
 
   fn run(&self, argv: &[String], input: Option<&str>) -> io::Result<Output> {
@@ -140,6 +149,12 @@ impl Default for Detected {
 /// Blocking: one host command, and one more for where this app came from: inside the Flatpak its
 /// origin, and for a native package on a host where a repository carries GP Client, that repository.
 pub(crate) fn detect(host: &dyn Host) -> Detected {
+  if let Some(name) = host.os_name() {
+    return Detected {
+      os_name: Some(name),
+      ..Detected::default()
+    };
+  }
   let probe = host.run(&[SHELL.to_owned(), String::from("-c"), PROBE.to_owned()], None);
   let release = match probe {
     Ok(output) if output.status.success() => parse_os_release(&String::from_utf8_lossy(&output.stdout)),

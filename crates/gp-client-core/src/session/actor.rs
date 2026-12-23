@@ -36,6 +36,12 @@ const QUIT_CAP: Duration = Duration::from_secs(3);
 /// The longest sleep before the session warning looks at the wall clock again: tokio's clock stops
 /// during suspend.
 const WARNING_RECHECK: Duration = Duration::from_secs(30);
+/// The detail of a command that finds no backend, which the footer log shows.
+const NO_BACKEND: &str = if cfg!(windows) {
+  "no connection to the backend"
+} else {
+  "no D-Bus connection to the backend"
+};
 
 fn now_secs() -> u64 {
   SystemTime::now()
@@ -672,7 +678,7 @@ impl Actor {
     self.ended = None;
     self.proxy_refused = None;
     let refused = match (&self.backend, self.gate, identity) {
-      (None, ..) => Err(internal("no D-Bus connection to the backend")),
+      (None, ..) => Err(internal(NO_BACKEND)),
       (_, Some(BackendGate::Ok), Ok(identity)) => Ok(identity),
       (_, Some(BackendGate::Ok), Err(e)) => Err(internal(format!("identity not read: {e:?}"))),
       (_, gate, _) => Err(internal(format!("backend not usable: {gate:?}"))),
@@ -1528,10 +1534,7 @@ impl Actor {
   // ---- VPNC scripts, editor probe
 
   async fn vpnc_scripts(&mut self) -> Result<Vec<String>, Failure> {
-    let backend = self
-      .backend
-      .clone()
-      .ok_or_else(|| internal("no D-Bus connection to the backend"))?;
+    let backend = self.backend.clone().ok_or_else(|| internal(NO_BACKEND))?;
     let scripts = backend.vpnc_scripts().await.map_err(CallError::into_failure)?;
     self.core.set_allowed_vpnc_scripts(Some(scripts.clone())).await;
     Ok(scripts)
@@ -1567,7 +1570,7 @@ impl Actor {
 
   fn editor_probe(&self, form: ProbeForm, reply: oneshot::Sender<ProbeOutcome>) {
     let Some(backend) = self.backend.clone() else {
-      let _ = reply.send(ProbeOutcome::Failed(internal("no D-Bus connection to the backend")));
+      let _ = reply.send(ProbeOutcome::Failed(internal(NO_BACKEND)));
       return;
     };
     tokio::spawn(async move {

@@ -23,46 +23,64 @@ pub(crate) struct Toolkit {
 pub(crate) struct Facts<'a> {
   pub app: &'a AppSnapshot,
   pub conn: &'a ConnSnapshot,
+  /// `None` on Windows, which has none of it.
+  pub desktop: Option<Desktop<'a>>,
+}
+
+/// The parts of a Linux desktop that the app and its sign-in window depend on.
+pub(crate) struct Desktop<'a> {
   /// `XDG_SESSION_TYPE`.
   pub session_type: Option<&'a str>,
-  pub desktop: &'a str,
+  /// `XDG_CURRENT_DESKTOP`.
+  pub name: &'a str,
   pub toolkit: Toolkit,
 }
 
 pub(crate) fn render(facts: &Facts<'_>) -> String {
   let (app, conn) = (facts.app, facts.conn);
   let system = &app.system;
+  let desktop = facts.desktop.as_ref();
   let or_unknown = |value: Option<&str>| value.filter(|v| !v.is_empty()).unwrap_or(UNKNOWN).to_owned();
+  let helper = system
+    .sso_helper_exit
+    .map_or_else(|| "none".into(), |code| code.to_string());
   let lines = [
-    format!("GP Client {APP_VERSION} ({})", running(system)),
-    format!("OS: {}", or_unknown(system.os_name.as_deref())),
-    format!(
-      "Session: {}, {}",
-      or_unknown(facts.session_type),
-      or_unknown(Some(facts.desktop))
-    ),
-    format!("Backend: {}", backend(system)),
-    format!("State: {}", state(conn)),
-    format!(
+    Some(format!("GP Client {APP_VERSION} ({})", running(system))),
+    Some(format!("OS: {}", or_unknown(system.os_name.as_deref()))),
+    desktop.map(|desktop| {
+      format!(
+        "Session: {}, {}",
+        or_unknown(desktop.session_type),
+        or_unknown(Some(desktop.name))
+      )
+    }),
+    Some(format!("Backend: {}", backend(system))),
+    Some(format!("State: {}", state(conn))),
+    Some(format!(
       "Tunnel options: {}",
       identity(app, conn).map_or_else(|| UNKNOWN.into(), tunnel_options)
-    ),
-    format!("Proxy: {}", identity(app, conn).map_or(UNKNOWN, proxy)),
-    format!("Last failure: {}", last_failure(conn).unwrap_or_else(|| "none".into())),
-    format!(
-      "SSO graphics: {}; helper last exit: {}",
-      app.config.sso_graphics.as_str(),
-      system
-        .sso_helper_exit
-        .map_or_else(|| "none".into(), |code| code.to_string())
-    ),
-    format!(
-      "WebKitGTK: {}; GTK: {}",
-      or_unknown(facts.toolkit.webkit.as_deref()),
-      or_unknown(facts.toolkit.gtk.as_deref())
-    ),
+    )),
+    Some(format!("Proxy: {}", identity(app, conn).map_or(UNKNOWN, proxy))),
+    Some(format!(
+      "Last failure: {}",
+      last_failure(conn).unwrap_or_else(|| "none".into())
+    )),
+    Some(match desktop {
+      Some(_) => format!(
+        "SSO graphics: {}; helper last exit: {helper}",
+        app.config.sso_graphics.as_str()
+      ),
+      None => format!("SSO helper last exit: {helper}"),
+    }),
+    desktop.map(|desktop| {
+      format!(
+        "WebKitGTK: {}; GTK: {}",
+        or_unknown(desktop.toolkit.webkit.as_deref()),
+        or_unknown(desktop.toolkit.gtk.as_deref())
+      )
+    }),
   ];
-  lines.map(|line| line + "\n").concat()
+  lines.into_iter().flatten().map(|line| line + "\n").collect()
 }
 
 fn running(system: &SystemInfo) -> String {
@@ -379,12 +397,14 @@ mod tests {
     render(&Facts {
       app,
       conn,
-      session_type: Some("wayland"),
-      desktop: "COSMIC",
-      toolkit: Toolkit {
-        webkit: Some("2.54.1".into()),
-        gtk: Some("4.24.1".into()),
-      },
+      desktop: Some(Desktop {
+        session_type: Some("wayland"),
+        name: "COSMIC",
+        toolkit: Toolkit {
+          webkit: Some("2.54.1".into()),
+          gtk: Some("4.24.1".into()),
+        },
+      }),
     })
   }
 
@@ -409,6 +429,22 @@ mod tests {
     for canary in CANARIES {
       assert!(!report.contains(canary), "{canary} leaked:\n{report}");
     }
+  }
+
+  #[test]
+  fn a_system_without_that_desktop_gets_no_lines_about_it() {
+    let (app, conn) = (app(), conn());
+    let whole = report(&app, &conn);
+    let report = render(&Facts {
+      app: &app,
+      conn: &conn,
+      desktop: None,
+    });
+    for part in ["Session", "wayland", "SSO graphics", "WebKitGTK", "GTK"] {
+      assert!(whole.contains(part) && !report.contains(part), "{part}:\n{report}");
+    }
+    assert!(report.ends_with("\nSSO helper last exit: 0\n"), "{report}");
+    assert_eq!(report.lines().count(), whole.lines().count() - 2);
   }
 
   #[test]
@@ -527,9 +563,11 @@ mod tests {
       render(&Facts {
         app,
         conn,
-        session_type: None,
-        desktop: "",
-        toolkit: Toolkit::default(),
+        desktop: Some(Desktop {
+          session_type: None,
+          name: "",
+          toolkit: Toolkit::default(),
+        }),
       })
     };
     let report = lines(&app, &conn);

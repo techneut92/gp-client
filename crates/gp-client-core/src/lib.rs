@@ -16,6 +16,9 @@ pub mod vault;
 #[cfg_attr(windows, path = "windows/autostart.rs")]
 mod autostart;
 mod backend;
+#[cfg(windows)]
+#[path = "windows/edition.rs"]
+mod edition;
 mod handle;
 mod import;
 mod keyring;

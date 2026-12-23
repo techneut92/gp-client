@@ -450,9 +450,11 @@ impl Identity {
     .to_owned();
   }
 
+  /// The engine to ask for. Windows has no openconnect, so an identity that names it gets the default there.
   pub fn tunnel_engine(&self) -> EngineSetting {
     let known = EngineSetting::ALL
       .into_iter()
+      .filter(|e| !cfg!(windows) || *e != EngineSetting::Openconnect)
       .find(|e| e.as_str() == self.tunnel_engine);
     known.unwrap_or(EngineSetting::Default)
   }
@@ -469,6 +471,11 @@ impl Identity {
 
   pub fn browser_sign_in(&self) -> bool {
     self.auth_view == AUTH_VIEW_BROWSER
+  }
+
+  /// The script that sets up the network. Empty on Windows, where the service does that itself.
+  pub fn script(&self) -> &str {
+    if cfg!(windows) { "" } else { &self.vpnc_script }
   }
 
   /// The stored smart-card certificate as a PKCS#11 URI without PIN or module.
@@ -489,6 +496,7 @@ impl Identity {
   pub fn summary(&self, allowed_vpnc_scripts: Option<&[String]>) -> IdentitySummary {
     let method = self.auth_method();
     let tunnel = self.tunnel_options();
+    let script = self.script();
     IdentitySummary {
       name: self.name.clone(),
       portal: self.portal.clone(),
@@ -506,7 +514,7 @@ impl Identity {
         cert_manufacturer: self.cert_manufacturer.clone(),
       }),
       vpnc_script_rejected: allowed_vpnc_scripts
-        .is_some_and(|allowed| !self.vpnc_script.is_empty() && !allowed.contains(&self.vpnc_script)),
+        .is_some_and(|allowed| !script.is_empty() && !allowed.iter().any(|a| a == script)),
       tunnel_engine: tunnel.engine,
       tunnel_rekey: tunnel.rekey,
       proxy: self.proxy_kind(),
@@ -549,7 +557,7 @@ impl Identity {
       no_dtls: self.no_dtls,
       no_xmlpost: self.no_xmlpost,
       local_hostname: non_empty(&self.local_hostname),
-      vpnc_script: non_empty(&self.vpnc_script),
+      vpnc_script: non_empty(self.script()),
       dns_domains: self.dns_domains.clone(),
       hip: self.hip,
       gateway_ip: self.gateway_ip(),
@@ -569,10 +577,12 @@ impl Identity {
     }
   }
 
-  /// The reported client; an empty User-Agent means the default (M14).
+  /// The reported client; an empty User-Agent means the default (M14). On Windows the system is always
+  /// Windows, also for an identity that was made elsewhere.
   pub fn client_profile(&self) -> ClientProfile {
     ClientProfile {
       os: match self.os.as_str() {
+        _ if cfg!(windows) => ClientOs::Windows,
         "Windows" => ClientOs::Windows,
         "Mac" => ClientOs::Mac,
         _ => ClientOs::Linux,
@@ -787,7 +797,7 @@ mod tests {
       for engine in EngineSetting::ALL {
         identity.rekey_policy = policy.as_str().into();
         identity.tunnel_engine = engine.as_str().into();
-        let counts = policy == RekeySetting::Minutes && engine != EngineSetting::Openconnect;
+        let counts = policy == RekeySetting::Minutes && (cfg!(windows) || engine != EngineSetting::Openconnect);
         assert_eq!(identity.uses_rekey_minutes(), counts, "{policy:?} {engine:?}");
         let errors: &[NumericField] = if counts { &[NumericField::RekeyMinutes] } else { &[] };
         assert_eq!(identity.numeric_errors(), errors, "{policy:?} {engine:?}");
@@ -813,6 +823,10 @@ mod tests {
       );
       let read: Identity = serde_json::from_value(written).unwrap();
       assert_eq!(read, identity);
+      let (setting, wire) = match setting {
+        EngineSetting::Openconnect if cfg!(windows) => (EngineSetting::Default, None),
+        _ => (setting, wire),
+      };
       assert_eq!(read.tunnel_engine(), setting);
       let tunnel = serde_json::to_value(read.tunnel_options()).unwrap();
       assert_eq!(tunnel["engine"], serde_json::json!(wire));
@@ -879,7 +893,7 @@ mod tests {
       for (address, has_proxy) in [("http://proxy.example.com:3128", true), ("  ", false)] {
         let mut identity = proxied(address, "", "");
         identity.tunnel_engine = engine.as_str().into();
-        let refuses = has_proxy && engine == EngineSetting::Openconnect;
+        let refuses = has_proxy && engine == EngineSetting::Openconnect && !cfg!(windows);
         assert_eq!(identity.engine_refuses_proxy(), refuses, "{engine:?} {address:?}");
       }
     }
@@ -927,6 +941,27 @@ mod tests {
     assert_eq!(identity.tunnel_options().vpnc_script, None);
   }
 
+  #[cfg(windows)]
+  #[test]
+  fn an_identity_of_another_system_reports_windows_and_sends_no_part_of_that_system() {
+    for os in ["Linux", "Mac", ""] {
+      let identity = Identity {
+        os: os.into(),
+        vpnc_script: "/etc/vpnc/vpnc-script".into(),
+        tunnel_engine: "openconnect".into(),
+        rekey_policy: "minutes".into(),
+        ..proxied("http://proxy.example.com:3128", "", "")
+      };
+      let profile = identity.client_profile();
+      assert_eq!((profile.os, profile.os_version), (ClientOs::Windows, None), "{os:?}");
+      let tunnel = identity.tunnel_options();
+      assert_eq!((tunnel.vpnc_script, tunnel.engine), (None, None));
+      assert_eq!(tunnel.rekey, Some(TunnelRekey::Seconds(3600)));
+      assert!(!identity.summary(Some(&[])).vpnc_script_rejected);
+      assert!(!identity.engine_refuses_proxy());
+    }
+  }
+
   #[test]
   fn summary_reads_chips_and_the_script_flag() {
     let identity = Identity {
@@ -942,7 +977,7 @@ mod tests {
     assert_eq!(summary.auth_method, AuthMethod::SmartCard);
     assert_eq!(summary.cert_file_name.as_deref(), Some("me.pem"));
     assert_eq!(summary.smart_card.unwrap().cert_id, "03");
-    assert!(summary.vpnc_script_rejected);
+    assert_eq!(summary.vpnc_script_rejected, !cfg!(windows));
     assert!(!identity.summary(None).vpnc_script_rejected);
   }
 
