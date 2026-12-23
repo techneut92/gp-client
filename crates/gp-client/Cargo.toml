@@ -16,11 +16,17 @@ capture = [
   "dep:serde_json",
   "dep:toml",
 ]
+demo = ["capture", "gp-client-core/test-support"]
 soak = []
 
 [[bin]]
 name = "capture"
 required-features = ["capture"]
+test = false
+
+[[bin]]
+name = "demo"
+required-features = ["demo"]
 test = false
 
 [[test]]

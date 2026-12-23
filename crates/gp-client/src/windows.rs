@@ -133,8 +133,10 @@ pub(crate) fn show(surface: Surface, cx: &mut App) {
     }
     cx.global_mut::<Windows>().0.remove(&surface);
   }
-  let bounds = Bounds::centered(None, surface.size(), cx);
-  let opened = gpui_kit::open_window(options(surface, bounds), cx, move |window, cx| {
+  let options = options(surface, Bounds::centered(None, surface.size(), cx));
+  #[cfg(feature = "demo")]
+  let options = crate::views::pinned::unseen(options);
+  let opened = gpui_kit::open_window(options, cx, move |window, cx| {
     window.set_window_title(surface.title());
     platform::prepare(window, surface == Surface::Main);
     window.on_window_should_close(cx, move |_, cx| {

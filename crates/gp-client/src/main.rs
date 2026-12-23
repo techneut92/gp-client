@@ -57,10 +57,14 @@ fn main() -> ExitCode {
 
 /// `gp-client <version>`, followed by the test features a release build never has (design 7.9).
 fn version() -> String {
-  let features: Vec<&str> = [("capture", cfg!(feature = "capture")), ("soak", cfg!(feature = "soak"))]
-    .into_iter()
-    .filter_map(|(name, on)| on.then_some(name))
-    .collect();
+  let features: Vec<&str> = [
+    ("capture", cfg!(feature = "capture")),
+    ("demo", cfg!(feature = "demo")),
+    ("soak", cfg!(feature = "soak")),
+  ]
+  .into_iter()
+  .filter_map(|(name, on)| on.then_some(name))
+  .collect();
   let version = concat!("gp-client ", env!("CARGO_PKG_VERSION"));
   if features.is_empty() {
     version.to_owned()

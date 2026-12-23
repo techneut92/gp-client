@@ -18,7 +18,8 @@ versions **independently** of the backend (which the GUI updates from
   with it. The window opens with the bundled fonts and says that the backend
   service is missing. Not there yet on Windows: the service, the tray, the
   remembered PIN, notifications, the start at sign-in, one running program per
-  user and the built-in sign-in window.
+  user and the built-in sign-in window. For a look at every screen without a
+  service there is a program with false data, `demo`, for developers.
 
 ## [2.1.0] - 2026-12-24
 

@@ -539,6 +539,13 @@ pub(crate) fn core(cx: &App) -> CoreHandle {
   cx.global::<CoreGlobal>().0.clone()
 }
 
+/// The handle of a core that is not there, for the clicks in the demo.
+#[cfg(feature = "demo")]
+#[allow(dead_code, reason = "only the demo calls it")]
+pub(crate) fn set_core(core: CoreHandle, cx: &mut App) {
+  cx.set_global(CoreGlobal(core));
+}
+
 /// The handle for calls a view makes while it is built, which capture renders without a core.
 pub(crate) fn try_core(cx: &App) -> Option<CoreHandle> {
   cx.try_global::<CoreGlobal>().map(|core| core.0.clone())
