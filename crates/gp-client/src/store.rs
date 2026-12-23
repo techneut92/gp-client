@@ -335,6 +335,8 @@ pub(crate) struct UiState {
   pub extension_result: Option<bool>,
   /// The user closed the notice about gateways the native engine cannot serve, for this connection.
   pub skipped_closed: bool,
+  /// The same for the notice about an engine that is going to be removed.
+  pub advice_closed: bool,
   pub vault: VaultUi,
   pub import: ImportUi,
   pub backend: BackendUi,
@@ -363,11 +365,17 @@ impl UiState {
     if new.connected.is_none() && !matches!(new.phase, Phase::Reconnecting { .. }) {
       self.main_route = MainRoute::Status;
       self.extension_result = None;
-      self.skipped_closed = false;
+      self.open_notices();
     }
     if new.seq != old.seq {
-      self.skipped_closed = false;
+      self.open_notices();
     }
+  }
+
+  /// The notices of a connection show again for the next one.
+  fn open_notices(&mut self) {
+    self.skipped_closed = false;
+    self.advice_closed = false;
   }
 
   /// Drops the setup screen's state once the vault exists, the lock screen's once it is unlocked, the
@@ -1219,7 +1227,7 @@ mod tests {
     };
     ui.main_route = MainRoute::Details;
     ui.extension_result = Some(true);
-    ui.skipped_closed = true;
+    (ui.skipped_closed, ui.advice_closed) = (true, true);
     let reconnecting = snapshot(
       1,
       Phase::Reconnecting {
@@ -1229,15 +1237,16 @@ mod tests {
     );
     ui.on_conn(&up, &reconnecting);
     assert_eq!((ui.main_route, ui.extension_result), (MainRoute::Details, Some(true)));
-    assert!(ui.skipped_closed);
+    assert!(ui.skipped_closed && ui.advice_closed);
     let mut next = up.clone();
     next.seq += 1;
     ui.on_conn(&up, &next);
-    assert!(!ui.skipped_closed, "the next connection, its start unseen");
-    ui.skipped_closed = true;
+    let open = |ui: &UiState| !ui.skipped_closed && !ui.advice_closed;
+    assert!(open(&ui), "the next connection, its start unseen");
+    (ui.skipped_closed, ui.advice_closed) = (true, true);
     ui.on_conn(&up, &snapshot(1, Phase::Idle));
     assert_eq!((ui.main_route, ui.extension_result), (MainRoute::Status, None));
-    assert!(!ui.skipped_closed);
+    assert!(open(&ui));
   }
 
   /// A refused password comes back as a new prompt after a step without one (3.7): the typed password

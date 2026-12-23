@@ -136,6 +136,7 @@
   "main_details_truncated": "More routes are in use than listed",
   "main_details_tunnel": "Tunnel",
   "main_disconnect": "Disconnect",
+  "main_engine_deprecated": "openconnect will be removed soon. Choose Native, and report it if that does not work.",
   "main_engine_skipped": "Skipped: the native tunnel engine cannot serve {names}.",
   "main_expires": "Expires",
   "main_extend_session": "Extend session",

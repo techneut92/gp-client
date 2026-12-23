@@ -862,6 +862,7 @@ fn tunnel_engine_option() {
   isolated("tunnel_engine_option", None, || async {
     let mut s = Session::start("tunnel-engine.jsonl", &[]).await;
     let reason = Some("no common TLS version");
+    let native = Some(TunnelEngine::Native);
     let engine = |engine: EngineSetting, policy: RekeySetting| {
       let mut chosen = identity(AuthMethod::Password);
       chosen.tunnel_engine = engine.as_str().into();
@@ -872,7 +873,7 @@ fn tunnel_engine_option() {
 
     s.save(engine(EngineSetting::Native, RekeySetting::Minutes)).await;
     let connected = s.connect_and_wait().await.connected.unwrap();
-    assert_eq!(connected.engine, Some(TunnelEngine::Native));
+    assert_eq!((connected.engine, connected.advised_engine), (native, None));
     let backend = s.core.app().borrow().system.backend.clone().unwrap();
     assert!(backend.has(TUNNEL_ENGINE) && !backend.has(PROXY));
     let report = s.core.diagnostics().await.unwrap();
@@ -886,6 +887,7 @@ fn tunnel_engine_option() {
     s.save(engine(EngineSetting::Openconnect, RekeySetting::Gateway)).await;
     let connected = s.connect_and_wait().await.connected.unwrap();
     assert_eq!(connected.engine, Some(TunnelEngine::Openconnect));
+    assert_eq!(connected.advised_engine, native);
     s.disconnect_and_wait().await;
 
     let mut auto = engine(EngineSetting::Default, RekeySetting::Default);

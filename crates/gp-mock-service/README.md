@@ -178,7 +178,7 @@ The numbers are the scenarios of design 7.4. Shared data: the portal `vpn.exampl
 | `22-gateway-ip-family.jsonl` | 22. `tunnel.gatewayIp` `auto`, `ipv4`, `ipv6`. |
 | `23-statistics.jsonl` | 23. `Statistics` values while `connected`; `reconnecting` 5 s after `connected`, `connected` 2 s later, then `Disconnect`. |
 | `connected.jsonl` | Development and captures: `connected` from the start; `GPService2.Disconnect` ends it. |
-| `tunnel-engine.jsonl` | A backend with the feature `tunnelEngine`: `tunnel.engine` and `tunnel.rekey` in four connects, the engine that runs, a skipped gateway and then a failure the native engine cannot serve (`unsupported`). |
+| `tunnel-engine.jsonl` | A backend with the feature `tunnelEngine`: `tunnel.engine` and `tunnel.rekey` in four connects, the engine that runs, the advice to choose another one (`advisedEngine`), a skipped gateway and then a failure the native engine cannot serve (`unsupported`). |
 | `proxy.jsonl` | A backend with the feature `proxy`: `target.proxy` in the probe and the connect, for an HTTP proxy with a login, a SOCKS5 proxy without one, and an identity without a proxy. `GW1` is a listener of the test's, which must see no ping. |
 | `v5-connect.jsonl` | A 1.6.x backend (`GPService1` only): `Probe`, `ConnectAuth`, `SubmitMfa`, `SelectGateway`, `Disconnect`. |
 

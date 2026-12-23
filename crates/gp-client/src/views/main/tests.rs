@@ -7,7 +7,7 @@ use gp_client_core::Sent;
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::protocol::{
   ConnectedInfo, DisconnectReason, Failure, FailureKind, Gateway, SignInUse, SkipReason, SkippedGateway,
-  TunnelConfiguration, TunnelTransport,
+  TunnelConfiguration, TunnelEngine, TunnelTransport,
 };
 use gp_client_core::session::ProxyRefusal;
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, IdentitySummary, Phase};
@@ -92,6 +92,14 @@ fn skipped(unsupported: Option<&str>) -> ConnSnapshot {
     reason: SkipReason::TunnelFailed,
     unsupported: unsupported.map(str::to_owned),
   }];
+  conn
+}
+
+/// `conn` on openconnect, with the engine the backend advises instead.
+fn advises(mut conn: ConnSnapshot, advised: Option<TunnelEngine>) -> ConnSnapshot {
+  let info = Arc::make_mut(conn.connected.as_mut().expect("it is connected"));
+  info.engine = Some(TunnelEngine::Openconnect);
+  info.advised_engine = advised;
   conn
 }
 
@@ -227,19 +235,22 @@ fn a_crashed_sign_in_after_an_update_offers_a_restart(cx: &mut TestAppContext) {
   }
 }
 
-/// The notice stays away once it is closed, however often the state of its connection changes, and comes
-/// back for the next connection.
-#[gpui_kit::test]
-fn a_gateway_the_native_engine_cannot_serve_is_noticed_once_per_connection(cx: &mut TestAppContext) {
-  const NOTICE: &str = "engine-skipped";
-  let (core, mut vcx) = open(skipped(None), unlocked(), cx);
-  assert!(vcx.debug_bounds(NOTICE).is_none(), "skipped for another reason");
-  let first = skipped(Some("no common TLS version"));
+/// The notice `id` stays away once it is closed, however often the state of its connection changes, and
+/// comes back for the next connection.
+fn noticed_once_per_connection(
+  without: ConnSnapshot,
+  first: ConnSnapshot,
+  id: &'static str,
+  close: &'static str,
+  cx: &mut TestAppContext,
+) {
+  let (core, mut vcx) = open(without, unlocked(), cx);
+  assert!(vcx.debug_bounds(id).is_none());
   core.conn.send_replace(first.clone());
   draw(&mut vcx);
-  assert!(vcx.debug_bounds(NOTICE).is_some());
-  click(&mut vcx, "button-engine-skipped-close");
-  assert!(vcx.debug_bounds(NOTICE).is_none());
+  assert!(vcx.debug_bounds(id).is_some());
+  click(&mut vcx, close);
+  assert!(vcx.debug_bounds(id).is_none());
   let reconnecting = ConnSnapshot {
     phase: Phase::Reconnecting {
       retry: 1,
@@ -250,11 +261,57 @@ fn a_gateway_the_native_engine_cannot_serve_is_noticed_once_per_connection(cx: &
   for conn in [reconnecting, first.clone()] {
     core.conn.send_replace(conn);
     draw(&mut vcx);
-    assert!(vcx.debug_bounds(NOTICE).is_none());
+    assert!(vcx.debug_bounds(id).is_none());
   }
   core.conn.send_replace(ConnSnapshot { seq: 2, ..first });
   draw(&mut vcx);
-  assert!(vcx.debug_bounds(NOTICE).is_some());
+  assert!(vcx.debug_bounds(id).is_some());
+}
+
+#[gpui_kit::test]
+fn a_gateway_the_native_engine_cannot_serve_is_noticed_once_per_connection(cx: &mut TestAppContext) {
+  let (other_reason, unsupported) = (skipped(None), skipped(Some("no common TLS version")));
+  noticed_once_per_connection(
+    other_reason,
+    unsupported,
+    "engine-skipped",
+    "button-engine-skipped-close",
+    cx,
+  );
+}
+
+#[gpui_kit::test]
+fn an_engine_that_goes_away_is_noticed_once_per_connection(cx: &mut TestAppContext) {
+  let [without, first] = [None, Some(TunnelEngine::Native)].map(|advised| advises(connected(), advised));
+  noticed_once_per_connection(without, first, "engine-advice", "button-engine-advice-close", cx);
+}
+
+/// openconnect without advice is openconnect where a choice would change nothing.
+#[gpui_kit::test]
+fn only_the_advice_to_choose_native_is_shown(cx: &mut TestAppContext) {
+  let (core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
+  for (advised, shown) in [
+    (None, false),
+    (Some(TunnelEngine::Openconnect), false),
+    (Some(TunnelEngine::Native), true),
+  ] {
+    core.conn.send_replace(advises(connected(), advised));
+    draw(&mut vcx);
+    assert_eq!(vcx.debug_bounds("engine-advice").is_some(), shown, "{advised:?}");
+  }
+}
+
+#[gpui_kit::test]
+fn two_notices_show_together_and_close_apart(cx: &mut TestAppContext) {
+  let both = advises(skipped(Some("no common TLS version")), Some(TunnelEngine::Native));
+  let (_core, mut vcx) = open(both, unlocked(), cx);
+  let skipped = vcx.debug_bounds("engine-skipped").expect("the skipped gateway");
+  let advice = vcx.debug_bounds("engine-advice").expect("the advice");
+  assert!(skipped.bottom() < advice.top());
+  click(&mut vcx, "button-engine-skipped-close");
+  assert!(vcx.debug_bounds("engine-skipped").is_none() && vcx.debug_bounds("engine-advice").is_some());
+  click(&mut vcx, "button-engine-advice-close");
+  assert!(vcx.debug_bounds("engine-advice").is_none());
 }
 
 /// The hero gives the reason, so the footer does not repeat it.

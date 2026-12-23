@@ -136,6 +136,7 @@
   "main_details_truncated": "Er zijn meer routes in gebruik dan hier staan",
   "main_details_tunnel": "Tunnel",
   "main_disconnect": "Verbinding verbreken",
+  "main_engine_deprecated": "openconnect verdwijnt binnenkort. Kies Native, en meld het als dat niet werkt.",
   "main_engine_skipped": "Overgeslagen: de native tunnelengine kan {names} niet bedienen.",
   "main_expires": "Verloopt",
   "main_extend_session": "Sessie verlengen",

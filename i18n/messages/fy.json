@@ -136,6 +136,7 @@
   "main_details_truncated": "Der binne mear rûtes yn gebrûk as hjir steane",
   "main_details_tunnel": "Tunnel",
   "main_disconnect": "Ferbining ferbrekke",
+  "main_engine_deprecated": "openconnect ferdwynt ynkoarten. Kies Native, en meld it as dat net wurket.",
   "main_engine_skipped": "Oerslein: de native tunnelengine kin {names} net betsjinje.",
   "main_expires": "Ferrint",
   "main_extend_session": "Sesje ferlingje",

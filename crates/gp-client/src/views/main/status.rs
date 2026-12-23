@@ -4,7 +4,7 @@
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::protocol::{
   ConnectedInfo, DisconnectReason, Extension, FailureKind, SkipReason, SkippedGateway, TunnelAddress,
-  TunnelConfiguration, TunnelStatistics, TunnelTransport,
+  TunnelConfiguration, TunnelEngine, TunnelStatistics, TunnelTransport,
 };
 use gp_client_core::session::snapshot::{AppSnapshot, ConnSnapshot, IdentitySummary, Phase};
 use gp_client_core::system::RestartKind;
@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use super::{DASH, IconLink, MainView, elapsed, expires_soon, or_dash};
-use crate::store::{self, MainRoute, SettingsTab};
+use crate::store::{self, MainRoute, SettingsTab, UiState};
 use crate::theme::gradient;
 use crate::theme::tokens::*;
 use crate::views::unix_now_ms;
@@ -201,10 +201,10 @@ impl MainView {
       });
       store::core(cx).set_details_open(true);
     });
-    let mut card: Vec<AnyElement> = self
-      .skipped_notice(info, cx)
-      .map(IntoElement::into_any_element)
+    let mut card: Vec<AnyElement> = [self.skipped_notice(info, cx), self.advice_notice(info, cx)]
       .into_iter()
+      .flatten()
+      .map(IntoElement::into_any_element)
       .collect();
     card.extend([
       tiles.into_any_element(),
@@ -229,23 +229,44 @@ impl MainView {
     if self.store.read(cx).ui.skipped_closed {
       return None;
     }
-    let names = unsupported_names(info?)?;
-    let close = self.act(cx, |this, _, cx| {
+    let text = i18n::main_engine_skipped(unsupported_names(info?)?);
+    let close = |ui: &mut UiState| ui.skipped_closed = true;
+    Some(self.notice(["engine-skipped", "engine-skipped-close"], text, close, cx))
+  }
+
+  /// The engine of this connection is going to be removed, until the user closes it for this connection.
+  /// Whether there is such advice is up to the backend.
+  fn advice_notice(&self, info: Option<&ConnectedInfo>, cx: &mut Context<Self>) -> Option<Div> {
+    if self.store.read(cx).ui.advice_closed || info?.advised_engine != Some(TunnelEngine::Native) {
+      return None;
+    }
+    let text = i18n::main_engine_deprecated();
+    let close = |ui: &mut UiState| ui.advice_closed = true;
+    Some(self.notice(["engine-advice", "engine-advice-close"], text, close, cx))
+  }
+
+  /// A notice beside the connection, with the ids of its box and its close button.
+  fn notice(
+    &self,
+    [id, close_id]: [&'static str; 2],
+    text: impl Into<SharedString>,
+    close: fn(&mut UiState),
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let close = self.act(cx, move |this, _, cx| {
       this.store.update(cx, |store, cx| {
-        store.ui.skipped_closed = true;
+        close(&mut store.ui);
         cx.notify();
       });
     });
-    Some(
-      strip()
-        .debug_selector(|| "engine-skipped".into())
-        .mb(px(12.))
-        .child(div().flex_1().min_w_0().child(i18n::main_engine_skipped(names)))
-        .child(
-          WindowButton::new("engine-skipped-close", Icon::Close, 11., 2.2, i18n::common_close())
-            .on_click(move |window, cx| close(window, cx)),
-        ),
-    )
+    strip()
+      .debug_selector(move || id.into())
+      .mb(px(12.))
+      .child(div().flex_1().min_w_0().child(text.into()))
+      .child(
+        WindowButton::new(close_id, Icon::Close, 11., 2.2, i18n::common_close())
+          .on_click(move |window, cx| close(window, cx)),
+      )
   }
 
   /// "Session expires": the time left, and Extend while the portal allows it (1.18, Q4).
@@ -495,7 +516,7 @@ fn hero(conn: &ConnSnapshot, app: &AppSnapshot, compact: bool) -> Hero {
   }
 }
 
-/// The accent-tinted box of a notice: the update banner and the skipped gateways.
+/// The accent-tinted box of the update banner and of a notice beside the connection.
 fn strip() -> Div {
   div()
     .flex()
@@ -806,7 +827,7 @@ fn details_sections(info: &ConnectedInfo, statistics: Option<&TunnelStatistics>)
 
 #[cfg(test)]
 mod tests {
-  use gp_client_core::protocol::{Gateway, SignInUse, TunnelEngine};
+  use gp_client_core::protocol::{Gateway, SignInUse};
 
   use super::*;
 
