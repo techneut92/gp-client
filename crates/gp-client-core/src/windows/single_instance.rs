@@ -27,8 +27,8 @@ use windows_sys::Win32::Security::Authorization::{
   SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
-  GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY,
-  TOKEN_USER, TokenUser,
+  GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+  TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
   FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
@@ -167,7 +167,7 @@ fn no_instance(message: &Message) -> Instance {
   }
 }
 
-fn path(name: &str) -> String {
+pub(crate) fn path(name: &str) -> String {
   format!(r"\\.\pipe\{name}")
 }
 
@@ -292,8 +292,19 @@ impl Drop for Local {
 }
 
 /// The user of this process, as the text of its security identifier.
-#[expect(unsafe_code, reason = "the token of the process")]
 fn own_user() -> std::io::Result<String> {
+  token_sid(TokenUser)
+}
+
+/// The owner of what this process makes without naming one: its user, or the administrators when it is elevated.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn default_owner() -> std::io::Result<String> {
+  token_sid(windows_sys::Win32::Security::TokenOwner)
+}
+
+/// `class` is one whose structure begins with the pointer to an identifier.
+#[expect(unsafe_code, reason = "the token of the process")]
+fn token_sid(class: TOKEN_INFORMATION_CLASS) -> std::io::Result<String> {
   let mut token: HANDLE = null_mut();
   // SAFETY: the pseudo handle of this process is always valid and `token` is a live local.
   if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
@@ -301,29 +312,29 @@ fn own_user() -> std::io::Result<String> {
   }
   // SAFETY: `token` is a new handle that nothing else owns.
   let token = unsafe { OwnedHandle::from_raw_handle(token) };
-  // Aligned for `TOKEN_USER`, with room for it and the longest identifier, of 68 bytes.
-  let mut user = [0u64; 32];
+  // Aligned for the structure, with room for it and the longest identifier, of 68 bytes.
+  let mut answer = [0u64; 32];
   let mut length = 0;
   // SAFETY: the buffer and `length` are live locals, and the size given is that of the buffer.
   let ok = unsafe {
     GetTokenInformation(
       token.as_raw_handle(),
-      TokenUser,
-      user.as_mut_ptr().cast(),
-      size_of_val(&user) as u32,
+      class,
+      answer.as_mut_ptr().cast(),
+      size_of_val(&answer) as u32,
       &raw mut length,
     )
   };
   if ok == 0 {
     return Err(Error::last_os_error());
   }
-  // SAFETY: the call filled the start of the buffer with a `TOKEN_USER`, whose identifier lies in it too.
-  sid_text(unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid })
+  // SAFETY: the call filled the start of the buffer with the structure, whose identifier lies in it too.
+  sid_text(unsafe { *answer.as_ptr().cast::<PSID>() })
 }
 
 /// The owner of an open pipe, as the text of its security identifier.
 #[expect(unsafe_code, reason = "GetSecurityInfo")]
-fn owner(pipe: &File) -> std::io::Result<String> {
+pub(crate) fn owner(pipe: &impl AsRawHandle) -> std::io::Result<String> {
   let mut sid: PSID = null_mut();
   let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
   // SAFETY: the handle stays open for the borrow, and the two results are live locals.

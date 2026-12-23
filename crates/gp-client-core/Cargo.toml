@@ -39,6 +39,7 @@ ron.workspace = true
 zbus.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+serde_json = { workspace = true, features = ["raw_value"] }
 windows-native-keyring-store.workspace = true
 windows-registry.workspace = true
 windows-sys = { workspace = true, features = [

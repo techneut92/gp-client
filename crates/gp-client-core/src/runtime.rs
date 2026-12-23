@@ -25,12 +25,30 @@ use crate::tiling;
 use crate::vault::{Vault, VaultError};
 use crate::{autostart, paths, pkcs11};
 
-/// The D-Bus bus the backend is reached on.
+/// The D-Bus bus the backend is reached on, or its named pipe on Windows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Bus {
+  /// The installed service.
   System,
   /// Tests against the mock service.
   Session,
+  #[cfg(windows)]
+  Pipe {
+    /// Without the `\\.\pipe\` before it.
+    name: String,
+    trust: Trust,
+  },
+}
+
+/// Who may serve the pipe. Anything else gets nothing, not even the first message.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trust {
+  /// The installed service. How to know it comes with it; until then nothing passes for it.
+  Service,
+  /// What the user who runs this process serves, such as the mock service.
+  #[cfg(any(test, feature = "test-support"))]
+  SameUser,
 }
 
 #[derive(Debug, Clone)]

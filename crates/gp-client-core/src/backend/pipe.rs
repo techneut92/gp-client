@@ -1,87 +1,942 @@
-//! The backend on Windows, over a named pipe. There is no service for Windows yet, so no value of these
-//! types exists: `connect` fails, and the rest is what the session needs of the pipe.
+//! The backend on Windows, over a named pipe with the frames of `gp_protocol::pipe`. One task owns the
+//! connection: it looks for the backend, checks who serves the pipe, says `Hello` and carries the calls, and
+//! after the end of a connection it looks again. Each connection counts as a backend of its own, `pipe:1`,
+//! then `pipe:2`, as each owner of the bus name does on Linux. Nothing here starts the service. Requests and
+//! replies lie here in buffers that are wiped, but tokio's pipe copies what goes through it into buffers of
+//! its own, and frees them without that.
 
-use std::convert::Infallible;
+use std::collections::HashMap;
 use std::io::{Error, ErrorKind};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
-use super::{Activation, BackendEvent, CallError, GateRead, ProxyBackend};
-use crate::protocol::{
-  AuthPrompt, ConnectAuthRequest, ProbeReply, ProbeRequest, PromptAnswer, SavedSignIn, ServiceState, TunnelStatistics,
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
+use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
+use zeroize::Zeroizing;
+
+use super::{
+  Activation, BackendEvent, CallError, GateRead, ProxyBackend, answered_error, encode, failure, internal, parse, read,
 };
-use crate::runtime::Bus;
+use crate::protocol::pipe::{
+  Answer, Error as Refusal, Event, EventKind, Hello, HelloReply, MAX_FRAME_LEN, Method, RANGE, Reply, Request,
+  ServiceMessage,
+};
+use crate::protocol::{
+  AuthPrompt, ConnectAuthRequest, FailureKind, ProbeReply, ProbeRequest, PromptAnswer, SavedSignIn, ServiceState,
+  Target, TunnelStatistics,
+};
+use crate::runtime::{Bus, Trust};
+use crate::single_instance;
+use crate::system::BackendGate;
 
-/// A place in what this connection received.
+/// How long a backend that has just gone may stay away before the gate says that it is missing: a service
+/// that is started again is back well within it.
+const RESTART: Duration = Duration::from_secs(5);
+/// Between two looks for a backend during [`RESTART`].
+const SOON: Duration = Duration::from_millis(100);
+/// Between two looks after that.
+const LATER: Duration = Duration::from_secs(2);
+/// For the answer to `Hello`.
+const HELLO_LIMIT: Duration = Duration::from_secs(5);
+/// The details of a `backendStopped`.
+const NOT_RUNNING: &str = "the backend is not running";
+const PIPE_ENDED: &str = "the backend ended before it answered";
+
+fn stopped(detail: &str) -> CallError {
+  CallError::Failed(failure(FailureKind::BackendStopped, detail))
+}
+
+/// A place in what the connection received.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Position(u64);
 
-pub(crate) struct Events(Infallible);
+/// What the task that owns the connection found.
+#[derive(Clone)]
+enum Link {
+  /// Nothing yet, or the backend has just gone. It always becomes one of the others.
+  Looking,
+  Open(Arc<Connection>),
+  /// A backend that speaks other versions of the protocol. It gets nothing after its `Hello`.
+  Refused(GateRead),
+  Missing,
+}
 
-impl Events {
-  pub(crate) async fn next(&mut self) -> Option<BackendEvent> {
-    match self.0 {}
+impl Link {
+  fn gate(&self) -> Option<GateRead> {
+    match self {
+      Self::Looking => None,
+      Self::Open(connection) => Some(connection.gate.clone()),
+      Self::Refused(gate) => Some(gate.clone()),
+      Self::Missing => Some(GateRead::without_info(BackendGate::Missing)),
+    }
   }
 }
 
+struct Connection {
+  owner: String,
+  gate: GateRead,
+  ids: AtomicU64,
+  calls: mpsc::UnboundedSender<Call>,
+}
+
+/// The result as JSON and its place, or the error of the backend.
+type Outcome = Result<(Zeroizing<String>, Position), Refusal>;
+
+struct Call {
+  id: u64,
+  frame: Zeroizing<Vec<u8>>,
+  reply: oneshot::Sender<Outcome>,
+}
+
+impl Connection {
+  /// Sends one request, whole also when the caller stops waiting, and waits for its reply.
+  async fn call<R: DeserializeOwned>(
+    &self,
+    method: Method,
+    params: &impl Serialize,
+  ) -> Result<(R, Position), CallError> {
+    let id = self.ids.fetch_add(1, Ordering::Relaxed);
+    let frame = frame(&Request { id, method, params })?;
+    let (reply, answered) = oneshot::channel();
+    self
+      .calls
+      .send(Call { id, frame, reply })
+      .map_err(|_| stopped(PIPE_ENDED))?;
+    match answered.await {
+      Ok(Ok((mut json, at))) => Ok((parse(&format!("{method:?}"), std::mem::take(&mut *json))?, at)),
+      Ok(Err(error)) => Err(answered_error(&format!("{:?}", error.code), Some(&error.message))),
+      Err(_) => Err(stopped(PIPE_ENDED)),
+    }
+  }
+}
+
+/// Where the events go, once the session asked for them. Held while the link changes, so that the owner given
+/// with the events is the one they follow.
+#[derive(Clone, Default)]
+struct Subscriber(Arc<Mutex<Option<mpsc::UnboundedSender<BackendEvent>>>>);
+
+impl Subscriber {
+  fn lock(&self) -> MutexGuard<'_, Option<mpsc::UnboundedSender<BackendEvent>>> {
+    self.0.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  fn send(&self, event: BackendEvent) {
+    if let Some(events) = &*self.lock() {
+      let _ = events.send(event);
+    }
+  }
+}
+
+pub(crate) struct Events(mpsc::UnboundedReceiver<BackendEvent>);
+
+impl Events {
+  /// The next owner change, state of the owner or gate without one; `None` when nothing looks for the backend
+  /// any more. A wait that is dropped loses no event.
+  pub(crate) async fn next(&mut self) -> Option<BackendEvent> {
+    self.0.recv().await
+  }
+}
+
+/// The one way to the backend (R25), shared by the session actor and the editor's probes. The connection ends
+/// with the last of them.
 #[derive(Clone)]
-pub(crate) struct Backend(Infallible);
+pub(crate) struct Backend {
+  link: watch::Receiver<Link>,
+  subscriber: Subscriber,
+  /// Each is answered after a look that began later.
+  looks: mpsc::UnboundedSender<oneshot::Sender<()>>,
+}
 
 impl Backend {
-  pub(crate) async fn connect(_bus: &Bus) -> std::io::Result<Self> {
-    Err(Error::new(
-      ErrorKind::Unsupported,
-      "there is no service for Windows yet",
-    ))
+  /// Begins to look for the backend, and does not wait for it.
+  pub(crate) async fn connect(bus: &Bus) -> std::io::Result<Self> {
+    match bus {
+      // The name of the pipe of the installed service, with `Trust::Service` and the check that belongs to it.
+      Bus::System => Err(Error::new(
+        ErrorKind::Unsupported,
+        "there is no service for Windows yet",
+      )),
+      Bus::Session => Err(Error::new(ErrorKind::Unsupported, "there is no bus on Windows")),
+      Bus::Pipe { name, trust } => Ok(Self::at(name, *trust)),
+    }
   }
 
-  pub(crate) async fn events(&self) -> (Events, Option<String>) {
-    match self.0 {}
+  fn at(name: &str, trust: Trust) -> Self {
+    let (link, found) = watch::channel(Link::Looking);
+    let (looks, asked) = mpsc::unbounded_channel();
+    let subscriber = Subscriber::default();
+    let supervisor = Supervisor {
+      path: single_instance::path(name),
+      trust,
+      link: link.clone(),
+      subscriber: subscriber.clone(),
+      looks: asked,
+      connections: 0,
+      complaint: None,
+    };
+    tokio::spawn(async move {
+      tokio::select! {
+        () = link.closed() => {}
+        () = supervisor.run() => {}
+      }
+    });
+    Self {
+      link: found,
+      subscriber,
+      looks,
+    }
   }
 
-  pub(crate) async fn gate(&self, _activation: Activation) -> Option<GateRead> {
-    match self.0 {}
+  /// What was found, after a wait while the backend may come back.
+  async fn settled(&self) -> Link {
+    let mut link = self.link.clone();
+    let found = link.wait_for(|link| !matches!(link, Link::Looking)).await;
+    found.map_or(Link::Missing, |link| link.clone())
   }
 
+  /// For a call that begins something, and so waits for a backend that is on its way back.
+  async fn coming(&self) -> Result<Arc<Connection>, CallError> {
+    match self.settled().await {
+      Link::Open(connection) => Ok(connection),
+      _ => Err(stopped(NOT_RUNNING)),
+    }
+  }
+
+  /// A proxy in `target` goes only over the connection whose backend said it takes one.
+  async fn starting(&self, target: &Target) -> Result<Arc<Connection>, CallError> {
+    match target.proxy {
+      Some(_) => self.of(&self.takes_proxy().await?.owner),
+      None => self.coming().await,
+    }
+  }
+
+  /// For a call about the running backend: one that left stays gone (R7).
+  fn running(&self) -> Result<Arc<Connection>, CallError> {
+    match &*self.link.borrow() {
+      Link::Open(connection) => Ok(Arc::clone(connection)),
+      _ => Err(stopped(NOT_RUNNING)),
+    }
+  }
+
+  fn of(&self, owner: &str) -> Result<Arc<Connection>, CallError> {
+    self
+      .running()
+      .ok()
+      .filter(|connection| connection.owner == owner)
+      .ok_or_else(|| stopped(NOT_RUNNING))
+  }
+
+  /// The backend, when it lists the feature `proxy`. What the gate read earlier can be of a backend
+  /// replaced since.
   pub(crate) async fn takes_proxy(&self) -> Result<ProxyBackend, CallError> {
-    match self.0 {}
+    let connection = self.coming().await?;
+    connection.gate.clone().takes_proxy(Some(connection.owner.clone()))
   }
 
-  pub(crate) async fn probe(&self, _request: &ProbeRequest) -> Result<ProbeReply, CallError> {
-    match self.0 {}
+  pub(crate) async fn probe(&self, request: &ProbeRequest) -> Result<ProbeReply, CallError> {
+    let connection = self.starting(&request.target).await?;
+    Ok(connection.call(Method::Probe, request).await?.0)
   }
 
-  pub(crate) async fn connect_auth(&self, _request: &ConnectAuthRequest) -> Result<(u64, Option<String>), CallError> {
-    match self.0 {}
+  /// The attempt id and the name of the connection that took it.
+  pub(crate) async fn connect_auth(&self, request: &ConnectAuthRequest) -> Result<(u64, Option<String>), CallError> {
+    let connection = self.starting(&request.target).await?;
+    let (id, _) = connection.call(Method::ConnectAuth, request).await?;
+    Ok((id, Some(connection.owner.clone())))
   }
 
   pub(crate) async fn disconnect(&self) -> Result<(), CallError> {
-    match self.0 {}
+    let ((), _) = self.running()?.call(Method::Disconnect, &()).await?;
+    Ok(())
   }
 
-  pub(crate) async fn answer(&self, _prompt_id: u64, _answer: &PromptAnswer) -> Result<(), CallError> {
-    match self.0 {}
+  pub(crate) async fn answer(&self, prompt_id: u64, answer: &PromptAnswer) -> Result<(), CallError> {
+    let answer = Answer {
+      prompt_id,
+      answer: answer.clone(),
+    };
+    let ((), _) = self.running()?.call(Method::Answer, &answer).await?;
+    Ok(())
   }
 
   pub(crate) async fn extend_session(&self) -> Result<(), CallError> {
-    match self.0 {}
+    let ((), _) = self.running()?.call(Method::ExtendSession, &()).await?;
+    Ok(())
   }
 
-  pub(crate) async fn take_issued_sign_in(&self, _attempt: u64) -> Result<Option<SavedSignIn>, CallError> {
-    match self.0 {}
+  pub(crate) async fn take_issued_sign_in(&self, attempt: u64) -> Result<Option<SavedSignIn>, CallError> {
+    Ok(self.running()?.call(Method::TakeIssuedSignIn, &attempt).await?.0)
   }
 
-  pub(crate) async fn prompt_details(&self, _prompt_id: u64) -> Result<AuthPrompt, CallError> {
-    match self.0 {}
+  pub(crate) async fn prompt_details(&self, prompt_id: u64) -> Result<AuthPrompt, CallError> {
+    Ok(self.running()?.call(Method::PromptDetails, &prompt_id).await?.0)
   }
 
-  pub(crate) async fn state(&self, _owner: &str) -> Result<(ServiceState, Position), CallError> {
-    match self.0 {}
+  /// `State()` over the connection `owner` names, and the reply's place in what it received: that owner's
+  /// states received before it are older.
+  pub(crate) async fn state(&self, owner: &str) -> Result<(ServiceState, Position), CallError> {
+    read("State", async { self.of(owner)?.call(Method::State, &()).await }).await
   }
 
   pub(crate) async fn statistics(&self) -> Result<Option<TunnelStatistics>, CallError> {
-    match self.0 {}
+    read("Statistics", async {
+      Ok(self.running()?.call(Method::Statistics, &()).await?.0)
+    })
+    .await
   }
 
   pub(crate) async fn vpnc_scripts(&self) -> Result<Vec<String>, CallError> {
-    match self.0 {}
+    read("VpncScripts", async {
+      let connection = self.coming().await?;
+      Ok(connection.call(Method::VpncScripts, &()).await?.0)
+    })
+    .await
+  }
+
+  /// The events from now on, and the name of the connection now; waits for the first look.
+  pub(crate) async fn events(&self) -> (Events, Option<String>) {
+    self.settled().await;
+    let (events, received) = mpsc::unbounded_channel();
+    let mut subscriber = self.subscriber.lock();
+    *subscriber = Some(events);
+    let owner = self.running().ok().map(|connection| connection.owner.clone());
+    (Events(received), owner)
+  }
+
+  /// The gate of design 3.1 from the answer to `Hello`. [`Activation::Allowed`] looks for a backend that was
+  /// not there; with [`Activation::Never`], `None` when none runs to answer.
+  pub(crate) async fn gate(&self, activation: Activation) -> Option<GateRead> {
+    let mut link = self.link.clone();
+    let found = link.borrow_and_update().clone();
+    if activation == Activation::Never {
+      return match found {
+        Link::Looking | Link::Missing => None,
+        found => found.gate(),
+      };
+    }
+    if matches!(found, Link::Refused(_) | Link::Missing) {
+      let (asked, looked) = oneshot::channel();
+      let _ = self.looks.send(asked);
+      tokio::select! {
+        _ = looked => {}
+        _ = link.changed() => {}
+      }
+    }
+    self.settled().await.gate()
+  }
+}
+
+/// Whether what serves the pipe may get requests. Runs before the first byte goes out.
+fn check(
+  trust: Trust,
+  #[allow(unused_variables, reason = "only tests need it yet")] pipe: &NamedPipeClient,
+) -> Result<(), String> {
+  match trust {
+    // The check of the owner of the pipe and of the process of the service comes here. Until it exists,
+    // nothing passes.
+    Trust::Service => Err("it cannot be told from another program yet".to_owned()),
+    #[cfg(any(test, feature = "test-support"))]
+    Trust::SameUser => match (single_instance::owner(pipe), single_instance::default_owner()) {
+      (Ok(owner), Ok(own)) if owner == own => Ok(()),
+      (Ok(_), Ok(_)) => Err("another user serves the pipe".to_owned()),
+      (Err(e), _) | (_, Err(e)) => Err(format!("the owner of the pipe is unknown: {e}")),
+    },
+  }
+}
+
+/// Why a look gave no connection.
+enum Failed {
+  /// No pipe of the name, or none that is free.
+  Absent(Error),
+  Untrusted(String),
+  Hello(Error),
+}
+
+/// Lives as long as a [`Backend`] does, and is the only writer of the link.
+struct Supervisor {
+  path: String,
+  trust: Trust,
+  link: watch::Sender<Link>,
+  subscriber: Subscriber,
+  looks: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
+  connections: u64,
+  /// What the last look logged, so that the same is not logged again.
+  complaint: Option<String>,
+}
+
+impl Supervisor {
+  async fn run(mut self) {
+    let mut missing_from = Instant::now();
+    let mut asked = Vec::new();
+    loop {
+      match self.look().await {
+        Ok((pipe, hello)) => {
+          let gate = GateRead::answered(Some(hello.range), Some(hello.version), hello.features);
+          if gate.gate == BackendGate::Ok {
+            asked.clear();
+            self.serve(pipe, gate).await;
+            missing_from = Instant::now() + RESTART;
+          } else {
+            self.show(Link::Refused(gate));
+          }
+        }
+        Err(Failed::Untrusted(reason)) => {
+          self.complain(format!("nothing sent to what serves the pipe of the backend: {reason}"));
+          self.show(Link::Missing);
+        }
+        Err(failed) => {
+          match failed {
+            Failed::Hello(e) => self.complain(format!("no answer to Hello from the backend: {e}")),
+            Failed::Absent(e) if !is_absent(&e) => self.complain(format!("the pipe of the backend: {e}")),
+            _ => {}
+          }
+          if Instant::now() >= missing_from {
+            self.show(Link::Missing);
+          }
+        }
+      }
+      asked.clear();
+      let pause = if matches!(*self.link.borrow(), Link::Looking) {
+        SOON
+      } else {
+        LATER
+      };
+      tokio::select! {
+        () = tokio::time::sleep(pause) => {}
+        Some(look) = self.looks.recv() => asked.push(look),
+      }
+      while let Ok(look) = self.looks.try_recv() {
+        asked.push(look);
+      }
+    }
+  }
+
+  fn complain(&mut self, text: String) {
+    if self.complaint.as_ref() != Some(&text) {
+      tracing::warn!("{text}");
+      self.complaint = Some(text);
+    }
+  }
+
+  /// Opens the pipe, lets its server know who we are but not act as us, and says `Hello` to one that may be
+  /// spoken to.
+  async fn look(&self) -> Result<(NamedPipeClient, HelloReply), Failed> {
+    let mut pipe = ClientOptions::new()
+      .security_qos_flags(SECURITY_IDENTIFICATION)
+      .open(&self.path)
+      .map_err(Failed::Absent)?;
+    check(self.trust, &pipe).map_err(Failed::Untrusted)?;
+    let hello = tokio::time::timeout(HELLO_LIMIT, hello(&mut pipe))
+      .await
+      .unwrap_or_else(|_| Err(ErrorKind::TimedOut.into()))
+      .map_err(Failed::Hello)?;
+    Ok((pipe, hello))
+  }
+
+  /// A finding without a connection. The session reads the gate by itself only from a backend that came.
+  fn show(&self, found: Link) {
+    let known = self.link.borrow().gate();
+    let gate = found.gate().filter(|gate| known.as_ref() != Some(gate));
+    self.publish(found, gate.map(BackendEvent::Gate));
+  }
+
+  fn change(&self, link: Link, old: &str, new: &str) {
+    let event = BackendEvent::Owner {
+      old: old.to_owned(),
+      new: new.to_owned(),
+    };
+    self.publish(link, Some(event));
+  }
+
+  fn publish(&self, link: Link, event: Option<BackendEvent>) {
+    let subscriber = self.subscriber.lock();
+    self.link.send_replace(link);
+    if let (Some(events), Some(event)) = (&*subscriber, event) {
+      let _ = events.send(event);
+    }
+  }
+
+  /// Carries the calls and the states until the pipe ends. The calls that wait then fail after the session
+  /// was told, as on a bus.
+  async fn serve(&mut self, pipe: NamedPipeClient, gate: GateRead) {
+    self.connections += 1;
+    self.complaint = None;
+    let owner = format!("pipe:{}", self.connections);
+    let (calls, mut queue) = mpsc::unbounded_channel();
+    let connection = Connection {
+      owner: owner.clone(),
+      gate,
+      ids: AtomicU64::new(1),
+      calls,
+    };
+    self.change(Link::Open(Arc::new(connection)), "", &owner);
+    let waiting = Waiting::default();
+    let (reader, writer) = tokio::io::split(pipe);
+    let ended = tokio::select! {
+      ended = receive(reader, &owner, &waiting, &self.subscriber) => ended,
+      ended = send(writer, &mut queue, &waiting) => ended,
+    };
+    tracing::info!("the pipe to the backend ended: {ended}");
+    self.change(Link::Looking, &owner, "");
+  }
+}
+
+fn is_absent(error: &Error) -> bool {
+  let code = error.raw_os_error().map(i32::cast_unsigned);
+  code == Some(ERROR_FILE_NOT_FOUND) || code == Some(ERROR_PIPE_BUSY)
+}
+
+/// The calls whose reply is still to come.
+#[derive(Default)]
+struct Waiting(Mutex<HashMap<u64, oneshot::Sender<Outcome>>>);
+
+impl Waiting {
+  fn lock(&self) -> MutexGuard<'_, HashMap<u64, oneshot::Sender<Outcome>>> {
+    self.0.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+}
+
+/// Never ends but with an error: the calls come from the link, which outlives this.
+async fn send(
+  mut pipe: impl AsyncWrite + Unpin,
+  calls: &mut mpsc::UnboundedReceiver<Call>,
+  waiting: &Waiting,
+) -> Error {
+  while let Some(Call { id, frame, reply }) = calls.recv().await {
+    waiting.lock().insert(id, reply);
+    if let Err(e) = pipe.write_all(&frame).await {
+      return e;
+    }
+  }
+  std::future::pending().await
+}
+
+async fn receive(mut pipe: impl AsyncRead + Unpin, owner: &str, waiting: &Waiting, subscriber: &Subscriber) -> Error {
+  let mut position = 0;
+  loop {
+    let frame = match read_frame(&mut pipe).await {
+      Ok(frame) => frame,
+      Err(e) => return e,
+    };
+    position += 1;
+    match message(&frame) {
+      Ok(ServiceMessage::Reply(Reply { id, outcome })) => {
+        // Nobody waits any more for the reply of a call that was dropped.
+        if let Some(reply) = waiting.lock().remove(&id) {
+          let _ = reply.send(outcome.map(|json| (Zeroizing::new(json.get().to_owned()), Position(position))));
+        }
+      }
+      Ok(ServiceMessage::Event(Event {
+        event: EventKind::StateChanged,
+        data,
+      })) => match serde_json::from_str(data.get()) {
+        Ok(state) => subscriber.send(BackendEvent::State {
+          owner: owner.to_owned(),
+          at: Position(position),
+          state,
+        }),
+        Err(e) => tracing::warn!("StateChanged not decoded: {:?}", e.classify()),
+      },
+      Ok(ServiceMessage::Event(_)) => tracing::debug!("an event of a later backend: ignored"),
+      Err(e) => return e,
+    }
+  }
+}
+
+/// `Hello` and its answer, before anything else.
+async fn hello(pipe: &mut (impl AsyncRead + AsyncWrite + Unpin)) -> std::io::Result<HelloReply> {
+  let request = Request {
+    id: 0,
+    method: Method::Hello,
+    params: Hello { range: RANGE },
+  };
+  let request = frame(&request).map_err(|e| Error::other(e.into_failure().detail))?;
+  pipe.write_all(&request).await?;
+  let answer = read_frame(pipe).await?;
+  match message(&answer)? {
+    ServiceMessage::Reply(Reply {
+      id: 0,
+      outcome: Ok(hello),
+    }) => serde_json::from_str(hello.get()).map_err(|e| undecodable(&e)),
+    ServiceMessage::Reply(Reply {
+      outcome: Err(refusal), ..
+    }) => Err(Error::other(format!("refused with {:?}", refusal.code))),
+    _ => Err(Error::new(ErrorKind::InvalidData, "something else came first")),
+  }
+}
+
+/// The envelope of a frame, whose content stays as it came.
+fn message(frame: &[u8]) -> std::io::Result<ServiceMessage<&RawValue>> {
+  serde_json::from_slice(frame).map_err(|e| undecodable(&e))
+}
+
+/// Without the input, which the texts of serde can quote.
+fn undecodable(error: &serde_json::Error) -> Error {
+  let what = format!("an undecodable message ({:?})", error.classify());
+  Error::new(ErrorKind::InvalidData, what)
+}
+
+/// The length, little endian, then the message as JSON.
+fn frame(message: &impl Serialize) -> Result<Zeroizing<Vec<u8>>, CallError> {
+  let json = encode(message)?;
+  let length = u32::try_from(json.len()).ok().filter(|_| json.len() <= MAX_FRAME_LEN);
+  let length = length.ok_or_else(|| {
+    let detail = format!("a request of {} bytes, more than the backend takes", json.len());
+    CallError::Failed(internal(detail))
+  })?;
+  let mut frame = Zeroizing::new(Vec::with_capacity(size_of::<u32>() + json.len()));
+  frame.extend_from_slice(&length.to_le_bytes());
+  frame.extend_from_slice(json.as_bytes());
+  Ok(frame)
+}
+
+/// One frame. After one above the limit the pipe cannot be used any more, since its content stays unread.
+async fn read_frame(pipe: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Zeroizing<Vec<u8>>> {
+  let length = pipe.read_u32_le().await? as usize;
+  if length > MAX_FRAME_LEN {
+    let what = format!("a message of {length} bytes, more than the limit");
+    return Err(Error::new(ErrorKind::InvalidData, what));
+  }
+  let mut frame = Zeroizing::new(vec![0; length]);
+  pipe.read_exact(&mut frame).await?;
+  Ok(frame)
+}
+
+#[cfg(test)]
+mod tests {
+  use std::future::Future;
+
+  use serde_json::{Value, json};
+  use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+
+  use super::*;
+  use crate::protocol::pipe::ErrorCode;
+  use crate::protocol::{PROTOCOL_MAX, PROTOCOL_MIN, Secret, features};
+  use crate::system::BackendInfo;
+
+  const WAIT: Duration = Duration::from_secs(20);
+  const OURS: (u32, u32) = (PROTOCOL_MIN, PROTOCOL_MAX);
+
+  async fn within<T>(wait: impl Future<Output = T>) -> T {
+    tokio::time::timeout(WAIT, wait)
+      .await
+      .expect("nothing within the limit")
+  }
+
+  /// A name of this test alone.
+  fn name() -> String {
+    format!("gp-client-test.{}", uuid::Uuid::new_v4())
+  }
+
+  /// The backend's end of one connection.
+  struct Peer(NamedPipeServer);
+
+  impl Peer {
+    fn free(name: &str) -> Self {
+      Self(ServerOptions::new().create(single_instance::path(name)).unwrap())
+    }
+
+    async fn greet(name: &str, range: (u32, u32), features: &[&str]) -> Self {
+      Self::free(name).greeted(range, features).await
+    }
+
+    async fn greeted(mut self, range: (u32, u32), features: &[&str]) -> Self {
+      within(self.0.connect()).await.unwrap();
+      let hello = self.request().await;
+      assert_eq!(hello, json!({"id": 0, "method": "Hello", "params": {"range": OURS}}));
+      let answer = json!({"range": range, "version": "1.8.0 (test)", "features": features});
+      self.send(json!({"id": 0, "result": answer})).await;
+      self
+    }
+
+    async fn request(&mut self) -> Value {
+      let frame = within(read_frame(&mut self.0)).await.unwrap();
+      serde_json::from_slice(&frame).unwrap()
+    }
+
+    async fn send(&mut self, message: Value) {
+      self.0.write_all(&frame(&message).unwrap()).await.unwrap();
+    }
+
+    async fn ended(&mut self) -> bool {
+      within(self.0.read_u8()).await.is_err()
+    }
+  }
+
+  fn state(attempt: u64) -> Value {
+    json!({"attempt": attempt, "state": {"kind": "disconnecting", "cancelling": false}})
+  }
+
+  async fn owner(events: &mut Events) -> (String, String) {
+    match within(events.next()).await {
+      Some(BackendEvent::Owner { old, new }) => (old, new),
+      Some(BackendEvent::State { .. }) => panic!("a state in place of an owner change"),
+      Some(BackendEvent::Gate(read)) => panic!("{read:?} in place of an owner change"),
+      None => panic!("no more events"),
+    }
+  }
+
+  fn change(old: &str, new: &str) -> (String, String) {
+    (old.to_owned(), new.to_owned())
+  }
+
+  /// A probe through the proxy `proxy`, or through none.
+  fn probe(proxy: Option<&str>) -> ProbeRequest {
+    serde_json::from_value(json!({"target": {
+      "server": "vpn.example.com", "asGateway": false, "clientCertificate": null, "ignoreTlsErrors": false,
+      "profile": {"os": "windows", "osVersion": null, "userAgent": null, "clientVersion": null},
+      "sso": "embedded",
+      "proxy": proxy.map(|url| json!({"url": url, "username": null, "password": null})),
+    }}))
+    .unwrap()
+  }
+
+  #[tokio::test]
+  async fn a_connection_carries_calls_and_states_and_counts_as_a_backend_of_its_own() {
+    let name = name();
+    let pipe = Peer::free(&name);
+    let backend = Backend::at(&name, Trust::SameUser);
+    let mut peer = pipe.greeted(OURS, &["aLaterOne"]).await;
+    let (mut events, first) = within(backend.events()).await;
+    assert_eq!(first.as_deref(), Some("pipe:1"));
+    let info = BackendInfo {
+      version: "1.8.0 (test)".into(),
+      protocol: OURS,
+      features: vec!["aLaterOne".into()],
+    };
+    let gate = GateRead {
+      gate: BackendGate::Ok,
+      info: Some(info),
+    };
+    assert_eq!(backend.gate(Activation::Never).await, Some(gate));
+
+    // A reply finds its call, whatever comes between, and the backend answers in its own order.
+    let (details, read, ()) = tokio::join!(backend.prompt_details(7), backend.state("pipe:1"), async {
+      let details = peer.request().await;
+      let read = peer.request().await;
+      assert_eq!(
+        (&details["method"], &details["params"]),
+        (&json!("PromptDetails"), &json!(7))
+      );
+      peer.send(json!({"event": "OfALaterBackend", "data": {"x": 1}})).await;
+      peer.send(json!({"event": "StateChanged", "data": state(1)})).await;
+      peer.send(json!({"id": read["id"], "result": state(2)})).await;
+      peer.send(json!({"event": "StateChanged", "data": state(3)})).await;
+      let stale = json!({"code": "StalePrompt", "message": "prompt 7 is not current"});
+      peer.send(json!({"id": details["id"], "error": stale})).await;
+    });
+    assert_eq!(details.unwrap_err(), CallError::Stale);
+    let (read, at) = read.unwrap();
+    assert_eq!(read.attempt, 2);
+    for (attempt, older) in [(1, true), (3, false)] {
+      let Some(BackendEvent::State {
+        owner,
+        at: received,
+        state,
+      }) = within(events.next()).await
+      else {
+        panic!("no state");
+      };
+      assert_eq!((owner.as_str(), state.attempt), ("pipe:1", attempt));
+      assert_eq!(received < at, older, "the state of attempt {attempt}");
+    }
+
+    // The end fails the call that waits, and a call about the backend does not wait for the next one.
+    let (disconnected, ()) = tokio::join!(backend.disconnect(), async {
+      assert_eq!(peer.request().await["method"], "Disconnect");
+      drop(peer);
+    });
+    assert_eq!(disconnected.unwrap_err(), stopped(PIPE_ENDED));
+    assert_eq!(owner(&mut events).await, change("pipe:1", ""));
+    assert_eq!(backend.disconnect().await.unwrap_err(), stopped(NOT_RUNNING));
+    assert_eq!(backend.gate(Activation::Never).await, None);
+
+    // One that begins something does.
+    let request = probe(None);
+    let (reply, second) = tokio::join!(backend.probe(&request), async {
+      let mut peer = Peer::greet(&name, OURS, &[]).await;
+      let probe = peer.request().await;
+      assert_eq!((&probe["id"], &probe["method"]), (&json!(1), &json!("Probe")));
+      let failure = json!({"kind": {"code": "network"}, "detail": "d", "server": null});
+      peer
+        .send(json!({"id": 1, "result": {"kind": "error", "failure": failure}}))
+        .await;
+      peer
+    });
+    assert!(matches!(reply, Ok(ProbeReply::Error { .. })), "{reply:?}");
+    assert_eq!(owner(&mut events).await, change("", "pipe:2"));
+    assert!(backend.state("pipe:1").await.is_err());
+    drop(second);
+  }
+
+  #[tokio::test]
+  async fn a_backend_that_stays_away_is_missing_until_it_comes() {
+    let name = name();
+    let backend = Backend::at(&name, Trust::SameUser);
+    let missing = GateRead::without_info(BackendGate::Missing);
+    let (mut events, none) = within(backend.events()).await;
+    assert_eq!(none, None);
+    assert_eq!(within(backend.gate(Activation::Allowed)).await.as_ref(), Some(&missing));
+    assert_eq!(backend.probe(&probe(None)).await.unwrap_err(), stopped(NOT_RUNNING));
+
+    // A check finds it without waiting for the next look.
+    let free = Peer::free(&name);
+    let asked = Instant::now();
+    let (gate, peer) = tokio::join!(backend.gate(Activation::Allowed), free.greeted(OURS, &[]));
+    assert_eq!(gate.map(|read| read.gate), Some(BackendGate::Ok));
+    assert!(asked.elapsed() < LATER / 2, "{:?}", asked.elapsed());
+    assert_eq!(owner(&mut events).await, change("", "pipe:1"));
+
+    // Gone: the gate follows after a while, once, without an owner.
+    let gone = Instant::now();
+    drop(peer);
+    assert_eq!(owner(&mut events).await, change("pipe:1", ""));
+    let Some(BackendEvent::Gate(read)) = within(events.next()).await else {
+      panic!("not the gate");
+    };
+    assert_eq!(read, missing);
+    assert!(gone.elapsed() >= RESTART - SOON, "{:?}", gone.elapsed());
+  }
+
+  #[tokio::test]
+  async fn a_backend_of_another_version_gets_only_the_hello() {
+    let name = name();
+    let pipe = Peer::free(&name);
+    let backend = Backend::at(&name, Trust::SameUser);
+    let newer = (PROTOCOL_MAX + 1, PROTOCOL_MAX + 1);
+    let mut peer = pipe.greeted(newer, &[features::PROXY]).await;
+    let (_events, owner) = within(backend.events()).await;
+    assert_eq!(owner, None);
+    let read = backend.gate(Activation::Never).await.unwrap();
+    assert_eq!(read.gate, BackendGate::TooNew);
+    assert_eq!(read.info.unwrap().protocol, newer);
+    assert_eq!(backend.probe(&probe(None)).await.unwrap_err(), stopped(NOT_RUNNING));
+    assert!(peer.ended().await, "it got more than the Hello");
+  }
+
+  #[tokio::test]
+  async fn an_unknown_server_gets_not_one_byte() {
+    let name = name();
+    let mut pipe = Peer::free(&name);
+    let backend = Backend::at(&name, Trust::Service);
+    within(pipe.0.connect()).await.unwrap();
+    assert!(pipe.ended().await, "something was sent to it");
+    let read = within(backend.gate(Activation::Allowed)).await;
+    assert_eq!(read, Some(GateRead::without_info(BackendGate::Missing)));
+    assert_eq!(backend.probe(&probe(None)).await.unwrap_err(), stopped(NOT_RUNNING));
+  }
+
+  #[tokio::test]
+  async fn a_message_above_the_limit_ends_the_connection() {
+    let name = name();
+    let pipe = Peer::free(&name);
+    let backend = Backend::at(&name, Trust::SameUser);
+    let mut peer = pipe.greeted(OURS, &[]).await;
+    let (mut events, _) = within(backend.events()).await;
+    let length = u32::try_from(MAX_FRAME_LEN + 1).unwrap();
+    peer.0.write_all(&length.to_le_bytes()).await.unwrap();
+    assert_eq!(owner(&mut events).await, change("pipe:1", ""));
+    assert!(peer.ended().await);
+  }
+
+  #[tokio::test]
+  async fn a_proxy_goes_only_to_a_backend_that_takes_one() {
+    let name = name();
+    let pipe = Peer::free(&name);
+    let backend = Backend::at(&name, Trust::SameUser);
+    let mut without = pipe.greeted(OURS, &[]).await;
+    let (mut events, _) = within(backend.events()).await;
+    let request = probe(Some("http://proxy.example.com:3128"));
+    assert_eq!(backend.probe(&request).await.unwrap_err(), CallError::NoProxy);
+    let (scripts, ()) = tokio::join!(backend.vpnc_scripts(), async {
+      let request = without.request().await;
+      assert_eq!(request["method"], "VpncScripts", "the refused probe was sent");
+      without.send(json!({"id": request["id"], "result": []})).await;
+    });
+    assert_eq!(scripts.unwrap(), Vec::<String>::new());
+
+    drop(without);
+    assert_eq!(owner(&mut events).await, change("pipe:1", ""));
+    let mut with = Peer::greet(&name, OURS, &[features::PROXY, features::TUNNEL_ENGINE]).await;
+    let taker = backend.takes_proxy().await.unwrap();
+    assert_eq!((taker.owner.as_str(), taker.takes_engine), ("pipe:2", true));
+    let (reply, ()) = tokio::join!(backend.probe(&request), async {
+      let request = with.request().await;
+      assert_eq!(
+        request["params"]["target"]["proxy"]["url"],
+        "http://proxy.example.com:3128"
+      );
+      drop(with);
+    });
+    assert_eq!(reply.unwrap_err(), stopped(PIPE_ENDED), "sent again on the next one");
+  }
+
+  #[tokio::test]
+  async fn dropped_waits_lose_nothing_and_the_connection_ends_with_its_users() {
+    let name = name();
+    let pipe = Peer::free(&name);
+    let backend = Backend::at(&name, Trust::SameUser);
+    let mut peer = pipe.greeted(OURS, &[]).await;
+    let (mut events, _) = within(backend.events()).await;
+    assert!(tokio::time::timeout(SOON, events.next()).await.is_err());
+    peer.send(json!({"event": "StateChanged", "data": state(1)})).await;
+    assert!(matches!(within(events.next()).await, Some(BackendEvent::State { .. })));
+
+    // The caller of the first request leaves; its late reply is not that of the second.
+    assert!(tokio::time::timeout(SOON, backend.disconnect()).await.is_err());
+    let left = peer.request().await;
+    let (extended, ()) = tokio::join!(backend.extend_session(), async {
+      let request = peer.request().await;
+      assert_eq!(request["method"], "ExtendSession");
+      peer
+        .send(json!({"id": left["id"], "error": {"code": "Busy", "message": ""}}))
+        .await;
+      peer.send(json!({"id": request["id"], "result": null})).await;
+    });
+    assert_eq!(extended, Ok(()));
+
+    drop(backend);
+    assert!(peer.ended().await, "the connection outlived its users");
+    assert!(within(events.next()).await.is_none());
+  }
+
+  #[test]
+  fn frames_hold_their_length_and_have_a_limit() {
+    let short = frame(&json!({"a": "é"})).unwrap();
+    assert_eq!(*short, b"\x0a\0\0\0{\"a\":\"\xc3\xa9\"}");
+    assert_eq!(short.capacity(), short.len());
+    // Two quotes around it.
+    assert!(frame(&"x".repeat(MAX_FRAME_LEN - 2)).is_ok());
+    let CallError::Failed(refused) = frame(&"x".repeat(MAX_FRAME_LEN - 1)).unwrap_err() else {
+      panic!("not a failure");
+    };
+    assert_eq!(refused.kind, FailureKind::Internal);
+  }
+
+  #[test]
+  fn what_the_log_shows_of_a_message_is_not_its_content() {
+    let secret = "cookie-ABCDEF";
+    let error = message(format!(r#"{{"id": "{secret}"}}"#).as_bytes()).unwrap_err();
+    assert!(!format!("{error:?} {error}").contains(secret));
+    let answer = Request {
+      id: 1,
+      method: Method::Answer,
+      params: Answer {
+        prompt_id: 1,
+        answer: PromptAnswer::Mfa {
+          response: Secret::from(secret),
+        },
+      },
+    };
+    assert!(!format!("{answer:?} {:?}", answer.params).contains(secret));
+    assert_eq!(format!("{:?}", ErrorCode::NotAuthorized), "NotAuthorized");
   }
 }

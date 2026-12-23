@@ -379,6 +379,8 @@ fn release_lookup(bus: &Bus) -> Lookup {
     Bus::System if cfg!(windows) => Lookup::nowhere(),
     Bus::System => Lookup::at(updates::GITHUB_API),
     Bus::Session => Lookup::nowhere(),
+    #[cfg(windows)]
+    Bus::Pipe { .. } => Lookup::nowhere(),
   }
 }
 

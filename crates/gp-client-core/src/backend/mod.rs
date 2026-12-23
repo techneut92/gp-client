@@ -2,7 +2,6 @@
 //! encoding, which is JSON. Requests and replies can carry secrets and SAML requests, so nothing here logs
 //! them, and a request is encoded into a buffer of its exact size. The way to the backend is `dbus.rs`, and
 //! `pipe.rs` on Windows.
-#![cfg_attr(windows, expect(dead_code, reason = "there is no service for Windows yet"))]
 
 use std::future::Future;
 use std::time::Duration;
@@ -144,9 +143,14 @@ pub(crate) enum BackendEvent {
     at: Position,
     state: ServiceState,
   },
+  /// What the gate says now that no backend came: none has been there for a while, or one that speaks
+  /// other versions of the protocol.
+  #[cfg(windows)]
+  Gate(GateRead),
 }
 
-/// Whether a call may start the service through D-Bus activation.
+/// Whether a call may start the service through D-Bus activation, or on Windows, where nothing starts it, look
+/// for it again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Activation {
   Allowed,

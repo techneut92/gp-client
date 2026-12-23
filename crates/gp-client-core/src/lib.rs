@@ -33,6 +33,8 @@ pub use handle::CoreHandle;
 pub use handle::{Held, Sent};
 pub use import::ImportError;
 pub use pkcs11::CertInfo;
+#[cfg(windows)]
+pub use runtime::Trust;
 pub use runtime::{Bus, Core, CoreOptions};
 pub use zeroize::Zeroizing;
 

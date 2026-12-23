@@ -501,6 +501,8 @@ impl Actor {
           }
         }
       }
+      #[cfg(windows)]
+      Wake::Inbox(Inbox::Backend(BackendEvent::Gate(read))) => self.set_gate(read),
       Wake::Inbox(Inbox::Lost) => self.on_lost(),
       Wake::Job(generation, event) => self.on_job(generation, event).await,
       Wake::Ping(ping) => self.on_ping(ping),
