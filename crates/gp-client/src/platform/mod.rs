@@ -1,8 +1,10 @@
 //! Desktop specifics the toolkit does not cover.
 
+#[cfg(unix)]
 pub mod x11;
 
 use gpui_kit::{App, Window};
+#[cfg(unix)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 /// Opens `url` in the browser; every URL the app opens goes through here. As in 1.6.1, only http and
@@ -25,8 +27,29 @@ fn is_web_url(url: &str) -> bool {
   })
 }
 
+/// Gives the window manager what the toolkit does not tell it of a new `window`: on X11 the hints of [`x11_hints`].
+pub fn prepare(window: &Window, dialog: bool) {
+  #[cfg(unix)]
+  x11_hints(window, dialog);
+  #[cfg(windows)]
+  let _ = (window, dialog);
+}
+
+/// Brings `window` forward where it is; `false` where only a window that is opened anew comes forward, as on
+/// Wayland (1.8).
+pub fn activate(window: &Window) -> bool {
+  #[cfg(unix)]
+  return x11_activate(window);
+  #[cfg(windows)]
+  {
+    window.activate_window();
+    true
+  }
+}
+
 /// The X11 id of `window`; `None` on Wayland and on the test platform.
-pub fn x11_window(window: &Window) -> Option<u32> {
+#[cfg(unix)]
+fn x11_window(window: &Window) -> Option<u32> {
   match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
     Ok(RawWindowHandle::Xcb(handle)) => Some(handle.window.get()),
     Ok(RawWindowHandle::Xlib(handle)) => u32::try_from(handle.window).ok(),
@@ -37,7 +60,8 @@ pub fn x11_window(window: &Window) -> Option<u32> {
 /// On X11, gives the window manager the hints 1.6.1's GTK windows gave it (1.8): no decorations of its
 /// own, and with `dialog` the dialog type, so tiling window managers float the window. GPUI fixes the
 /// size. Does nothing on Wayland.
-pub fn x11_hints(window: &Window, dialog: bool) {
+#[cfg(unix)]
+fn x11_hints(window: &Window, dialog: bool) {
   let Some(xid) = x11_window(window) else {
     return;
   };
@@ -47,8 +71,9 @@ pub fn x11_hints(window: &Window, dialog: bool) {
 }
 
 /// On X11, asks the window manager to bring `window` forward where it is, unminimized and focused.
-/// Returns `false` on Wayland, where a window is opened anew instead (1.8).
-pub fn x11_activate(window: &Window) -> bool {
+/// Returns `false` on Wayland.
+#[cfg(unix)]
+fn x11_activate(window: &Window) -> bool {
   let Some(xid) = x11_window(window) else {
     return false;
   };
@@ -59,6 +84,7 @@ pub fn x11_activate(window: &Window) -> bool {
 }
 
 /// Runs an X11 request on a thread of its own: it waits on the window manager and the X server.
+#[cfg(unix)]
 fn spawn(name: &str, failed: &'static str, job: impl FnOnce() -> anyhow::Result<()> + Send + 'static) {
   let spawned = std::thread::Builder::new().name(name.into()).spawn(move || {
     if let Err(e) = job() {

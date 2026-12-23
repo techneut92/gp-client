@@ -122,7 +122,7 @@ pub(crate) fn show(surface: Surface, cx: &mut App) {
   if let Some(Shown { handle, arriving }) = cx.global::<Windows>().0.get(&surface).copied() {
     let Some(handle) = handle else { return };
     let kept = handle.update(cx, |_, window, _| {
-      if arriving || window.is_window_active() || platform::x11_activate(window) {
+      if arriving || window.is_window_active() || platform::activate(window) {
         return true;
       }
       window.remove_window();
@@ -136,7 +136,7 @@ pub(crate) fn show(surface: Surface, cx: &mut App) {
   let bounds = Bounds::centered(None, surface.size(), cx);
   let opened = gpui_kit::open_window(options(surface, bounds), cx, move |window, cx| {
     window.set_window_title(surface.title());
-    platform::x11_hints(window, surface == Surface::Main);
+    platform::prepare(window, surface == Surface::Main);
     window.on_window_should_close(cx, move |_, cx| {
       closing(surface, cx);
       true
