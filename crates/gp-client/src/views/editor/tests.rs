@@ -617,7 +617,7 @@ fn the_engine_and_the_rekey_policy_follow_the_backend_and_the_engine(cx: &mut Te
     (draft.tunnel_engine(), draft.rekey_policy(), draft.rekey_minutes)
   };
   assert_eq!(choice(&mut h), (EngineSetting::Default, RekeySetting::Default, 60));
-  assert!(!h.drawn("editor-rekey-native"));
+  assert!(!h.drawn("editor-rekey-native") && !h.drawn("editor-engine-deprecated"));
   assert!(!h.editor(|e| e.dirty));
 
   h.click("dropdown-editor-rekey");
@@ -630,7 +630,7 @@ fn the_engine_and_the_rekey_policy_follow_the_backend_and_the_engine(cx: &mut Te
   h.click("dropdown-editor-engine");
   h.click("editor-engine-option-2");
   assert_eq!(choice(&mut h).0, EngineSetting::Openconnect);
-  assert!(h.drawn("editor-rekey-native"));
+  assert!(h.drawn("editor-rekey-native") && h.drawn("editor-engine-deprecated"));
   h.click("dropdown-editor-rekey");
   assert!(!h.drawn("editor-rekey-option-0"), "the menu is disabled");
   assert_eq!(choice(&mut h).1, RekeySetting::Minutes, "and keeps its choice");
@@ -638,7 +638,7 @@ fn the_engine_and_the_rekey_policy_follow_the_backend_and_the_engine(cx: &mut Te
   h.click("dropdown-editor-engine");
   h.click("editor-engine-option-1");
   assert_eq!(choice(&mut h).0, EngineSetting::Native);
-  assert!(!h.drawn("editor-rekey-native"));
+  assert!(!h.drawn("editor-rekey-native") && !h.drawn("editor-engine-deprecated"));
   h.click("dropdown-editor-rekey");
   assert!(h.drawn("editor-rekey-option-0"));
 }
@@ -781,6 +781,25 @@ fn a_stored_proxy_can_always_be_seen_and_removed(cx: &mut TestAppContext) {
     [&identity.proxy, &identity.proxy_username, &identity.proxy_password].map(|value| value.expose()),
     [""; 3]
   );
+}
+
+#[gpui_kit::test]
+fn openconnect_with_a_proxy_is_not_saved(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-proxy-openconnect"), cx);
+  h.backend(&[features::PROXY]);
+  assert!(!h.drawn("editor-proxy-error"), "no engine to choose");
+  h.backend(&[features::TUNNEL_ENGINE, features::PROXY]);
+  assert!(h.drawn("editor-proxy-error"));
+  h.click("button-editor-save");
+  assert!(h.sent().is_empty(), "Save is disabled");
+  h.click("dropdown-editor-engine");
+  h.click("editor-engine-option-1");
+  assert!(!h.drawn("editor-proxy-error"));
+  h.click("button-editor-save");
+  let save = h.next("save_identity");
+  let (_, identity) = save.saved().expect("an identity");
+  assert_eq!(identity.tunnel_engine(), EngineSetting::Native);
+  assert!(identity.has_proxy());
 }
 
 #[gpui_kit::test]

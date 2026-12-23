@@ -1,7 +1,6 @@
 //! What the editor draws: the header, the rail, the three tabs (ui-manager 18.2) and the footer.
 
 use gp_client_core::identity::{AuthMethod, EngineSetting, Identity, NumericField};
-use gp_sso::proxy::ProxyError;
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -625,21 +624,25 @@ impl Editor {
       vec![
         div()
           .child(label(i18n::settings_engine()))
-          .child(self.menu("editor-engine", Pick::Engine)),
+          .child(self.menu("editor-engine", Pick::Engine))
+          .when(openconnect, |column| {
+            column.child(
+              line()
+                .debug_selector(|| "editor-engine-deprecated".into())
+                .child(i18n::settings_engine_deprecated()),
+            )
+          }),
         rekey,
       ],
     )
   }
 
   /// The proxy and, once it is filled in, its login. Each error shows under the value it is about.
-  fn proxy(&self, draft: &Identity) -> Div {
-    let (address, login) = match form::proxy_error(draft) {
-      Some(found @ (ProxyError::Address | ProxyError::LoginInAddress)) => (Some(found), None),
-      found => (None, found),
-    };
-    let line = |found: Option<ProxyError>| {
-      found.map(|found| error(i18n::proxy_error(found)).debug_selector(|| "editor-proxy-error".into()))
-    };
+  fn proxy(&self, frame: &Frame) -> Div {
+    let draft = &frame.draft;
+    let errors = form::proxy_errors(draft, frame.engine);
+    let line =
+      |found: Option<&'static str>| found.map(|found| error(found).debug_selector(|| "editor-proxy-error".into()));
     let field = |text: Text, placeholder: &'static str, name: &'static str| {
       div()
         .debug_selector(move || name.into())
@@ -648,7 +651,7 @@ impl Editor {
     div()
       .child(label(i18n::settings_lbl_proxy()))
       .child(field(Text::Proxy, PROXY_PLACEHOLDER, "editor-proxy"))
-      .children(line(address))
+      .children(line(errors.address))
       .when(draft.has_proxy(), |proxy| {
         proxy
           .child(label(i18n::manager_username()).mt(px(14.)))
@@ -659,7 +662,7 @@ impl Editor {
           ))
           .child(secret_label(i18n::manager_password()).mt(px(14.)))
           .child(field(Text::ProxyPassword, "", "editor-proxy-password"))
-          .children(line(login))
+          .children(line(errors.login))
       })
   }
 
@@ -718,7 +721,7 @@ impl Editor {
       .child(label(i18n::settings_gateway_ip()).mt(px(14.)))
       .child(self.menu("editor-gateway-ip", Pick::GatewayIp))
       .when(frame.engine, |tab| tab.child(self.engine(draft).mt(px(14.))))
-      .when(frame.proxy, |tab| tab.child(self.proxy(draft).mt(px(14.))))
+      .when(frame.proxy, |tab| tab.child(self.proxy(frame).mt(px(14.))))
       .child(
         grid(
           12.,

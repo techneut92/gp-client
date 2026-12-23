@@ -157,9 +157,27 @@ fn lists(app: &AppSnapshot, feature: &str) -> bool {
   backend.is_some_and(|backend| backend.has(feature))
 }
 
-/// Why the proxy of the form cannot be used; none without a proxy.
-pub(crate) fn proxy_error(draft: &Identity) -> Option<ProxyError> {
-  draft.proxy_options().err()
+/// Why the proxy of the form cannot be used, by the value the error is about; at most one.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProxyErrors {
+  pub address: Option<&'static str>,
+  pub login: Option<&'static str>,
+}
+
+/// None without a proxy. That openconnect cannot use one goes first, and counts with `engine`, as the form
+/// shows the choice only when [`takes_engine`] says so.
+pub(crate) fn proxy_errors(draft: &Identity, engine: bool) -> ProxyErrors {
+  let mut errors = ProxyErrors::default();
+  if engine && draft.engine_refuses_proxy() {
+    errors.address = Some(i18n::manager_err_proxy_engine());
+  } else if let Err(error) = draft.proxy_options() {
+    let about = match error {
+      ProxyError::Address | ProxyError::LoginInAddress => &mut errors.address,
+      ProxyError::NoUsername | ProxyError::Login(_) => &mut errors.login,
+    };
+    *about = Some(i18n::proxy_error(error));
+  }
+  errors
 }
 
 /// The values a numeric field takes (G10).
@@ -227,9 +245,14 @@ pub(crate) fn valid(draft: &Identity, scripts: Option<&[String]>, engine: bool) 
 }
 
 /// The footer's line while Save is disabled: the first number out of range, else the proxy, else the script.
+/// `engine` as in [`numeric_errors`] and [`proxy_errors`].
 pub(crate) fn invalid(draft: &Identity, scripts: Option<&[String]>, engine: bool) -> Option<String> {
-  let proxy =
-    || proxy_error(draft).map(|error| format!("{}: {}", i18n::settings_lbl_proxy(), i18n::proxy_error(error)));
+  let proxy = || {
+    let ProxyErrors { address, login } = proxy_errors(draft, engine);
+    address
+      .or(login)
+      .map(|error| format!("{}: {error}", i18n::settings_lbl_proxy()))
+  };
   let script =
     || script_error(&draft.vpnc_script, scripts).map(|error| format!("{}: {error}", i18n::settings_lbl_vpnc_script()));
   numeric_errors(draft, engine)
@@ -676,6 +699,31 @@ mod tests {
     ] {
       assert!(valid(&draft, None, false));
     }
+  }
+
+  #[test]
+  fn openconnect_with_a_proxy_blocks_save_where_the_form_shows_the_engine() {
+    let mut draft = proxied("http://proxy.example.com:3128", "", "");
+    for engine in [EngineSetting::Default, EngineSetting::Native] {
+      draft.tunnel_engine = engine.as_str().into();
+      assert!(valid(&draft, None, true), "{engine:?}");
+    }
+    draft.tunnel_engine = EngineSetting::Openconnect.as_str().into();
+    assert!(valid(&draft, None, false), "a backend without the option");
+    for address in ["http://proxy.example.com:3128", "proxy"] {
+      draft.proxy = address.into();
+      for (locale, text) in [
+        (Locale::En, "Proxy: openconnect cannot use a proxy. Choose Native."),
+        (Locale::Nl, "Proxy: openconnect kan geen proxy gebruiken. Kies Native."),
+        (Locale::Fy, "Proxy: openconnect kin gjin proxy br\u{fb}ke. Kies Native."),
+      ] {
+        with_locale(locale, || {
+          assert_eq!(invalid(&draft, None, true).as_deref(), Some(text), "{address}")
+        });
+      }
+    }
+    draft.proxy = "  ".into();
+    assert!(valid(&draft, None, true), "no proxy");
   }
 
   #[test]

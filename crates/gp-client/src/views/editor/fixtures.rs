@@ -292,6 +292,12 @@ fn editor(name: &str) -> Option<EditorState> {
       identity.proxy = "http://jdoe@proxy.example.com:3128".into();
       editing(identity, Tab::Connection)
     }
+    "editor-proxy-openconnect" => {
+      let mut identity = vault("saml")?;
+      identity.tunnel_engine = EngineSetting::Openconnect.as_str().to_owned();
+      identity.proxy = "http://proxy.example.com:3128".into();
+      editing(identity, Tab::Connection)
+    }
     "editor-duplicate-name" => {
       let mut editor = editing(vault("auto")?, Tab::Details);
       draft(&mut editor).name = "Password".to_owned();
