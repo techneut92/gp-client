@@ -4,20 +4,23 @@
 mod support;
 
 use std::io::{BufRead, BufReader};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use gp_protocol::{CertificateReason, Failure, FailureKind, SamlMethod, Secret};
-use gp_sso::contract::{CompletionSource, MAX_REQUEST_LEN, RetryReason, SameSite, SessionCookie, SsoResult};
+use gp_protocol::{CertificateReason, Failure, FailureKind, ProxyOptions, SamlMethod, Secret};
+use gp_sso::contract::{
+  CompletionSource, MAX_REQUEST_LEN, RetryReason, SameSite, SessionCookie, SsoRequest, SsoResult,
+};
 use gtk4::glib;
 
 use support::desktop::{Backend, Desktop, Key, WmRequest, backends};
 use support::gui;
 use support::helper::{Ended, Helper, LONG, command, command_line, gone, kill, request, web_processes};
+use support::proxy::{Kind, Policy, Proxy};
 use support::server::{Pki, Request, Response, Server};
 
 const LOCAL: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 1);
@@ -1406,6 +1409,251 @@ fn test_desktops_leave_no_display_behind() {
   drop(desktop);
   for file in [format!("/tmp/.X{number}-lock"), format!("/tmp/.X11-unix/X{number}")] {
     assert!(!Path::new(&file).exists(), "{file} was left behind");
+  }
+}
+
+/// A relay for the names a test uses, which no resolver knows: a load past the proxy reaches nothing.
+const BY_NAME: &str = "http://idp.example.com/saml";
+const PROXY_LOGIN: (&str, &str) = ("jdoe@proxy", "S3cr3t:/%41 ?#");
+
+fn through(proxy: &Proxy, login: Option<(&str, &str)>, saml_request: impl Into<String>, data: &Path) -> SsoRequest {
+  let mut request = request(SamlMethod::Redirect, saml_request, data);
+  request.proxy = Some(proxy.options(login));
+  request
+}
+
+/// The login is in no argument, environment variable or line of the helper and the processes it starts.
+fn assert_login_kept(helper: &Helper) {
+  assert!(!helper.saw("S3cr3t") && !helper.saw("@proxy"), "{}", helper.stderr());
+  let mut pids = web_processes(helper.pid());
+  pids.push(helper.pid());
+  for pid in pids {
+    for file in ["cmdline", "environ"] {
+      let held = std::fs::read(format!("/proc/{pid}/{file}")).unwrap_or_default();
+      assert!(!String::from_utf8_lossy(&held).contains("S3cr3t"), "{pid} {file}");
+    }
+  }
+}
+
+#[test]
+fn every_load_goes_through_the_proxy() {
+  let _gui = gui();
+  let desktop = Desktop::new(Backend::X11);
+  for kind in [Kind::Http, Kind::Socks5] {
+    for login in [None, Some(PROXY_LOGIN)] {
+      let case = format!("{kind:?} {login:?}");
+      let server = Server::http(LOCAL, |req| match (req.header("host"), req.route()) {
+        (Some("idp.example.com"), "/saml") => page(
+          "<img src=\"http://static.example.com/logo.png\"><script>addEventListener('load', () => \
+           fetch('http://api.example.com/', { mode: 'no-cors', credentials: 'omit' }).finally(() => \
+           setTimeout(() => location.href = '/done', 1500)))</script>",
+        ),
+        (Some("idp.example.com"), "/done") => Response::redirect(callback()),
+        _ => Response::not_found(),
+      });
+      let policy = login.map_or(Policy::Open, |(username, password)| Policy::Login(username, password));
+      let proxy = Proxy::start(kind, policy, &server.authority());
+      let mut helper = Helper::start(&desktop, &through(&proxy, login, BY_NAME, &desktop.dir("data")));
+      wait_for("the page", LONG, || server.served("/logo.png"));
+      assert_login_kept(&helper);
+      let ended = helper.wait(LONG);
+      success(&ended, CompletionSource::Callback);
+      assert_login_kept(&helper);
+      let seen = proxy.seen();
+      for name in ["idp.example.com", "static.example.com", "api.example.com"] {
+        assert!(
+          seen.targets.iter().any(|target| target.starts_with(name)),
+          "{case}: {name} is not in {:?}",
+          seen.targets
+        );
+      }
+      let sent = login.map(|(username, password)| format!("{username}:{password}"));
+      assert!(
+        seen.logins.iter().all(|seen| Some(seen) == sent.as_ref()) && seen.logins.is_empty() == sent.is_none(),
+        "{case}: {:?}",
+        seen.logins
+      );
+      assert!(
+        server
+          .requests()
+          .iter()
+          .all(|req| req.header("proxy-authorization").is_none())
+      );
+    }
+  }
+}
+
+#[test]
+fn an_https_page_loads_through_the_proxy() {
+  let _gui = gui();
+  let desktop = Desktop::new(Backend::X11);
+  let pki = Pki::new();
+  let (username, password) = PROXY_LOGIN;
+  for kind in [Kind::Http, Kind::Socks5] {
+    let server = Server::https(LOCAL, pki.server(false), |_| Response::redirect(callback()));
+    let proxy = Proxy::start(kind, Policy::Login(username, password), &server.authority());
+    let mut trusted = through(&proxy, Some(PROXY_LOGIN), server.url("/saml"), &desktop.dir("data"));
+    trusted.ca_files = vec![pki.write_ca(&desktop.dir("ca"))];
+    let ended = Helper::start(&desktop, &trusted).wait(LONG);
+    success(&ended, CompletionSource::Callback);
+    assert!(proxy.seen().targets.contains(&server.authority()), "{kind:?}");
+  }
+}
+
+#[test]
+fn a_proxy_that_stops_the_load_is_a_page_that_does_not_load() {
+  let _gui = gui();
+  let desktop = Desktop::with_keyboard(Backend::X11);
+  let pki = Pki::new();
+  let server = Server::https(LOCAL, pki.server(false), |_| Response::redirect(callback()));
+  let wants = Policy::Login(PROXY_LOGIN.0, PROXY_LOGIN.1);
+  let wrong = Some((PROXY_LOGIN.0, "S3cr3t-wrong"));
+  let cases = [
+    (Kind::Http, wants, wrong, 1),
+    // GLib logs in on each connection, and WebKit opens one ahead of the load.
+    (Kind::Socks5, wants, wrong, 2),
+    (Kind::Http, wants, None, 0),
+    (Kind::Socks5, wants, None, 0),
+    (Kind::Http, Policy::Answer("403 Forbidden"), None, 0),
+    (Kind::Http, Policy::Answer("502 Bad Gateway"), None, 0),
+    (
+      Kind::Http,
+      Policy::Answer(
+        "407 Proxy Authentication Required\r\nProxy-Authenticate: Other realm=\"proxy\"\r\nContent-Type: text/html",
+      ),
+      Some(PROXY_LOGIN),
+      0,
+    ),
+  ];
+  for (kind, policy, login, sent) in cases {
+    for scheme in ["https", "http"] {
+      // An answer of the proxy to a plain http load is a page like any other, unless it asks for a login.
+      if scheme == "http" && matches!(policy, Policy::Answer(answer) if !answer.starts_with("407")) {
+        continue;
+      }
+      let case = format!("{kind:?} {policy:?} {login:?} {scheme}");
+      let proxy = Proxy::start(kind, policy, &server.authority());
+      let url = format!("{scheme}://{}/saml", server.authority());
+      let mut stopped = through(&proxy, login, url, &desktop.dir("data"));
+      let mut helper = Helper::start(&desktop, &stopped);
+      let ended = helper.wait(LONG);
+      assert!(
+        matches!(
+          ended.result(),
+          SsoResult::Retry {
+            reason: RetryReason::LoadFailed,
+            ..
+          }
+        ),
+        "{case}\n{}",
+        ended.stderr
+      );
+      assert!(!helper.mapped(&desktop), "{case}: a window was shown\n{}", ended.stderr);
+      assert_login_kept(&helper);
+      let logins = proxy.seen().logins.len();
+      assert!(logins <= sent && (logins > 0) == (sent > 0), "{case}: {logins}");
+
+      stopped.attempt = 2;
+      let mut helper = Helper::start(&desktop, &stopped);
+      helper.expect_note("status Failed, row shown", LONG);
+      std::thread::sleep(SETTLED);
+      assert!(
+        !helper.saw("the server asks for credentials"),
+        "{case}: a prompt was shown"
+      );
+      desktop.press(&[Key::Tab, Key::Return]);
+      let ended = helper.wait(LONG);
+      let failure = failure(&ended);
+      assert_eq!(failure.kind, FailureKind::SignInLoadFailed, "{case}");
+      assert_eq!(failure.server, Some(server.authority()), "{case}\n{}", ended.stderr);
+      assert!(proxy.seen().logins.len() <= logins + sent, "{case}");
+      assert!(proxy.seen().targets.is_empty(), "{case}");
+    }
+  }
+  assert!(server.requests().is_empty());
+}
+
+#[test]
+fn a_proxy_that_cannot_be_reached_or_used_loads_nothing() {
+  let _gui = gui();
+  let desktop = Desktop::new(Backend::X11);
+  let server = Server::http(LOCAL, |_| Response::redirect(callback()));
+  let [closed, _] = free_ports();
+  let run = |url: String| {
+    let mut request = request(SamlMethod::Redirect, server.url("/saml"), &desktop.dir("data"));
+    request.proxy = Some(ProxyOptions {
+      url,
+      username: None,
+      password: None,
+    });
+    Helper::start(&desktop, &request).wait(LONG)
+  };
+  for scheme in ["http", "socks5"] {
+    let ended = run(format!("{scheme}://{LOCAL}:{closed}"));
+    assert!(
+      matches!(
+        ended.result(),
+        SsoResult::Retry {
+          reason: RetryReason::LoadFailed,
+          ..
+        }
+      ),
+      "{scheme}\n{}",
+      ended.stderr
+    );
+    let ended = run(format!("{scheme}://256.256.256.256:{closed}"));
+    assert_eq!(failure(&ended).kind, FailureKind::SignInLoadFailed, "{scheme}");
+  }
+  assert!(server.requests().is_empty());
+}
+
+/// Only the proxy gets the login of the proxy: a server behind it that asks for credentials asks the user.
+#[test]
+fn a_server_behind_the_proxy_never_gets_its_login() {
+  let _gui = gui();
+  let desktop = Desktop::new(Backend::X11);
+  let server = Server::http(LOCAL, |_| {
+    page("<p>Sign in</p>")
+      .status(401)
+      .header("www-authenticate", "Basic realm=\"proxy\"")
+  });
+  let (username, password) = PROXY_LOGIN;
+  let proxy = Proxy::start(Kind::Http, Policy::Login(username, password), &server.authority());
+  let mut helper = Helper::start(
+    &desktop,
+    &through(&proxy, Some(PROXY_LOGIN), BY_NAME, &desktop.dir("data")),
+  );
+  helper.expect_note("the server asks for credentials", LONG);
+  helper.expect_mapped(&desktop, LONG);
+  assert!(
+    server
+      .requests()
+      .iter()
+      .all(|req| req.header("authorization").is_none())
+  );
+  helper.close_stdin();
+  assert_eq!(helper.wait(LONG).code, Some(1));
+}
+
+/// WebKit names no host for a proxy with an IPv6 address, and the login still reaches it.
+#[test]
+fn a_proxy_on_ipv6_gets_its_login() {
+  let _gui = gui();
+  let desktop = Desktop::new(Backend::X11);
+  let server = Server::http(LOCAL, |_| Response::redirect(callback()));
+  let (username, password) = PROXY_LOGIN;
+  for kind in [Kind::Http, Kind::Socks5] {
+    let wants = Policy::Login(username, password);
+    let Ok(proxy) = Proxy::bind(Ipv6Addr::LOCALHOST.into(), kind, wants, &server.authority()) else {
+      eprintln!("skipped: this machine has no IPv6 loopback");
+      return;
+    };
+    let ended = Helper::start(
+      &desktop,
+      &through(&proxy, Some(PROXY_LOGIN), BY_NAME, &desktop.dir("data")),
+    )
+    .wait(LONG);
+    success(&ended, CompletionSource::Callback);
   }
 }
 

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gp_protocol::{CertificateReason, Failure, FailureKind, SamlMethod, Secret};
+use gp_protocol::{CertificateReason, Failure, FailureKind, ProxyOptions, SamlMethod, Secret};
 use gp_sso::contract::{
   CONTRACT_VERSION, CompletionSource, RetryReason, SameSite, SessionCookie, SsoData, SsoRequest, SsoResult, SsoStrings,
   UserAgent,
@@ -52,6 +52,11 @@ fn request() -> SsoRequest {
     lang: "nl".into(),
     strings: strings(),
     session_cookies: vec![session_cookie()],
+    proxy: Some(ProxyOptions {
+      url: "http://proxy.example.com:3128".into(),
+      username: Some("proxy-user-SENTINEL".into()),
+      password: Some(Secret::new("proxy-pw-SENTINEL")),
+    }),
   }
 }
 
@@ -226,6 +231,7 @@ fn request_round_trips_in_camel_case() {
     "lang",
     "strings",
     "sessionCookies",
+    "proxy",
   ];
   expected.sort_unstable();
   assert_eq!(keys, expected);
@@ -236,6 +242,10 @@ fn request_round_trips_in_camel_case() {
   );
   assert_eq!(wire["strings"]["tlsReasonNotYetValid"], "not yet valid");
   assert_eq!(wire["strings"]["statusCertBypassed"], "Certificate checks are off");
+  let proxy = json!({
+    "url": "http://proxy.example.com:3128", "username": "proxy-user-SENTINEL", "password": "proxy-pw-SENTINEL"
+  });
+  assert_eq!(wire["proxy"], proxy);
 
   assert_eq!(serde_json::from_str::<SsoRequest>(&line).unwrap(), request);
 }
@@ -269,6 +279,16 @@ fn session_cookies_may_be_left_out() {
   assert!(!line.contains("sessionCookies"), "{line}");
 }
 
+/// Without a proxy the request is what a helper from before it understands; with one, that helper refuses the field.
+#[test]
+fn a_proxy_is_sent_only_when_there_is_one() {
+  let mut request = request();
+  request.proxy = None;
+  let line = serde_json::to_string(&request).unwrap();
+  assert!(!line.contains("proxy"), "{line}");
+  assert_eq!(serde_json::from_str::<SsoRequest>(&line).unwrap(), request);
+}
+
 #[test]
 fn request_without_a_projected_default() {
   let mut wire = serde_json::to_value(request()).unwrap();
@@ -283,9 +303,10 @@ fn request_without_a_projected_default() {
 fn debug_hides_the_saml_request_and_sign_in_data() {
   let debug = format!("{:?}", request());
   assert!(
-    !debug.contains("SENTINEL") && debug.contains("session_cookies: 1"),
+    !debug.contains("SENTINEL") && debug.contains("session_cookies: 1, proxy: true"),
     "{debug}"
   );
+  assert!(!debug.contains("proxy.example.com"), "{debug}");
   assert!(!debug.contains("SAMLRequest") && debug.contains(&format!("saml_request_len: {}", SAML_REQUEST.len())));
 
   const VALUES: [&str; 4] = [

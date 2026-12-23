@@ -1,6 +1,6 @@
 [package]
 name = "gp-sso"
-description = "Sign-in contract types and the callback, HTML and header parsers shared by GP Client and its sign-in helper."
+description = "Sign-in contract types, the callback, HTML and header parsers, and the check of a proxy, shared by GP Client and its sign-in helper."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

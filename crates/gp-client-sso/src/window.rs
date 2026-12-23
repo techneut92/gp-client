@@ -17,6 +17,7 @@ use webkit6::{
 };
 
 use crate::end::{self, failed, note};
+use crate::proxy::Proxy;
 use crate::status::{self, Action, Machine, Stage, Status, TlsProblem};
 use crate::tls::{self, Bundles};
 use crate::{uri, user_agent};
@@ -74,6 +75,7 @@ struct Flow {
   row: Row,
   web: WebView,
   session: NetworkSession,
+  proxy: Option<Proxy>,
   bundles: Bundles,
   /// Hosts already checked against the CA bundles.
   checked: RefCell<HashSet<String>>,
@@ -94,6 +96,10 @@ impl Flow {
       settings.set_gtk_application_prefer_dark_theme(true);
     }
     let session = network_session(&request);
+    let proxy = request.proxy.as_ref().map(|options| {
+      Proxy::set(&session, options)
+        .unwrap_or_else(|detail| end::finish(failed(FailureKind::SignInLoadFailed, detail, None)))
+    });
     let context = WebContext::new();
     context.set_preferred_languages(&[request.lang.as_str()]);
     let web = WebView::builder()
@@ -103,6 +109,10 @@ impl Flow {
     web.set_vexpand(true);
     if let Some(settings) = WebViewExt::settings(&web) {
       settings.set_enable_fullscreen(false);
+      if proxy.is_some() {
+        // WebRTC would send its own packets past the proxy.
+        settings.set_enable_webrtc(false);
+      }
       let webkit = settings.user_agent().unwrap_or_default();
       let agent = &request.user_agent;
       match user_agent::compose(&agent.prefix, agent.projected_default.as_deref(), &webkit) {
@@ -140,6 +150,7 @@ impl Flow {
       row,
       web,
       session,
+      proxy,
       checked: RefCell::default(),
       generation: Cell::new(0),
       settle: Cell::new(0),
@@ -320,10 +331,18 @@ impl Flow {
     });
   }
 
-  /// A server asks for credentials: a client certificate request continues without one, as 1.6.1's webview did, and
-  /// a server that requires one fails the handshake; a PIN request ends the sign-in; a password prompt is left to the
-  /// user.
+  /// The proxy asks for credentials: it gets the login of the request, or the load fails. A server asks for
+  /// credentials: a client certificate request continues without one, as 1.6.1's webview did, and a server that
+  /// requires one fails the handshake; a PIN request ends the sign-in; a password prompt is left to the user.
   fn authenticate(self: &Rc<Self>, request: &AuthenticationRequest) -> bool {
+    if request.is_for_proxy()
+      && let Some(proxy) = &self.proxy
+    {
+      if !proxy.authenticate(request) {
+        self.stopped_by_proxy();
+      }
+      return true;
+    }
     match request.scheme() {
       AuthenticationScheme::ClientCertificateRequested => {
         note!("the server asks for a client certificate, continuing without one");
@@ -410,6 +429,9 @@ impl Flow {
       }
       LoadEvent::Committed => {
         note!("committed {}", label(&current));
+        if self.answered_by_proxy(&current) {
+          return self.stopped_by_proxy();
+        }
         self.follow_page(Some(&current));
         if uri::is_web(&current) {
           self.update(Machine::answered);
@@ -464,6 +486,10 @@ impl Flow {
   }
 
   fn load_failed(self: &Rc<Self>, failing: &str, error: &glib::Error) -> bool {
+    if error.matches(PolicyError::FrameLoadInterruptedByPolicyChange) && self.answered_by_proxy(failing) {
+      self.stopped_by_proxy();
+      return true;
+    }
     if gp_sso::is_callback_uri(failing)
       || error.matches(NetworkError::Cancelled)
       || error.matches(PolicyError::FrameLoadInterruptedByPolicyChange)
@@ -479,6 +505,36 @@ impl Flow {
     let handshake = error.is::<gio::TlsError>();
     self.failed_at(Some(failing), |machine, server| machine.load_failed(handshake, server));
     true
+  }
+
+  /// Whether the proxy answered instead of the server of `target`. WebKit takes a tunnel the proxy refused for an answer
+  /// of that server, with the proxy's status and no header at all.
+  fn answered_by_proxy(&self, target: &str) -> bool {
+    if self.proxy.is_none() {
+      return false;
+    }
+    let answer = self.web.main_resource().and_then(|resource| resource.response());
+    answer.is_some_and(|answer| match answer.status_code() {
+      407 => true,
+      200..300 => false,
+      _ => {
+        let mut headers = 0;
+        if let Some(answered) = answer.http_headers() {
+          answered.foreach(|_, _| headers += 1);
+        }
+        headers == 0 && uri::has_scheme(target, "https")
+      }
+    })
+  }
+
+  /// The proxy did not let the load through, which fails it as an unreachable server does.
+  fn stopped_by_proxy(self: &Rc<Self>) {
+    note!("the proxy stopped the load");
+    let requested = self.requested.borrow().clone();
+    self.failed_at(requested.as_deref(), |machine, server| {
+      machine.load_failed(false, server)
+    });
+    self.web.stop_loading();
   }
 
   fn tls_failed(

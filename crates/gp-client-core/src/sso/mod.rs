@@ -171,16 +171,19 @@ const LOGGED_LINES: usize = 20;
 const LOGGED_LINE_MAX: usize = 300;
 const LOGGED_WORD_MAX: usize = 80;
 
-/// The end of the helper's stderr for the log. The helper itself writes no secrets there, but GTK, WebKit and a web
-/// process may: a URI keeps only its scheme and host, and a word too long to be prose keeps only its length.
+/// The end of the helper's stderr for the log.
 pub(crate) fn last_lines(stderr: &[String]) -> impl Iterator<Item = String> + '_ {
   stderr[stderr.len().saturating_sub(LOGGED_LINES)..]
     .iter()
     .filter(|line| !line.trim().is_empty())
-    .map(|line| {
-      let words: Vec<String> = line.split_whitespace().map(logged_word).collect();
-      words.join(" ").chars().take(LOGGED_LINE_MAX).collect()
-    })
+    .map(|line| logged_line(line))
+}
+
+/// A line of the helper's stderr for the log. The helper itself writes no secrets there, but GTK, WebKit and a web
+/// process may: a URI keeps only its scheme and host, and a word too long to be prose keeps only its length.
+pub(crate) fn logged_line(line: &str) -> String {
+  let words: Vec<String> = line.split_whitespace().map(logged_word).collect();
+  words.join(" ").chars().take(LOGGED_LINE_MAX).collect()
 }
 
 fn logged_word(word: &str) -> String {
@@ -297,6 +300,7 @@ pub(crate) fn request(launch: Launch<'_>) -> SsoRequest {
     lang: launch.texts.lang,
     strings: launch.texts.strings,
     session_cookies: launch.session_cookies,
+    proxy: None,
   }
 }
 
