@@ -20,8 +20,10 @@ use crate::keyring::{PinStore, SecretService};
 use crate::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent, ImportState, VaultStatus};
 use crate::session::{self, SessionCommand};
 use crate::system::{self, SystemCommand};
+#[cfg(unix)]
+use crate::tiling;
 use crate::vault::{Vault, VaultError};
-use crate::{autostart, paths, pkcs11, tiling};
+use crate::{autostart, paths, pkcs11};
 
 /// The D-Bus bus the backend is reached on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,6 +368,7 @@ fn sync_desktop_files(state: &CoreState) {
     tracing::warn!("autostart entry not updated: {e}");
   }
   drop(store);
+  #[cfg(unix)]
   tiling::ensure(dir, &state.env.current_desktop);
 }
 
@@ -726,6 +729,7 @@ mod tests {
     root.join("host-config/autostart/gp-client.desktop")
   }
 
+  #[cfg(unix)]
   fn cosmic_rules(root: &Path) -> PathBuf {
     root.join("host-config/cosmic/com.system76.CosmicSettings.WindowRules/v1/tiling_exception_custom")
   }
@@ -738,7 +742,9 @@ mod tests {
     let mut app = core.app();
     settle(&mut app, |s| s.keyring_available).await;
     assert!(!app.borrow().vault.exists);
+    #[cfg(unix)]
     assert!(autostart_entry(root.path()).exists(), "run_at_startup defaults to on");
+    #[cfg(unix)]
     assert!(cosmic_rules(root.path()).exists());
     assert!(!root.path().join("host-config/pop-shell").exists());
 
@@ -935,6 +941,7 @@ mod tests {
   }
 
   /// The entry is a link outside the Flatpak's grants, which cannot be written.
+  #[cfg(unix)]
   #[tokio::test]
   async fn a_settings_save_writes_the_autostart_entry_only_when_its_settings_change() {
     let root = tempfile::tempdir().unwrap();
@@ -1017,7 +1024,9 @@ mod tests {
     let mut app = core.app();
     let snapshot = settle(&mut app, |s| s.keyring_available).await;
     assert!(snapshot.vault.unlocking && !snapshot.vault.unlocked);
+    #[cfg(unix)]
     assert!(autostart_entry(root.path()).exists());
+    #[cfg(unix)]
     assert!(cosmic_rules(root.path()).exists());
 
     drop(prompt);

@@ -2,6 +2,8 @@
 //! backend's life and the gate, against gp-mock-service and gp-fake-sso. The tests without a scenario
 //! number bring their own scenario, a backend that D-Bus activation starts, or a fake backend of their
 //! own.
+// They need a session bus.
+#![cfg(unix)]
 
 #[path = "session_harness.rs"]
 mod harness;

@@ -101,6 +101,7 @@ pub(crate) fn restart_argv(scope: Option<FlatpakScope>) -> Vec<String> {
 
 /// Replaces this process with the binary at `exe`, which an upgrade may have replaced on disk. Returns
 /// only on failure, with what went wrong.
+#[cfg(unix)]
 pub(crate) fn reexec(exe: Option<PathBuf>) -> String {
   use std::os::unix::process::CommandExt;
 
@@ -112,9 +113,16 @@ pub(crate) fn reexec(exe: Option<PathBuf>) -> String {
   std::process::Command::new(path).exec().to_string()
 }
 
+/// Windows cannot replace a process, and nothing there restarts the app yet.
+#[cfg(windows)]
+pub(crate) fn reexec(_exe: Option<PathBuf>) -> String {
+  "this version cannot restart itself on Windows".into()
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[cfg(unix)]
   use crate::system::script::{NO_CURL, harness};
 
   const ARCH: &str = std::env::consts::ARCH;
@@ -235,6 +243,7 @@ mod tests {
   /// The self-update runs as the user and cannot install curl: without it, nothing is downloaded or
   /// installed and the failure names curl. The manual step installs curl first on the hosts the install
   /// table says may lack it.
+  #[cfg(unix)]
   #[test]
   fn a_host_without_curl_is_told_what_is_missing() {
     let script = self_update_script("2.1.0", FlatpakScope::User).unwrap();
@@ -277,6 +286,7 @@ mod tests {
 
   /// R19 for the bundle: the same checked download, then `flatpak install` into the running
   /// installation.
+  #[cfg(unix)]
   #[test]
   fn the_self_update_checks_the_bundle_and_keeps_the_installation() {
     let script = self_update_script("2.1.0", FlatpakScope::User).unwrap();

@@ -14,6 +14,7 @@ pub mod confirm;
 pub mod details;
 pub mod dropdown;
 pub mod field;
+#[cfg_attr(windows, path = "../platform/windows/file_chooser.rs")]
 pub mod file_chooser;
 #[cfg(feature = "capture")]
 pub mod gallery;

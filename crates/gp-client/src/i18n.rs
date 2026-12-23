@@ -18,6 +18,10 @@ use gp_sso::proxy::{ProxyError, ProxyKind};
 use gpui_kit::SharedString;
 
 /// A key no code calls fails the build as dead code, unless `i18n/pending-keys.txt` lists it (1.12).
+#[cfg_attr(
+  windows,
+  allow(dead_code, reason = "the texts of the tray, which has no icon on Windows yet")
+)]
 mod generated {
   include!(concat!(env!("OUT_DIR"), "/i18n_gen.rs"));
 }

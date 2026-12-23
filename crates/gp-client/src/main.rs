@@ -7,13 +7,14 @@ mod editor_fixtures;
 mod i18n;
 mod platform;
 mod store;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod test_bus;
 #[allow(
   dead_code,
   reason = "the tokens, shadows and gradients are drawn by the views of A1 to A4"
 )]
 mod theme;
+#[cfg_attr(windows, path = "platform/windows/tray.rs")]
 mod tray;
 mod views;
 #[allow(dead_code, reason = "the views of A2 to A4 draw the widgets")]

@@ -15,14 +15,26 @@ use crate::{store, theme, tray, widgets, windows};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UiCmd {
   Reveal,
+  #[cfg_attr(
+    windows,
+    allow(dead_code, reason = "nothing on Windows calls it before the tray has an icon")
+  )]
   Quit,
 }
 
+#[cfg_attr(
+  windows,
+  allow(dead_code, reason = "nothing on Windows calls it before the tray has an icon")
+)]
 struct Commands(UnboundedSender<UiCmd>);
 
 impl Global for Commands {}
 
 /// The sender the tray holds.
+#[cfg_attr(
+  windows,
+  allow(dead_code, reason = "nothing on Windows calls it before the tray has an icon")
+)]
 pub(crate) fn commands(cx: &App) -> UnboundedSender<UiCmd> {
   cx.global::<Commands>().0.clone()
 }

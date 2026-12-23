@@ -1068,6 +1068,7 @@ fn a_restored_offset_gives_way_to_the_scrollbar_and_the_store_follows(cx: &mut T
 }
 
 /// Parity scenario 5: Browse asks the desktop portal's file chooser, a fake one on a private bus.
+#[cfg(unix)]
 mod portal {
   use std::collections::{HashMap, VecDeque};
   use std::sync::{Arc, Mutex, PoisonError};

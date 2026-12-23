@@ -46,6 +46,10 @@ impl RealHost {
   }
 
   fn command(&self, argv: &[String]) -> io::Result<Command> {
+    // Every command is one of a Linux host.
+    if cfg!(windows) {
+      return Err(io::ErrorKind::Unsupported.into());
+    }
     let argv = on_host(self.flatpak, argv);
     let (program, args) = argv
       .split_first()
@@ -361,7 +365,10 @@ fn origin_of(remote: &str, url: Option<&str>, branch: Option<&str>) -> FlatpakOr
 /// A host for tests that answers each command as told and records them (design 7.2).
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod fake {
+  #[cfg(unix)]
   use std::os::unix::process::ExitStatusExt;
+  #[cfg(windows)]
+  use std::os::windows::process::ExitStatusExt;
   use std::sync::{Mutex, PoisonError};
 
   use super::*;
@@ -452,7 +459,10 @@ pub(crate) mod fake {
         .rfind(|(start, _)| starts(argv, start))
         .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
       Ok(Output {
+        #[cfg(unix)]
         status: std::process::ExitStatus::from_raw(answer.code << 8),
+        #[cfg(windows)]
+        status: std::process::ExitStatus::from_raw(answer.code.cast_unsigned()),
         stdout: answer.stdout.clone().into_bytes(),
         stderr: answer.stderr.clone().into_bytes(),
       })
@@ -484,6 +494,7 @@ mod tests {
     );
   }
 
+  #[cfg(unix)]
   #[test]
   fn a_host_command_gets_its_input_on_stdin() {
     let host = RealHost { flatpak: false };

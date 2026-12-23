@@ -864,6 +864,7 @@ mod tests {
       report.starts_with(&format!("GP Client {APP_VERSION} (native package, dnf)\n")),
       "{report}"
     );
+    #[cfg(unix)]
     assert!(report.contains("WebKitGTK: 2.54.1; GTK: 4.24.1"), "{report}");
     assert!(core.app().borrow().updates.checking, "the lookup still waits");
     assert!(begun.elapsed() < timeout, "something waited for the release server");

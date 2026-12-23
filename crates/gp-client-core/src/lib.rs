@@ -2,15 +2,18 @@
 
 pub mod config;
 pub mod identity;
+#[cfg_attr(windows, path = "windows/notify.rs")]
 pub mod notify;
 pub mod paths;
 pub mod ping;
 pub mod session;
+#[cfg_attr(windows, path = "windows/single_instance.rs")]
 pub mod single_instance;
 pub mod sso;
 pub mod system;
 pub mod vault;
 
+#[cfg_attr(windows, path = "windows/autostart.rs")]
 mod autostart;
 mod backend;
 mod handle;
@@ -18,6 +21,7 @@ mod import;
 mod keyring;
 mod pkcs11;
 mod runtime;
+#[cfg(unix)]
 mod tiling;
 
 pub use gp_protocol as protocol;

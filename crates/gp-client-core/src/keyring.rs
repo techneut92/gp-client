@@ -2,16 +2,22 @@
 //! or broken secret store reads as "nothing stored". Blocking D-Bus calls: core calls them in
 //! `spawn_blocking`.
 
-use std::sync::Arc;
-use std::time::Duration;
+#[cfg(unix)]
+use std::{sync::Arc, time::Duration};
 
-use keyring_core::{CredentialStore, Entry, Error};
+#[cfg(unix)]
+use keyring_core::CredentialStore;
+use keyring_core::{Entry, Error};
 use zeroize::Zeroizing;
 
+#[cfg(unix)]
 use crate::APP_ID;
 
+#[cfg(unix)]
 const ACCOUNT: &str = "vault-master-pin";
+#[cfg(unix)]
 const SECRET_SERVICE: &str = "org.freedesktop.secrets";
+#[cfg(unix)]
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Where the remembered PIN lives; [`SecretService`] in the app.
@@ -26,7 +32,14 @@ pub(crate) trait PinStore: Send + Sync {
 
 pub(crate) struct SecretService;
 
+/// Nothing keeps the PIN on Windows yet.
+#[cfg(windows)]
+fn entry() -> Option<Entry> {
+  None
+}
+
 /// The item through libdbus, found by its service and user attributes as keyring 3 wrote it in 1.6.1.
+#[cfg(unix)]
 fn entry() -> Option<Entry> {
   dbus_secret_service_keyring_store::Store::new()
     .and_then(|store| {
@@ -40,6 +53,7 @@ fn entry() -> Option<Entry> {
 impl PinStore for SecretService {
   /// Asks the session bus whether `org.freedesktop.secrets` has an owner or can be activated; the
   /// Flatpak may talk to that name, so its bus proxy answers too.
+  #[cfg(unix)]
   fn available(&self) -> bool {
     let probe = async {
       let bus = zbus::connection::Builder::session()
@@ -60,6 +74,11 @@ impl PinStore for SecretService {
     zbus::block_on(probe)
       .inspect_err(|e| tracing::debug!("secret service unavailable: {e}"))
       .unwrap_or(false)
+  }
+
+  #[cfg(windows)]
+  fn available(&self) -> bool {
+    false
   }
 
   fn load(&self) -> Option<Zeroizing<String>> {

@@ -868,7 +868,7 @@ impl PlatformHeadlessRenderer for Recorder {
 
 /// A headless app with the real text system and `assets`, whose renderer records every frame.
 fn recording(assets: Arc<dyn AssetSource>) -> (HeadlessAppContext, Glyphs, Images) {
-  let text_system = gpui_kit::platform::current_platform(true).text_system();
+  let text_system = crate::theme::fonts::tests::text_system();
   let (glyphs, images) = (Glyphs::default(), Images::default());
   let recorded = (glyphs.clone(), images.clone());
   let mut hcx = HeadlessAppContext::with_platform(text_system, assets, move || {

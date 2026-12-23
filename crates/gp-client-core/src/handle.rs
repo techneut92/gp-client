@@ -99,6 +99,7 @@ impl CoreHandle {
     }
   }
 
+  #[cfg_attr(windows, allow(dead_code, reason = "nothing on Windows calls it yet"))]
   pub(crate) fn runtime(&self) -> &tokio::runtime::Handle {
     &self.runtime
   }
@@ -282,6 +283,7 @@ impl CoreHandle {
 
   /// A `globalprotectcallback:` URL forwarded by another instance; answers whether a waiting sign-in
   /// took it, which is the sender's reply (2.8).
+  #[cfg_attr(windows, allow(dead_code, reason = "nothing on Windows calls it yet"))]
   pub(crate) fn callback(&self, url: String) -> oneshot::Receiver<bool> {
     self.ask(|reply| Command::Session(SessionCommand::Callback { url, reply }))
   }

@@ -139,6 +139,7 @@ pub(crate) enum SessionCommand {
   },
   /// A `globalprotectcallback:` URL forwarded by another instance. `reply` is `false` when no sign-in
   /// waits for it or its data is invalid (2.8 step 5, R14); the sender then gets 1.
+  #[cfg_attr(windows, allow(dead_code, reason = "nothing on Windows calls it yet"))]
   Callback {
     url: String,
     reply: oneshot::Sender<bool>,

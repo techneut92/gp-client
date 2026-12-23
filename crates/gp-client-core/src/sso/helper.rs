@@ -7,6 +7,7 @@
 //! no copy of them is left behind by a buffer that grew.
 
 use std::collections::VecDeque;
+#[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
@@ -87,12 +88,17 @@ impl Drop for Group {
   }
 }
 
+#[cfg(unix)]
 #[expect(unsafe_code, reason = "killpg(2) on the helper's own process group")]
 fn kill_group(pgid: i32) {
   // SAFETY: killpg takes two integers and touches no memory; `pgid` is the helper's pid, the leader of
   // the group it was spawned into, and the leader is not reaped yet, so the id is still that group's.
   let _ = unsafe { libc::killpg(pgid, libc::SIGKILL) };
 }
+
+/// Windows has no process groups: there [`stop`] kills the helper by its handle, and so does the drop of it.
+#[cfg(windows)]
+fn kill_group(_pgid: i32) {}
 
 /// The request and its newline, at most [`MAX_REQUEST_LEN`] bytes before it.
 fn request_line(request: &SsoRequest) -> Result<Zeroizing<Vec<u8>>, String> {
@@ -115,8 +121,14 @@ fn request_line(request: &SsoRequest) -> Result<Zeroizing<Vec<u8>>, String> {
 }
 
 /// The exit code, 128 plus the signal for a helper a signal ended, as a shell reports it.
+#[cfg(unix)]
 fn exit_code(status: ExitStatus) -> Option<i32> {
   status.code().or_else(|| status.signal().map(|signal| 128 + signal))
+}
+
+#[cfg(windows)]
+fn exit_code(status: ExitStatus) -> Option<i32> {
+  status.code()
 }
 
 /// How the launch ended, and the exit code of the helper when one was reaped. Waits for `one` first.
@@ -154,8 +166,9 @@ async fn launch(
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
-    .process_group(0)
-    .kill_on_drop(false);
+    .kill_on_drop(cfg!(windows));
+  #[cfg(unix)]
+  command.process_group(0);
   let mut child = match command.spawn() {
     Ok(child) => child,
     Err(e) => return Ended::NotStarted(format!("helper not started: {e}")),
@@ -259,6 +272,8 @@ async fn stop(child: &mut Child, stdin: ChildStdin, group: &mut Group) -> std::i
     Err(_) => {
       tracing::info!("the sign-in helper did not exit when its input closed; killing its process group");
       group.kill();
+      #[cfg(windows)]
+      child.start_kill()?;
       child.wait().await
     }
   };
@@ -346,7 +361,7 @@ fn keep_line(ring: &Mutex<VecDeque<String>>, line: &[u8], render_failed: Option<
   ring.push_back(line);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
   use std::time::Instant;
 

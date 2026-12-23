@@ -4,6 +4,8 @@
 //! handler with the real xdg-mime, against that home and empty system directories. Every `tracing` event
 //! of that process is captured at TRACE, and no test passes with a canary in it or in the process's stdout
 //! and stderr, where a desktop session's journal would take them (R3).
+// They need a session bus.
+#![cfg(unix)]
 #![allow(dead_code, reason = "each test binary uses a part of the harness")]
 
 use std::io::{Read, Write};

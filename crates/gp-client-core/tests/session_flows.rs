@@ -1,5 +1,7 @@
 //! Design 7.4 scenarios 1 to 10, 21 and 22, the tunnel engine option, the proxy, R21 and `vpnc_script_rejected`:
 //! sign-in flows from connect to disconnect against gp-mock-service and gp-fake-sso.
+// They need a session bus.
+#![cfg(unix)]
 
 #[path = "session_harness.rs"]
 mod harness;

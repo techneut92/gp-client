@@ -639,6 +639,7 @@ mod tests {
     );
   }
 
+  #[cfg(unix)]
   #[tokio::test]
   async fn a_missing_or_failing_helper_reads_as_unknown() {
     let dir = tempfile::tempdir().unwrap();

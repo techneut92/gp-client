@@ -4,6 +4,8 @@
 //! in the test process's stdout and stderr, so the other session tests cover their flows too: a pasted
 //! callback (s02), a PIN typed at the prompt (s04), a key file and its password (s05a), a gateway password
 //! (s09b) and a saved sign-in with its rejection (s10).
+// They need a session bus.
+#![cfg(unix)]
 
 #[path = "session_harness.rs"]
 mod harness;

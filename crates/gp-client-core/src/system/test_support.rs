@@ -133,6 +133,11 @@ pub(crate) fn build(root: &Path) -> runtime::Started {
   runtime::build(options, env, &tokio::runtime::Handle::current())
 }
 
+/// Windows starts no script by this name, so there the versions stay unknown.
+#[cfg(windows)]
+fn write_helper(_path: &Path) {}
+
+#[cfg(unix)]
 fn write_helper(path: &Path) {
   use std::os::unix::fs::PermissionsExt;
   std::fs::write(

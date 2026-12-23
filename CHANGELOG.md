@@ -10,6 +10,16 @@ Client, where the GUI and the `gpservice` backend were released in lockstep. Fro
 versions **independently** of the backend (which the GUI updates from
 [GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)).
 
+## [Unreleased]
+
+### Added
+
+- **GP Client builds and opens on Windows 11.** The program carries the C runtime
+  with it. The window opens with the bundled fonts and says that the backend
+  service is missing. Not there yet on Windows: the service, the tray, the
+  remembered PIN, notifications, the start at sign-in, one running program per
+  user and the built-in sign-in window.
+
 ## [2.1.0] - 2026-12-24
 
 The choice of a tunnel engine, the rekey policy and the proxy need backend

@@ -76,7 +76,8 @@ mod store;
 mod test_bus;
 #[path = "../theme/mod.rs"]
 mod theme;
-#[path = "../tray.rs"]
+#[cfg_attr(not(windows), path = "../tray.rs")]
+#[cfg_attr(windows, path = "../platform/windows/tray.rs")]
 mod tray;
 #[path = "../views/mod.rs"]
 mod views;

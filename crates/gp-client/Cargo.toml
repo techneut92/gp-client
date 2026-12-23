@@ -34,11 +34,7 @@ gpui-kit.workspace = true
 gpui-pre.workspace = true
 gpui-pre-platform.workspace = true
 image.workspace = true
-ksni.workspace = true
-ashpd.workspace = true
 sys-locale.workspace = true
-x11rb.workspace = true
-raw-window-handle.workspace = true
 png.workspace = true
 tokio.workspace = true
 futures.workspace = true
@@ -49,6 +45,12 @@ tracing-subscriber.workspace = true
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni.workspace = true
+ashpd.workspace = true
+x11rb.workspace = true
+raw-window-handle.workspace = true
 
 [build-dependencies]
 serde.workspace = true
