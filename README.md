@@ -163,7 +163,7 @@ There is no release for Windows yet. This is what its installer does.
 You need Windows 11 on x64 and the rights of an administrator. The sign-in window needs WebView2, which is a part of
 Windows 11; Setup says so when it is missing.
 
-1. Compare the SHA-256 of `gp-client-<version>-x64-setup.exe` with the one that is published beside it:
+1. Compare the SHA-256 of `gp-client-<version>-x64-setup.exe` with the one in `SHA256SUMS` of the same release:
    `Get-FileHash gp-client-<version>-x64-setup.exe`. The installer has no signature, so this is the only way to see that
    it is the right file, and Windows warns when you start it for the first time.
 2. Double-click it. Windows asks for the rights by itself, so do not choose "Run as administrator": Setup then knows

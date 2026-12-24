@@ -92,6 +92,8 @@ arch=$version
 apk=$version"
 check fail "$fake/scripts/check-version.sh" --versions v0.0.1
 
+installer=gp-client-$version-x64-setup.exe
+
 # assets DIR TAG [APK]: a complete asset set of TAG, with Alpine packages when APK is set.
 assets() {
   rm -rf "$1"
@@ -102,7 +104,7 @@ assets() {
   esac
   for name in io.github.techneut92.GPClient-x86_64.flatpak io.github.techneut92.GPClient-aarch64.flatpak \
     "gp-client_${deb}_amd64.deb" "gp-client_${deb}_arm64.deb" "gp-client-$rpm-1.x86_64.rpm" \
-    "gp-client-$rpm-1.aarch64.rpm" "gp-client-$arch-1-x86_64.pkg.tar.zst"; do
+    "gp-client-$rpm-1.aarch64.rpm" "gp-client-$arch-1-x86_64.pkg.tar.zst" "$installer"; do
     echo "$name" >"$1/$name"
   done
   if [ -n "${3-}" ]; then
@@ -153,7 +155,20 @@ mv "$dir/gp-client_$version-rc.2-1_amd64.deb" "$dir/gp-client_$version~rc.2-1_am
 sums "$dir"
 assets_check fail "$dir" "$rc"
 
-for extra in GP.Client_1.6.1_amd64.AppImage gp-client-flathub.tar.gz notes.txt; do
+for tag in "$rc" "v$version"; do
+  assets "$dir" "$tag"
+  rm "$dir/$installer"
+  sums "$dir"
+  assets_check fail "$dir" "$tag"
+done
+
+# The app looks for the version alone, also when the tag is one of an rc.
+assets "$dir" "$rc"
+mv "$dir/$installer" "$dir/gp-client-$version-rc.2-x64-setup.exe"
+sums "$dir"
+assets_check fail "$dir" "$rc"
+
+for extra in GP.Client_1.6.1_amd64.AppImage gp-client-flathub.tar.gz notes.txt "$installer.sha256"; do
   assets "$dir" "$rc"
   echo extra >"$dir/$extra"
   sums "$dir"

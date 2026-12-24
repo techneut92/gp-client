@@ -34,6 +34,7 @@ licence fields name `GPL-3.0-or-later AND OFL-1.1`.
 | `gp-client-<version>-1.<arch>.rpm` | x86_64, aarch64 | cargo-generate-rpm from the same binaries | installed in `fedora:44`, `rpm -V` |
 | `gp-client-<version>-1-x86_64.pkg.tar.zst` | x86_64 | `packaging/arch/PKGBUILD` in `archlinux:base-devel` | namcap, installed |
 | `gp-client-<version>-r0-<arch>.apk` | x86_64, aarch64 | `packaging/alpine/APKBUILD` in `alpine:3.25` | allowed to fail; attached only when the musl build also passes the capture tests |
+| `gp-client-<version>-x64-setup.exe` | x86_64 | `packaging/windows/build.ps1` on Windows Server 2025, with the service (see [Windows](#windows)) | `build.ps1`, before it makes the installer; nothing installs it in the workflow |
 | `SHA256SUMS` | | the publish job | `scripts/release-assets-check.sh` |
 
 Every installed package goes through `packaging/smoke/installed.sh`: both
@@ -61,6 +62,9 @@ metainfo release `X.Y.Z~rc.N` of type `development`.
 workflow. GitHub turns a `~` in an asset name into a dot, so the deb and rpm
 files of an rc have a `-` there instead, such as
 `gp-client_2.0.0-rc.1-1_amd64.deb`. The binaries print `X.Y.Z` either way.
+The installer for Windows takes its version from `Cargo.toml` and has no rc
+in it: that of an rc is `gp-client-X.Y.Z-x64-setup.exe` too. Who installed one
+is not offered the release `X.Y.Z` that follows, and installs it by hand.
 
 The deb and the rpm are built on Ubuntu 24.04 with stable Rust, so they need
 glibc 2.39 and GTK 4.14 or newer. Their package metadata, dependencies
@@ -89,6 +93,9 @@ included, is in `[package.metadata.deb]` and
   `release-assets-check.sh`; the lint workflow runs it.
 - `packaging/flatpak/cargo-sources.sh --check` must pass, which the release
   checks run too.
+- `packaging/windows/service-tag.txt` names the release of the service that
+  goes into the installer for Windows. That release has to exist, and both
+  lock files have to name the same `gp-protocol`.
 - The release checks also run the tests marked `at_release`. No text waits for
   a caller (`i18n/pending-keys.txt` is empty), no item in
   `crates/gp-client/src` expects to be dead code (`expect(dead_code)`), every
@@ -207,9 +214,12 @@ without it.
 ## Windows
 
 One installer, made with [Inno Setup 7](https://jrsoftware.org/isinfo.php) from `packaging/windows/gp-client.iss`, brings
-the app, the sign-in window and the service to `C:\Program Files\GP Client`. The release workflow does not build it yet.
-On a Windows 11 with Rust, Inno Setup 7, PowerShell 7 and what OpenSSL needs to build (Perl and NASM), with a clean
-checkout of both repositories side by side:
+the app, the sign-in window and the service to `C:\Program Files\GP Client`. The release workflow builds it, from the tag
+of the app and the release of the service that `packaging/windows/service-tag.txt` names. To take a newer service, change
+that file. Inno Setup and NASM have a fixed version in `release.yaml`, and Inno Setup a SHA-256 too.
+
+By hand it takes a Windows 11 with Rust and its component `rust-docs`, Inno Setup 7, PowerShell 7 and what OpenSSL needs
+to build (Perl and NASM), and a clean checkout of both repositories side by side:
 
 ```powershell
 packaging\windows\build.ps1 -Backend ..\GlobalProtect-Service
@@ -219,11 +229,11 @@ packaging\windows\build.ps1 -Backend ..\GlobalProtect-Service
 changes that are not committed, when the two were made with another `gp-protocol`, when a program does not print the
 version of its checkout, and `gpservice` the commit too, or when one needs a DLL that is not a part of Windows, such as
 the Visual C++ runtime. The result is `target\installer\gp-client-<version>-x64-setup.exe` with its
-SHA-256 beside it.
+SHA-256 beside it. The workflow uploads the installer only, and `SHA256SUMS` lists it with the other assets.
 
 The programs hold the paths of the folders that they were built in, for the messages of a crash. When those lie in the
 folder of a user they name that user, and `build.ps1` stops. So both checkouts, `CARGO_HOME` and `RUSTUP_HOME` lie
-elsewhere, such as in `D:\`. The form for tests takes any programs.
+elsewhere, such as in `D:\`. The workflow does that too. The form for tests takes any programs.
 
 **Licences.** `licenses.ps1` writes them into the folder `licenses` of the installation: those of both programs, all
 crates in them, OpenSSL, the fonts and the standard library of Rust. It compares the texts that a crate brings with the
@@ -291,7 +301,9 @@ The app looks on GitHub for a release newer than itself. A release counts when i
 `gp-client-<version>-x64-setup.exe` and `SHA256SUMS`, and until one has them the app says that it is the newest. "Update"
 downloads both to `%LOCALAPPDATA%\io.github.techneut92.GPClient\updates`, compares the hash, and runs the installer
 without arguments. The app holds the file open, so no other user can change it between the check and the question for the
-rights of an administrator. A program that already runs as the same user can, also in what Setup unpacks. The release workflow has to upload the installer under that name and list it in `SHA256SUMS`.
+rights of an administrator. A program that already runs as the same user can, also in what Setup unpacks.
+`scripts/release-assets-check.sh` stops a release
+without the installer or without its line in `SHA256SUMS`.
 
 The app writes the installer without a mark of the web, so SmartScreen does not look at an update.
 
