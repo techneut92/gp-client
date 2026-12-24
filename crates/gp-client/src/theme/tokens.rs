@@ -23,7 +23,7 @@ pub const fn hexa(rgb: u32, a: f32) -> Rgba {
 
 /// Whether the app draws the compact design: smaller sizes with texts that stay readable
 /// (`super::size`). Nothing else decides this.
-pub const COMPACT: bool = cfg!(windows);
+pub const COMPACT: bool = true;
 
 /// The greys of the texts in the full design and in the compact one. Those of 1.6.1 fall below the WCAG
 /// minimum in places; the smaller texts of the compact design all meet it (`tests/contrast.rs`).
@@ -201,9 +201,10 @@ pub fn tabular_nums() -> FontFeatures {
   FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
-/// Window content boxes (1.8), before the scale of the compact design. There the editor and the settings
-/// are larger, as their texts shrink less than the window.
-pub const MAIN_SIZE: (f32, f32) = (460.0, 822.0);
+/// Window content boxes (1.8), before the scale of the compact design, which makes whole pixels of them:
+/// Wayland does not round every half pixel the same way. There the editor and the settings are larger, as
+/// their texts shrink less than the window.
+pub const MAIN_SIZE: (f32, f32) = (460.0, 824.0);
 pub const EDITOR_SIZE: (f32, f32) = if COMPACT { (712.0, 800.0) } else { (690.0, 740.0) };
 pub const SETTINGS_SIZE: (f32, f32) = if COMPACT { (664.0, 800.0) } else { (640.0, 720.0) };
 

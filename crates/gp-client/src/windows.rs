@@ -311,26 +311,20 @@ mod tests {
   use gpui_kit::point;
 
   use super::*;
-  use crate::theme::exact;
-  use crate::theme::tokens::COMPACT;
 
   #[test]
   fn options_follow_1_8_with_the_app_icon() {
-    let sizes = if COMPACT {
-      [(345., 616.5), (534., 600.), (498., 600.)]
-    } else {
-      [(460., 822.), (690., 740.), (640., 720.)]
-    };
-    for (surface, (w, h)) in [Surface::Main, Surface::Editor, Surface::Settings]
-      .into_iter()
-      .zip(sizes)
-    {
+    for (surface, (w, h)) in [
+      (Surface::Main, MAIN_SIZE),
+      (Surface::Editor, EDITOR_SIZE),
+      (Surface::Settings, SETTINGS_SIZE),
+    ] {
       let bounds = Bounds {
         origin: point(px(10.), px(20.)),
         size: surface.size(),
       };
       let o = options(surface, bounds);
-      assert_eq!(o.window_min_size, Some(size(exact(w), exact(h))), "{surface:?}");
+      assert_eq!(o.window_min_size, Some(size(px(w), px(h))), "{surface:?}");
       assert_eq!(o.window_bounds, Some(WindowBounds::Windowed(bounds)));
       assert!(o.titlebar.is_none());
       assert_eq!(o.window_decorations, Some(WindowDecorations::Client));
@@ -343,13 +337,24 @@ mod tests {
     }
     let low = Bounds {
       origin: point(px(0.), px(0.)),
-      size: size(px(460.), px(752.)),
+      size: size(px(MAIN_SIZE.0), px(MAIN_SIZE.1 - 70.)),
     };
     let smallest = options(Surface::Main, low).window_min_size;
-    assert_eq!(
-      smallest.map(|size| size.height),
-      Some(px(if cfg!(windows) { 752. } else { 822. }))
-    );
+    let kept = if cfg!(windows) { low.size } else { Surface::Main.size() };
+    assert_eq!(smallest, Some(kept));
+  }
+
+  /// The parts of a Wayland window do not all round a half pixel the same way.
+  #[test]
+  fn every_window_is_whole_pixels() {
+    for surface in [Surface::Main, Surface::Editor, Surface::Settings] {
+      let Size { width, height } = surface.size().map(f32::from);
+      assert_eq!(
+        (width.fract(), height.fract()),
+        (0., 0.),
+        "{surface:?}: {width} x {height}"
+      );
+    }
   }
 
   #[test]
