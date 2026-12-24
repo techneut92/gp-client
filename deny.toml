@@ -41,5 +41,3 @@ deny = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# gp-protocol by git rev until 1.8.0 is on crates.io.
-allow-git = ["https://github.com/techneut92/gp-protocol"]

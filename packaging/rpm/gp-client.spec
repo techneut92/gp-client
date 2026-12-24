@@ -3,7 +3,7 @@
 
 Name:           gp-client
 # packaging/rpm/srpm.sh sets prerelease for an rc tag: 2.0.0~rc.1 sorts before 2.0.0.
-Version:        2.0.1%{?prerelease:~%{prerelease}}
+Version:        2.1.0%{?prerelease:~%{prerelease}}
 Release:        1%{?dist}
 Summary:        GlobalProtect-compatible VPN client
 
@@ -86,6 +86,12 @@ test "$(%{buildroot}%{_bindir}/gp-client --version)" = "gp-client $(sed -n 's/^v
 %{_datadir}/icons/hicolor/256x256/apps/io.github.techneut92.GPClient.png
 
 %changelog
+* Thu Dec 24 2026 Dylan Westra <dylanwestra@gmail.com> - 2.1.0-1
+- With backend 1.8.0 each identity can choose the tunnel engine and its rekey
+  policy, and can connect through an HTTP or SOCKS5 proxy.
+- The openconnect engine is deprecated: a notice advises the native one.
+- Notifications show text from a server literally.
+
 * Mon Dec 21 2026 Dylan Westra <dylanwestra@gmail.com> - 2.0.1-1
 - Connecting again no longer asks for the full sign-in: the identity
   provider's session cookies last until the app quits, as in 1.6.1.

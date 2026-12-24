@@ -10,7 +10,10 @@ Client, where the GUI and the `gpservice` backend were released in lockstep. Fro
 versions **independently** of the backend (which the GUI updates from
 [GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)).
 
-## [Unreleased]
+## [2.1.0] - 2026-12-24
+
+The choice of a tunnel engine, the rekey policy and the proxy need backend
+1.8.0. Everything else works with 1.7.0 and newer, as before.
 
 ### Added
 - **Tunnel engine and rekey policy per identity.** With a backend that offers

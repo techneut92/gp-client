@@ -10,7 +10,7 @@ members = [
 exclude = ["spikes", "vendor"]
 
 [workspace.package]
-version = "2.0.1"
+version = "2.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -72,8 +72,6 @@ rcgen = "0.14"
 # gpui-pre-linux 0.3.16 with a window that is not resizable held at its size (vendor/gpui-pre-linux/PATCHES.md).
 [patch.crates-io]
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
-# Until gp-protocol 1.8.0 is on crates.io.
-gp-protocol = { git = "https://github.com/techneut92/gp-protocol", rev = "63ce28547ff3e562fe5f1b8bc33ee72db8691656" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
