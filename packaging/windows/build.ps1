@@ -137,6 +137,14 @@ Copy-Item "$client\gp-client.exe", "$sso\gp-client-sso.exe", "$service\gpservice
   "-dStage=$stage" $(if ($Test) { "-dTest=$Test" } else { '-dRelease' }) "$PSScriptRoot\gp-client.iss"
 if ($LASTEXITCODE) { throw 'Inno Setup did not make the installer' }
 
+# The messages of a crash name the source, and OpenSSL the folder that it was built in.
+$named = Get-ChildItem $stage -Filter *.exe | Where-Object {
+  [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($_.FullName)).Contains($env:USERPROFILE, 'OrdinalIgnoreCase')
+}
+if ($named) {
+  Write-Warning "The programs hold the path of your own folder: $($named.Name -join ', '). Give them to nobody else. A release is built where cargo, rustup and both checkouts are outside the folder of a user."
+}
+
 $hash = (Get-FileHash "$Output\$name.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$Output\$name.exe.sha256", "$hash  $name.exe`n")
 "$Output\$name.exe`nSHA-256 $hash"
