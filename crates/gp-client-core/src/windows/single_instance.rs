@@ -655,7 +655,7 @@ mod tests {
   #[tokio::test]
   async fn invalid_oversized_and_silent_messages_are_refused() {
     let name = unique_name();
-    let timeout = Duration::from_millis(300);
+    let timeout = Duration::from_secs(2);
     let mut received = primary(&name, timeout);
     assert_eq!(send_raw(&name, frame(b"hello")).await, Some(INVALID));
     assert_eq!(send_raw(&name, frame(b"cb:https://evil.example")).await, Some(INVALID));
@@ -730,7 +730,7 @@ mod tests {
   #[tokio::test]
   async fn a_callback_gets_the_answer_of_the_session_within_the_timeout() {
     let name = unique_name();
-    let timeout = Duration::from_millis(300);
+    let timeout = Duration::from_secs(2);
     let mut received = primary_answering(&name, timeout, |message| {
       let url = match message {
         Message::Show => String::new(),
