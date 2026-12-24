@@ -1010,6 +1010,8 @@ impl Render for Sample {
         .child("Verbinding wordt verbroken")
     };
     theme::text_root(div())
+      // The boxes are made for this size of the text, whatever the design.
+      .text_size(exact(theme::tokens::FONT_SIZE_BASE))
       .size_full()
       .relative()
       .child(label(20., 90.))
