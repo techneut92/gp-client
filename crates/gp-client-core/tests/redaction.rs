@@ -13,16 +13,19 @@ use gp_client_core::identity::{AuthMethod, Identity, StoredGateway, StoredSignIn
 use gp_client_core::protocol::{
   AuthCredential, ClientCertificate, ConnectAuthRequest, ProbeRequest, PromptAnswer, SavedSignIn, Secret, SecretBytes,
 };
-use gp_client_core::session::ChallengeAnswer;
 use gp_client_core::session::snapshot::Challenge;
+use gp_client_core::session::{ChallengeAnswer, ProxyRefusal};
 use gp_sso::contract::{SsoData, SsoRequest, SsoResult};
-use harness::{NAME, Session, assert_clean, identity, isolated, signal_bodies};
+use harness::{NAME, PROXY_PASSWORD, PROXY_USER, Session, assert_clean, identity, isolated, signal_bodies};
 use serde_json::json;
 
 fn secret_identity() -> Identity {
   let mut identity = identity(AuthMethod::SmartCard);
   identity.pin = Secret::new("S3cr3t-PIN-4711");
   identity.key_password = Secret::new("hunter2-pw");
+  identity.proxy = Secret::new(format!("http://{PROXY_USER}:{PROXY_PASSWORD}@proxy.example.com:3128"));
+  identity.proxy_username = Secret::new(PROXY_USER);
+  identity.proxy_password = Secret::new(PROXY_PASSWORD);
   identity.saved_sign_in = Some(StoredSignIn {
     server: "vpn.example.com".into(),
     username: "alice".into(),
@@ -42,6 +45,11 @@ fn secret_identity() -> Identity {
 fn debug_never_shows_a_secret() {
   let identity = secret_identity();
   assert_clean("Identity", &format!("{identity:?}"));
+  assert_clean("IdentitySummary", &format!("{:?}", identity.summary(None)));
+  let refused = identity.proxy_options().unwrap_err();
+  assert_clean("ProxyError", &format!("{refused:?} {refused}"));
+  let refused = ProxyRefusal::Stored(refused);
+  assert_clean("ProxyRefusal", &format!("{refused:?} {refused}"));
   assert_clean("StoredSignIn", &format!("{:?}", identity.saved_sign_in));
   let saved: SavedSignIn = identity.saved_sign_in.as_ref().unwrap().to_wire();
   assert_clean("SavedSignIn", &format!("{saved:?}"));
@@ -51,7 +59,8 @@ fn debug_never_shows_a_secret() {
     "clientCertificate": {"kind": "pkcs11", "uri": "pkcs11:manufacturer=piv_II;id=%01;type=cert", "pin": "S3cr3t-PIN-4711"},
     "ignoreTlsErrors": false,
     "profile": {"os": "linux", "osVersion": null, "userAgent": null, "clientVersion": null},
-    "sso": "embedded"
+    "sso": "embedded",
+    "proxy": {"url": "http://proxy.example.com:3128", "username": PROXY_USER, "password": PROXY_PASSWORD}
   });
   let tunnel = serde_json::to_value(identity.tunnel_options()).unwrap();
   let credentials = [
@@ -111,7 +120,8 @@ fn debug_never_shows_a_secret() {
     "samlRequest": "https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL",
     "userAgent": {"prefix": "PAN GlobalProtect", "projectedDefault": null}, "ignoreTlsErrors": false,
     "forgetOrigins": [], "attempt": 1, "dataDir": "/tmp", "cacheDir": "/tmp", "caFiles": [], "lang": "en",
-    "strings": serde_json::to_value(harness::strings()).unwrap()
+    "strings": serde_json::to_value(harness::strings()).unwrap(),
+    "proxy": {"url": "http://proxy.example.com:3128", "username": PROXY_USER, "password": PROXY_PASSWORD}
   }))
   .unwrap();
   assert_clean("SsoRequest", &format!("{request:?}"));
@@ -127,6 +137,7 @@ fn s19_no_canary_in_signals_snapshots_or_logs() {
     || async {
       let mut card = secret_identity();
       card.saved_sign_in = None;
+      card.proxy = Secret::default();
       card.cert_manufacturer = "piv_II".into();
       card.cert_id = "01".into();
       card.remember_sign_in = true;

@@ -4,7 +4,9 @@
 
 use gp_client_core::CertInfo;
 use gp_client_core::identity::{AuthMethod, Identity, NumericField};
-use gp_client_core::protocol::Secret;
+use gp_client_core::protocol::{Secret, features};
+use gp_client_core::session::snapshot::AppSnapshot;
+use gp_sso::proxy::ProxyError;
 use gpui_kit::SharedString;
 
 use crate::i18n;
@@ -102,6 +104,11 @@ pub(crate) fn for_save(draft: &Identity) -> Option<Identity> {
     identity.password = Secret::default();
   }
   identity.remember_sign_in = draft.remember_sign_in && !draft.as_gateway;
+  identity.proxy = Secret::new(draft.proxy.expose().trim());
+  if !draft.has_proxy() {
+    identity.proxy_username = Secret::default();
+    identity.proxy_password = Secret::default();
+  }
   Some(identity)
 }
 
@@ -135,29 +142,77 @@ pub(crate) fn number(text: &str) -> u32 {
   text.parse().unwrap_or(0)
 }
 
-/// The error under the grid for a value outside its range (G10).
+/// Whether the backend takes an engine and a rekey policy, so the form shows them.
+pub(crate) fn takes_engine(app: &AppSnapshot) -> bool {
+  lists(app, features::TUNNEL_ENGINE)
+}
+
+/// Whether the backend takes a proxy.
+pub(crate) fn takes_proxy(app: &AppSnapshot) -> bool {
+  lists(app, features::PROXY)
+}
+
+fn lists(app: &AppSnapshot, feature: &str) -> bool {
+  let backend = app.system.backend.as_ref();
+  backend.is_some_and(|backend| backend.has(feature))
+}
+
+/// Why the proxy of the form cannot be used, by the value the error is about; at most one.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProxyErrors {
+  pub address: Option<&'static str>,
+  pub login: Option<&'static str>,
+}
+
+/// None without a proxy. That openconnect cannot use one goes first, and counts with `engine`, as the form
+/// shows the choice only when [`takes_engine`] says so.
+pub(crate) fn proxy_errors(draft: &Identity, engine: bool) -> ProxyErrors {
+  let mut errors = ProxyErrors::default();
+  if engine && draft.engine_refuses_proxy() {
+    errors.address = Some(i18n::manager_err_proxy_engine());
+  } else if let Err(error) = draft.proxy_options() {
+    let about = match error {
+      ProxyError::Address | ProxyError::LoginInAddress => &mut errors.address,
+      ProxyError::NoUsername | ProxyError::Login(_) => &mut errors.login,
+    };
+    *about = Some(i18n::proxy_error(error));
+  }
+  errors
+}
+
+/// The values a numeric field takes (G10).
+pub(crate) fn numeric_rule(field: NumericField) -> String {
+  match field {
+    NumericField::Mtu => i18n::manager_err_mtu().to_owned(),
+    NumericField::ReconnectTimeout | NumericField::ForceDpd | NumericField::RekeyMinutes => {
+      let (min, max) = field.range();
+      i18n::manager_err_range(i18n::ManagerErrRange { min, max })
+    }
+  }
+}
+
+/// The error for a value outside its range, with the field's label (G10).
 pub(crate) fn numeric_error(field: NumericField, value: u32) -> Option<String> {
   if field.accepts(value) {
     return None;
   }
-  let message = match field {
-    NumericField::Mtu => i18n::manager_err_mtu().to_owned(),
-    NumericField::ReconnectTimeout | NumericField::ForceDpd => {
-      let (min, max) = field.range();
-      i18n::manager_err_range(i18n::ManagerErrRange { min, max })
-    }
-  };
+  let message = numeric_rule(field);
   let label = match field {
     NumericField::Mtu => i18n::settings_lbl_mtu(),
     NumericField::ReconnectTimeout => i18n::settings_lbl_reconnect(),
     NumericField::ForceDpd => i18n::settings_lbl_force_dpd(),
+    NumericField::RekeyMinutes => i18n::settings_lbl_rekey_minutes(),
   };
   Some(format!("{label}: {message}"))
 }
 
-pub(crate) fn numeric_errors(draft: &Identity) -> Vec<String> {
-  NumericField::ALL
+/// The errors of the numbers out of range; the rekey minutes count with `engine`, as the form shows them
+/// only when [`takes_engine`] says so.
+pub(crate) fn numeric_errors(draft: &Identity, engine: bool) -> Vec<String> {
+  draft
+    .numeric_errors()
     .into_iter()
+    .filter(|field| engine || *field != NumericField::RekeyMinutes)
     .filter_map(|field| numeric_error(field, field.value(draft)))
     .collect()
 }
@@ -184,16 +239,27 @@ pub(crate) fn script_dirs(allowed: &[String]) -> String {
   dirs.join(", ")
 }
 
-/// Whether Save may run: every number in range and the script allowed.
-pub(crate) fn valid(draft: &Identity, scripts: Option<&[String]>) -> bool {
-  draft.numeric_errors().is_empty() && script_error(&draft.vpnc_script, scripts).is_none()
+/// Whether Save may run: every number the form shows in range, the proxy usable and the script allowed.
+pub(crate) fn valid(draft: &Identity, scripts: Option<&[String]>, engine: bool) -> bool {
+  invalid(draft, scripts, engine).is_none()
 }
 
-/// The footer's line while Save is disabled: the first number out of range, else the script.
-pub(crate) fn invalid(draft: &Identity, scripts: Option<&[String]>) -> Option<String> {
-  numeric_errors(draft).into_iter().next().or_else(|| {
-    script_error(&draft.vpnc_script, scripts).map(|error| format!("{}: {error}", i18n::settings_lbl_vpnc_script()))
-  })
+/// The footer's line while Save is disabled: the first number out of range, else the proxy, else the script.
+/// `engine` as in [`numeric_errors`] and [`proxy_errors`].
+pub(crate) fn invalid(draft: &Identity, scripts: Option<&[String]>, engine: bool) -> Option<String> {
+  let proxy = || {
+    let ProxyErrors { address, login } = proxy_errors(draft, engine);
+    address
+      .or(login)
+      .map(|error| format!("{}: {error}", i18n::settings_lbl_proxy()))
+  };
+  let script =
+    || script_error(&draft.vpnc_script, scripts).map(|error| format!("{}: {error}", i18n::settings_lbl_vpnc_script()));
+  numeric_errors(draft, engine)
+    .into_iter()
+    .next()
+    .or_else(proxy)
+    .or_else(script)
 }
 
 /// A domain as gpservice accepts it: dot-separated labels of `a-z`, `0-9`, `_` and `-`, none empty
@@ -308,7 +374,8 @@ pub(crate) fn sign_in_saved(draft: &Identity) -> bool {
 
 #[cfg(test)]
 mod tests {
-  use gp_client_core::identity::StoredSignIn;
+  use gp_client_core::identity::{EngineSetting, RekeySetting, StoredSignIn};
+  use gp_client_core::system::BackendInfo;
 
   use super::*;
   use crate::i18n::{Locale, with_locale};
@@ -505,9 +572,171 @@ mod tests {
         mtu: 9216,
         ..blank(None)
       };
-      assert_eq!(numeric_errors(&stored).len(), 1);
-      assert!(!valid(&stored, None));
+      assert_eq!(numeric_errors(&stored, false).len(), 1);
+      assert!(!valid(&stored, None, false));
     });
+  }
+
+  #[test]
+  fn rekey_minutes_are_checked_only_where_the_form_shows_them() {
+    let mut draft = blank(None);
+    draft.rekey_policy = RekeySetting::Minutes.as_str().into();
+    assert!(valid(&draft, None, true), "60 at first");
+    for (minutes, ok) in [(0, false), (1, true), (1440, true), (1441, false)] {
+      draft.rekey_minutes = minutes;
+      assert_eq!(valid(&draft, None, true), ok, "{minutes}");
+      assert!(valid(&draft, None, false), "a backend without the option: {minutes}");
+    }
+    for (locale, text) in [
+      (Locale::En, "Rekey (min): Use a number from 1 to 1440"),
+      (Locale::Nl, "Vernieuwen (min): Gebruik een getal van 1 tot en met 1440"),
+      (Locale::Fy, "Fernije (min): Brûk in getal fan 1 oant en mei 1440"),
+    ] {
+      with_locale(locale, || {
+        assert_eq!(invalid(&draft, None, true).as_deref(), Some(text));
+      });
+    }
+    draft.tunnel_engine = EngineSetting::Openconnect.as_str().into();
+    assert_eq!(invalid(&draft, None, true), None, "openconnect has no minutes field");
+  }
+
+  #[test]
+  fn the_engine_shows_only_when_the_backend_lists_it() {
+    let mut app = AppSnapshot::default();
+    assert!(!takes_engine(&app));
+    let mut backend = |features: &[&str]| {
+      app.system.backend = Some(BackendInfo {
+        version: "1.8.0 (abc)".into(),
+        protocol: (5, 6),
+        features: features.iter().map(|&name| name.to_owned()).collect(),
+      });
+      takes_engine(&app)
+    };
+    assert!(!backend(&[]) && !backend(&["proxy"]) && backend(&["proxy", "tunnelEngine"]));
+  }
+
+  fn proxied(proxy: &str, username: &str, password: &str) -> Identity {
+    Identity {
+      name: "Work".into(),
+      proxy: proxy.into(),
+      proxy_username: username.into(),
+      proxy_password: password.into(),
+      ..blank(None)
+    }
+  }
+
+  #[test]
+  fn the_proxy_shows_only_when_the_backend_lists_it() {
+    let mut app = AppSnapshot::default();
+    assert!(!takes_proxy(&app));
+    for (features, takes) in [(&["tunnelEngine"][..], false), (&["proxy"], true)] {
+      app.system.backend = Some(BackendInfo {
+        version: "1.8.0 (abc)".into(),
+        protocol: (5, 6),
+        features: features.iter().map(|&name| name.to_owned()).collect(),
+      });
+      assert_eq!(takes_proxy(&app), takes, "{features:?}");
+    }
+  }
+
+  /// The error never repeats what was typed, so a login in the address stays out of it.
+  #[test]
+  fn a_proxy_that_cannot_be_used_blocks_save_in_every_locale() {
+    let cases = [
+      (
+        proxied("proxy.example.com:3128", "", ""),
+        [
+          "Proxy: Use http://host:port or socks5://host:port",
+          "Proxy: Gebruik http://host:port of socks5://host:port",
+          "Proxy: Br\u{fb}k http://host:port of socks5://host:port",
+        ],
+      ),
+      (
+        proxied("http://jdoe:hunter2-pw@proxy.example.com:3128", "", ""),
+        [
+          "Proxy: Enter the username and password in their own fields, not in the address",
+          "Proxy: Vul de gebruikersnaam en het wachtwoord in hun eigen velden in, niet in het adres",
+          "Proxy: Folje de br\u{fb}kersnamme en it wachtwurd yn har eigen fjilden yn, net yn it adres",
+        ],
+      ),
+      (
+        proxied("http://proxy.example.com:3128", "", "hunter2-pw"),
+        [
+          "Proxy: Enter the username that goes with the password",
+          "Proxy: Vul de gebruikersnaam in die bij het wachtwoord hoort",
+          "Proxy: Folje de br\u{fb}kersnamme yn dy't by it wachtwurd heart",
+        ],
+      ),
+      (
+        proxied("http://proxy.example.com:3128", "j:doe", ""),
+        [
+          "Proxy: The username of an HTTP proxy cannot have a colon in it",
+          "Proxy: De gebruikersnaam van een HTTP-proxy mag geen dubbele punt bevatten",
+          "Proxy: De br\u{fb}kersnamme fan in HTTP-proxy mei gjin d\u{fb}bele punt hawwe",
+        ],
+      ),
+      (
+        proxied("socks5://proxy.example.com:1080", &"j".repeat(256), ""),
+        [
+          "Proxy: The username and password of a SOCKS5 proxy can have at most 255 bytes each",
+          "Proxy: De gebruikersnaam en het wachtwoord van een SOCKS5-proxy mogen elk hoogstens 255 bytes lang zijn",
+          "Proxy: De br\u{fb}kersnamme en it wachtwurd fan in SOCKS5-proxy meie elk op syn heechst 255 bytes lang w\u{ea}ze",
+        ],
+      ),
+    ];
+    for (draft, texts) in cases {
+      assert!(!valid(&draft, None, false));
+      for (locale, text) in [Locale::En, Locale::Nl, Locale::Fy].into_iter().zip(texts) {
+        with_locale(locale, || {
+          assert_eq!(invalid(&draft, None, false).as_deref(), Some(text))
+        });
+      }
+    }
+    for draft in [
+      proxied("", "jdoe", ""),
+      proxied(" http://proxy.example.com:3128 ", "", ""),
+      proxied("socks5://[::1]:1080", "j:doe", "hunter2-pw"),
+    ] {
+      assert!(valid(&draft, None, false));
+    }
+  }
+
+  #[test]
+  fn openconnect_with_a_proxy_blocks_save_where_the_form_shows_the_engine() {
+    let mut draft = proxied("http://proxy.example.com:3128", "", "");
+    for engine in [EngineSetting::Default, EngineSetting::Native] {
+      draft.tunnel_engine = engine.as_str().into();
+      assert!(valid(&draft, None, true), "{engine:?}");
+    }
+    draft.tunnel_engine = EngineSetting::Openconnect.as_str().into();
+    assert!(valid(&draft, None, false), "a backend without the option");
+    for address in ["http://proxy.example.com:3128", "proxy"] {
+      draft.proxy = address.into();
+      for (locale, text) in [
+        (Locale::En, "Proxy: openconnect cannot use a proxy. Choose Native."),
+        (Locale::Nl, "Proxy: openconnect kan geen proxy gebruiken. Kies Native."),
+        (Locale::Fy, "Proxy: openconnect kin gjin proxy br\u{fb}ke. Kies Native."),
+      ] {
+        with_locale(locale, || {
+          assert_eq!(invalid(&draft, None, true).as_deref(), Some(text), "{address}")
+        });
+      }
+    }
+    draft.proxy = "  ".into();
+    assert!(valid(&draft, None, true), "no proxy");
+  }
+
+  #[test]
+  fn a_login_is_saved_only_with_its_proxy() {
+    let saved = |draft: &Identity| {
+      let saved = for_save(draft).expect("named");
+      [saved.proxy, saved.proxy_username, saved.proxy_password].map(|value| value.expose().to_owned())
+    };
+    assert_eq!(
+      saved(&proxied(" http://proxy.example.com:3128 ", "jdoe", " hunter2-pw ")),
+      ["http://proxy.example.com:3128", "jdoe", " hunter2-pw "]
+    );
+    assert_eq!(saved(&proxied("  ", "jdoe", "hunter2-pw")), ["", "", ""]);
   }
 
   #[test]
@@ -531,21 +760,21 @@ mod tests {
       vpnc_script: "/tmp/evil".into(),
       ..blank(None)
     };
-    assert!(valid(&draft, None));
-    assert!(!valid(&draft, Some(&allowed)));
+    assert!(valid(&draft, None, false));
+    assert!(!valid(&draft, Some(&allowed), false));
     with_locale(Locale::En, || {
       assert_eq!(
-        invalid(&draft, Some(&allowed)).as_deref(),
+        invalid(&draft, Some(&allowed), false).as_deref(),
         Some("VPNC script: Only scripts in /etc/vpnc, /usr/libexec/vpnc-scripts can be used")
       );
       draft.mtu = 100;
       assert_eq!(
-        invalid(&draft, Some(&allowed)).as_deref(),
+        invalid(&draft, Some(&allowed), false).as_deref(),
         Some("MTU: Use 0 or a number from 576 to 9000"),
         "a number first"
       );
     });
-    assert_eq!(invalid(&blank(None), Some(&allowed)), None);
+    assert_eq!(invalid(&blank(None), Some(&allowed), false), None);
   }
 
   #[test]

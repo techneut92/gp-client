@@ -6,12 +6,15 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use gp_client_core::ImportError;
 use gp_client_core::config::{ConfigError, LocaleChoice};
 use gp_client_core::notify::Text;
-use gp_client_core::protocol::{CertificateReason, DisconnectReason, FailureKind, FileField, RejectedField};
-use gp_client_core::session::Notice;
+use gp_client_core::protocol::{
+  CertificateReason, DisconnectReason, Failure, FailureKind, FileField, RejectedField, TunnelEngine,
+};
 use gp_client_core::session::snapshot::{ConnSnapshot, Phase, Step};
+use gp_client_core::session::{Notice, ProxyRefusal};
 use gp_client_core::system::{InstallKind, InstallOutcome, SelfUpdateOutcome, StepAction, UpdateCheckError};
 use gp_client_core::vault::VaultError;
 use gp_sso::contract::SsoStrings;
+use gp_sso::proxy::{ProxyError, ProxyKind};
 use gpui_kit::SharedString;
 
 /// A key no code calls fails the build as dead code, unless `i18n/pending-keys.txt` lists it (1.12).
@@ -203,6 +206,76 @@ pub(crate) fn tls_reason(reason: CertificateReason) -> &'static str {
   }
 }
 
+/// The most characters of a reason the window and a notification show.
+const REASON_CHARS: usize = 120;
+
+/// A reason from the backend as one bounded line of plain text, without the full stop the sentence around
+/// it adds; `None` when it says nothing.
+pub(crate) fn reason(text: &str) -> Option<String> {
+  // Zero-width and direction marks could hide or reorder the text around the reason.
+  let mark = |c: &char| matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+  let text: String = text.chars().filter(|c| !mark(c)).collect();
+  let words: Vec<&str> = text
+    .split(|c: char| c.is_whitespace() || c.is_control())
+    .filter(|word| !word.is_empty())
+    .collect();
+  let line = words.join(" ");
+  let line = line.trim_end_matches(['.', ' ']);
+  if line.is_empty() {
+    return None;
+  }
+  if line.chars().count() <= REASON_CHARS {
+    return Some(line.to_owned());
+  }
+  let cut: String = line.chars().take(REASON_CHARS - 3).collect();
+  Some(cut.trim_end().to_owned() + "...")
+}
+
+/// The text for a gateway the native engine cannot serve; `None` for every other failure. It advises
+/// openconnect, unless the identity has a proxy, which openconnect cannot use.
+pub(crate) fn unsupported(failure: &Failure, has_proxy: bool) -> Option<SharedString> {
+  let reason = reason(failure.unsupported.as_deref()?)?;
+  let text = if has_proxy {
+    err_engine_unsupported_proxy(reason)
+  } else {
+    err_engine_unsupported(reason)
+  };
+  Some(text.into())
+}
+
+/// The text of the failure that ended an attempt.
+pub(crate) fn failed(f: &Failure, has_proxy: bool) -> SharedString {
+  unsupported(f, has_proxy).unwrap_or_else(|| failure(&f.kind))
+}
+
+/// The text of an attempt that ended because it would have gone past the identity's proxy.
+pub(crate) fn proxy_refused(refusal: &ProxyRefusal) -> &'static str {
+  match refusal {
+    ProxyRefusal::Backend => err_proxy_backend(),
+    ProxyRefusal::Engine => err_proxy_engine(),
+    ProxyRefusal::Stored(_) => err_proxy_stored(),
+  }
+}
+
+/// The editor's error for a proxy it cannot save.
+pub(crate) fn proxy_error(error: ProxyError) -> &'static str {
+  match error {
+    ProxyError::Address => manager_err_proxy_address(),
+    ProxyError::LoginInAddress => manager_err_proxy_login(),
+    ProxyError::NoUsername => manager_err_proxy_no_username(),
+    ProxyError::Login(ProxyKind::Http) => manager_err_proxy_login_http(),
+    ProxyError::Login(ProxyKind::Socks5) => manager_err_proxy_login_socks5(),
+  }
+}
+
+/// The engines' names, the same in every language.
+pub(crate) fn engine(engine: TunnelEngine) -> &'static str {
+  match engine {
+    TunnelEngine::Native => "Native",
+    TunnelEngine::Openconnect => "openconnect",
+  }
+}
+
 /// The user-facing text of a failure; `Failure.detail` goes to the log only.
 pub(crate) fn failure(kind: &FailureKind) -> SharedString {
   match kind {
@@ -248,18 +321,17 @@ pub(crate) fn failure(kind: &FailureKind) -> SharedString {
   }
 }
 
-/// The sub-line of a dropped connection: the attempts when it retried, else the failure, else none.
-pub(crate) fn dropped_sub(retries: u32, failure_kind: Option<&FailureKind>) -> Option<SharedString> {
-  if retries > 0 {
-    Some(main_sub_dropped(retries).into())
-  } else {
-    failure_kind.map(failure)
-  }
+/// The sub-line of a dropped connection: a gateway the native engine cannot serve, else the attempts when
+/// it retried, else the failure, else none.
+pub(crate) fn dropped_sub(retries: u32, f: Option<&Failure>, has_proxy: bool) -> Option<SharedString> {
+  f.and_then(|f| unsupported(f, has_proxy))
+    .or_else(|| (retries > 0).then(|| main_sub_dropped(retries).into()))
+    .or_else(|| f.map(|f| failure(&f.kind)))
 }
 
 /// The desktop notification of a notice (1.14). `now` is in Unix seconds, for the time the expiry
-/// warning gives.
-pub(crate) fn notice(notice: &Notice, now: u64) -> Text {
+/// warning gives; `has_proxy` is that of the attempt's identity.
+pub(crate) fn notice(notice: &Notice, now: u64, has_proxy: bool) -> Text {
   let text = |summary: &str, body: String| Text {
     summary: summary.to_owned(),
     body,
@@ -268,9 +340,10 @@ pub(crate) fn notice(notice: &Notice, now: u64) -> Text {
   match notice {
     Notice::Connected { portal } => text(notify_connected_title(), notify_connected_body(portal)),
     Notice::Ended(reason) => {
-      let (summary, body) = ended(reason);
+      let (summary, body) = ended(reason, has_proxy);
       text(summary, body)
     }
+    Notice::ProxyRefused(refusal) => text(notify_error_title(), proxy_refused(refusal).to_owned()),
     Notice::SessionExpiring {
       expires_at,
       message,
@@ -294,10 +367,13 @@ pub(crate) fn notice(notice: &Notice, now: u64) -> Text {
 }
 
 /// The summary and body of an ended attempt; core never sends `User` or `Idle` (D10).
-fn ended(reason: &DisconnectReason) -> (&'static str, String) {
+fn ended(reason: &DisconnectReason, has_proxy: bool) -> (&'static str, String) {
   let disconnected = notify_disconnected_title();
   match reason {
-    DisconnectReason::Failed { failure: f } => (notify_error_title(), failure(&f.kind).to_string()),
+    DisconnectReason::Failed { failure: f } => (notify_error_title(), failed(f, has_proxy).to_string()),
+    DisconnectReason::Dropped { failure: Some(f), .. } if let Some(text) = unsupported(f, has_proxy) => {
+      (disconnected, text.to_string())
+    }
     DisconnectReason::Dropped { retries, .. } if *retries > 0 => (disconnected, notify_dropped().to_owned()),
     DisconnectReason::Dropped { failure: Some(f), .. } => (disconnected, failure(&f.kind).to_string()),
     DisconnectReason::SessionEnded { message } => {
@@ -448,8 +524,6 @@ pub(crate) fn install_note(kind: InstallKind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-  use gp_client_core::protocol::Failure;
-
   use super::*;
 
   fn all_failure_kinds() -> Vec<FailureKind> {
@@ -622,11 +696,12 @@ mod tests {
     });
   }
 
-  fn failed(kind: FailureKind) -> Failure {
+  fn a_failure(kind: FailureKind) -> Failure {
     Failure {
       kind,
       detail: String::new(),
       server: None,
+      unsupported: None,
     }
   }
 
@@ -642,15 +717,15 @@ mod tests {
         portal: "vpn.example.com".into(),
       },
       Notice::Ended(DisconnectReason::Failed {
-        failure: failed(FailureKind::Network),
+        failure: a_failure(FailureKind::Network),
       }),
       Notice::Ended(DisconnectReason::Dropped {
         retries: 3,
-        failure: Some(failed(FailureKind::Network)),
+        failure: Some(a_failure(FailureKind::Network)),
       }),
       Notice::Ended(DisconnectReason::Dropped {
         retries: 0,
-        failure: Some(failed(FailureKind::BackendStopped)),
+        failure: Some(a_failure(FailureKind::BackendStopped)),
       }),
       Notice::Ended(DisconnectReason::Dropped {
         retries: 0,
@@ -663,11 +738,14 @@ mod tests {
       Notice::Ended(DisconnectReason::SmartCardRemoved),
       Notice::Ended(DisconnectReason::ExternalRequest),
       Notice::Ended(DisconnectReason::ControllerLost),
+      Notice::ProxyRefused(ProxyRefusal::Backend),
+      Notice::ProxyRefused(ProxyRefusal::Engine),
+      Notice::ProxyRefused(ProxyRefusal::Stored(ProxyError::Address)),
       expiring("", true),
       expiring("Save your work", false),
       Notice::SessionExtended,
-      Notice::SessionExtendFailed(failed(FailureKind::GatewayRejected)),
-      Notice::DisconnectFailed(failed(FailureKind::NotAuthorized)),
+      Notice::SessionExtendFailed(a_failure(FailureKind::GatewayRejected)),
+      Notice::DisconnectFailed(a_failure(FailureKind::NotAuthorized)),
       Notice::BrowserSignInUnsupported,
       Notice::UpdateAvailable {
         version: "2.1.0".into(),
@@ -687,13 +765,14 @@ mod tests {
       Notice::DisconnectFailed(_) => 5,
       Notice::BrowserSignInUnsupported => 6,
       Notice::UpdateAvailable { .. } => 7,
+      Notice::ProxyRefused(_) => 8,
     };
     let covered: std::collections::BTreeSet<_> = all_notices().iter().map(variant).collect();
-    assert_eq!(covered.len(), 8);
+    assert_eq!(covered.len(), 9);
     for locale in Locale::ALL {
       with_locale(locale, || {
         for n in all_notices() {
-          let text = notice(&n, 1_000);
+          let text = notice(&n, 1_000, false);
           assert!(!text.summary.is_empty(), "{locale:?} {n:?}");
           assert!(
             !text.body.is_empty() || n == Notice::SessionExtended,
@@ -709,7 +788,7 @@ mod tests {
     with_locale(Locale::En, || {
       let texts: Vec<(String, String, Option<String>)> = all_notices()
         .iter()
-        .map(|n| notice(n, 1_000))
+        .map(|n| notice(n, 1_000, false))
         .map(|t| (t.summary, t.body, t.extend))
         .collect();
       let text = |summary: &str, body: &str| (summary.to_owned(), body.to_owned(), None);
@@ -738,6 +817,18 @@ mod tests {
           ),
           text("GP Client disconnected", "Another program disconnected the VPN"),
           text("GP Client disconnected", "The VPN connection has ended"),
+          text(
+            "GP Client error",
+            "This backend does not support a proxy. Update the backend to connect."
+          ),
+          text(
+            "GP Client error",
+            "The openconnect engine cannot use a proxy. Choose the Native engine in the settings to connect."
+          ),
+          text(
+            "GP Client error",
+            "The proxy of this identity cannot be used. Correct it in the identity's connection settings."
+          ),
           (
             "Session ending soon".into(),
             "Your VPN session ends in 5m 0s".into(),
@@ -764,12 +855,150 @@ mod tests {
   }
 
   #[test]
+  fn a_reason_is_one_bounded_line_of_text() {
+    assert_eq!(
+      reason(" no common\tTLS\r\n version.\u{202e}\u{200b} ").as_deref(),
+      Some("no common TLS version")
+    );
+    for empty in ["", " \n", ".", "\u{200b}"] {
+      assert_eq!(reason(empty), None, "{empty:?}");
+    }
+    assert_eq!(reason(&"x".repeat(120)).unwrap(), "x".repeat(120));
+    let long = reason(&"\u{e9}".repeat(121)).unwrap();
+    assert_eq!((long.chars().count(), long.ends_with("\u{e9}...")), (120, true));
+  }
+
+  #[test]
+  fn an_unsupported_gateway_has_its_own_text_in_every_locale() {
+    let expected = [
+      (
+        Locale::En,
+        "The native tunnel engine cannot serve this gateway: no common TLS version.",
+        " Choose the openconnect engine in the settings to connect.",
+      ),
+      (
+        Locale::Nl,
+        "De native tunnelengine kan deze gateway niet bedienen: no common TLS version.",
+        " Kies in de instellingen de engine openconnect om verbinding te maken.",
+      ),
+      (
+        Locale::Fy,
+        "De native tunnelengine kin dizze gateway net betsjinje: no common TLS version.",
+        " Kies yn de ynstellingen de engine openconnect om ferbining te meitsjen.",
+      ),
+    ];
+    assert_eq!(expected.len(), Locale::ALL.len());
+    let cases = expected.into_iter().flat_map(|(locale, why, advice)| {
+      [
+        (locale, false, format!("{why}{advice}")),
+        (locale, true, why.to_owned()),
+      ]
+    });
+    for (locale, has_proxy, text) in cases {
+      let body = |reason| notice(&Notice::Ended(reason), 0, has_proxy).body;
+      with_locale(locale, || {
+        for kind in [FailureKind::TunnelFailed, FailureKind::AllGatewaysFailed { count: 2 }] {
+          let failure = Failure {
+            unsupported: Some("no common\nTLS version".into()),
+            ..a_failure(kind)
+          };
+          assert_eq!(failed(&failure, has_proxy), text, "{locale:?}");
+          assert_eq!(
+            body(DisconnectReason::Failed {
+              failure: failure.clone()
+            }),
+            text
+          );
+          for retries in [0, 3] {
+            let sub = dropped_sub(retries, Some(&failure), has_proxy);
+            assert_eq!(sub.as_deref(), Some(text.as_str()));
+            let failure = Some(failure.clone());
+            assert_eq!(body(DisconnectReason::Dropped { retries, failure }), text);
+          }
+        }
+      });
+    }
+  }
+
+  #[test]
+  fn an_attempt_that_would_pass_the_proxy_has_its_own_text_in_every_locale() {
+    let expected = [
+      (
+        Locale::En,
+        "This backend does not support a proxy. Update the backend to connect.",
+        "The openconnect engine cannot use a proxy. Choose the Native engine in the settings to connect.",
+        "The proxy of this identity cannot be used. Correct it in the identity's connection settings.",
+      ),
+      (
+        Locale::Nl,
+        "Deze backend ondersteunt geen proxy. Werk de backend bij om verbinding te maken.",
+        "De engine openconnect kan geen proxy gebruiken. Kies in de instellingen de engine Native om verbinding te \
+         maken.",
+        "De proxy van deze identiteit kan niet worden gebruikt. Pas hem aan in de verbindingsinstellingen van de \
+         identiteit.",
+      ),
+      (
+        Locale::Fy,
+        "Dizze backend stipet gjin proxy. Wurkje de backend by om ferbining te meitsjen.",
+        "De engine openconnect kin gjin proxy br\u{fb}ke. Kies yn de ynstellingen de engine Native om ferbining te \
+         meitsjen.",
+        "De proxy fan dizze identiteit kin net br\u{fb}kt wurde. Pas him oan yn de ferbiningsynstellingen fan de \
+         identiteit.",
+      ),
+    ];
+    assert_eq!(expected.len(), Locale::ALL.len());
+    for (locale, backend, engine, stored) in expected {
+      with_locale(locale, || {
+        for (refusal, text) in [
+          (ProxyRefusal::Backend, backend),
+          (ProxyRefusal::Engine, engine),
+          (ProxyRefusal::Stored(ProxyError::LoginInAddress), stored),
+        ] {
+          assert_eq!(notice(&Notice::ProxyRefused(refusal), 0, true).body, text);
+        }
+      });
+    }
+  }
+
+  #[test]
+  fn no_other_failure_gives_the_advice() {
+    for locale in Locale::ALL {
+      with_locale(locale, || {
+        for kind in all_failure_kinds() {
+          let expected = failure(&kind);
+          assert!(!expected.contains("openconnect"), "{locale:?} {expected}");
+          for unsupported in [None, Some(" ".to_owned())] {
+            let failure = Failure {
+              unsupported,
+              ..a_failure(kind.clone())
+            };
+            for has_proxy in [false, true] {
+              assert_eq!(failed(&failure, has_proxy), expected, "{locale:?}");
+              assert_eq!(dropped_sub(0, Some(&failure), has_proxy), Some(expected.clone()));
+              let retried = dropped_sub(2, Some(&failure), has_proxy);
+              assert_eq!(retried.unwrap(), main_sub_dropped(2));
+            }
+          }
+        }
+        let openconnect = Notice::ProxyRefused(ProxyRefusal::Engine);
+        for n in all_notices().into_iter().filter(|n| *n != openconnect) {
+          assert!(
+            !notice(&n, 1_000, false).body.contains("openconnect"),
+            "{locale:?} {n:?}"
+          );
+        }
+      });
+    }
+  }
+
+  #[test]
   fn status_and_progress_follow_kind_phase_and_step() {
     let failed = Some(DisconnectReason::Failed {
       failure: Failure {
         kind: FailureKind::Network,
         detail: String::new(),
         server: None,
+        unsupported: None,
       },
     });
     let conn = |phase, ended| ConnSnapshot {
@@ -805,14 +1034,14 @@ mod tests {
         "Trying Amsterdam (2 of 3)"
       );
       assert_eq!(
-        dropped_sub(4, None).as_deref(),
+        dropped_sub(4, None, false).as_deref(),
         Some("Reconnecting failed after 4 attempts")
       );
       assert_eq!(
-        dropped_sub(0, Some(&FailureKind::BackendStopped)).as_deref(),
+        dropped_sub(0, Some(&a_failure(FailureKind::BackendStopped)), false).as_deref(),
         Some("The VPN service stopped")
       );
-      assert_eq!(dropped_sub(0, None), None);
+      assert_eq!(dropped_sub(0, None, false), None);
     });
     with_locale(Locale::Nl, || {
       assert_eq!(status(&conn(Phase::Idle, None)), status_disconnected())

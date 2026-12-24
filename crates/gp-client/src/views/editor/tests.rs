@@ -4,9 +4,10 @@
 
 use std::time::Duration;
 
-use gp_client_core::identity::{AuthMethod, Identity};
-use gp_client_core::protocol::{Failure, FailureKind};
-use gp_client_core::session::ProbeOutcome;
+use gp_client_core::identity::{AuthMethod, EngineSetting, Identity, RekeySetting};
+use gp_client_core::protocol::{Failure, FailureKind, features};
+use gp_client_core::session::{ProbeOutcome, ProxyRefusal};
+use gp_client_core::system::BackendInfo;
 use gp_client_core::vault::VaultError;
 use gp_client_core::{CertInfo, Held};
 use gpui_kit::{AnyWindowHandle, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
@@ -123,6 +124,18 @@ impl Harness {
       .unwrap_or_else(|| panic!("{selector} is drawn"))
       .center();
     self.vcx.simulate_click(at, Modifiers::none());
+    draw(&mut self.vcx);
+  }
+
+  /// The backend answers with these features.
+  fn backend(&mut self, features: &[&str]) {
+    self.core.app.send_modify(|app| {
+      app.system.backend = Some(BackendInfo {
+        version: "1.8.0 (abcdef123)".into(),
+        protocol: (5, 6),
+        features: features.iter().map(|&name| name.to_owned()).collect(),
+      });
+    });
     draw(&mut self.vcx);
   }
 
@@ -447,6 +460,7 @@ fn a_certificate_probe_picks_what_the_identity_has() {
       kind: FailureKind::ClientCertificateRequired,
       detail: String::new(),
       server: None,
+      unsupported: None,
     })
   };
   let mut editor = EditorState {
@@ -549,7 +563,7 @@ fn numbers_and_the_script_are_checked_from_the_first_render(cx: &mut TestAppCont
   let mut h = open(None, Some("editor-connection-invalid"), cx);
   assert!(h.drawn("editor-numeric-error"));
   assert!(h.drawn("editor-script-error"));
-  assert_eq!(form::numeric_errors(&h.draft()).len(), 2);
+  assert_eq!(form::numeric_errors(&h.draft(), false).len(), 2);
 
   h.click("rail-details");
   h.click("button-editor-save");
@@ -562,7 +576,7 @@ fn numbers_and_the_script_are_checked_from_the_first_render(cx: &mut TestAppCont
   let footer = |h: &mut Harness| {
     h.editor(|e| {
       let draft = e.draft.as_ref().expect("a form");
-      with_locale(Locale::En, || form::invalid(draft, e.session.scripts.as_deref()))
+      with_locale(Locale::En, || form::invalid(draft, e.session.scripts.as_deref(), false))
     })
   };
   assert_eq!(
@@ -577,7 +591,7 @@ fn numbers_and_the_script_are_checked_from_the_first_render(cx: &mut TestAppCont
   h.keys("ctrl-a");
   h.type_into(Text::Mtu, "1400");
   assert_eq!(h.draft().mtu, 1400);
-  assert_eq!(form::numeric_errors(&h.draft()).len(), 1);
+  assert_eq!(form::numeric_errors(&h.draft(), false).len(), 1);
   h.update(|e| e.draft.as_mut().expect("a form").reconnect_timeout = 30);
   assert_eq!(
     footer(&mut h).as_deref(),
@@ -587,6 +601,222 @@ fn numbers_and_the_script_are_checked_from_the_first_render(cx: &mut TestAppCont
   assert_eq!(footer(&mut h), None);
   h.click("button-editor-save");
   assert_eq!(h.sent(), ["save_identity"], "an empty script needs no check");
+}
+
+#[gpui_kit::test]
+fn the_engine_and_the_rekey_policy_follow_the_backend_and_the_engine(cx: &mut TestAppContext) {
+  const SHOWN: [&str; 2] = ["dropdown-editor-engine", "dropdown-editor-rekey"];
+  let mut h = open(None, Some("editor-new-connection"), cx);
+  assert!(!SHOWN.iter().any(|selector| h.drawn(selector)), "an unknown backend");
+  h.backend(&[features::PROXY]);
+  assert!(!SHOWN.iter().any(|selector| h.drawn(selector)), "a backend without it");
+  h.backend(&[features::TUNNEL_ENGINE]);
+  assert!(SHOWN.iter().all(|selector| h.drawn(selector)));
+  let choice = |h: &mut Harness| {
+    let draft = h.draft();
+    (draft.tunnel_engine(), draft.rekey_policy(), draft.rekey_minutes)
+  };
+  assert_eq!(choice(&mut h), (EngineSetting::Default, RekeySetting::Default, 60));
+  assert!(!h.drawn("editor-rekey-native") && !h.drawn("editor-engine-deprecated"));
+  assert!(!h.editor(|e| e.dirty));
+
+  h.click("dropdown-editor-rekey");
+  h.click("editor-rekey-option-3");
+  assert_eq!(choice(&mut h), (EngineSetting::Default, RekeySetting::Minutes, 60));
+  assert!(h.editor(|e| e.dirty), "an unsaved change");
+  assert_eq!(h.shown(Text::RekeyMinutes), "60");
+  assert!(!h.drawn("editor-rekey-error"));
+
+  h.click("dropdown-editor-engine");
+  h.click("editor-engine-option-2");
+  assert_eq!(choice(&mut h).0, EngineSetting::Openconnect);
+  assert!(h.drawn("editor-rekey-native") && h.drawn("editor-engine-deprecated"));
+  h.click("dropdown-editor-rekey");
+  assert!(!h.drawn("editor-rekey-option-0"), "the menu is disabled");
+  assert_eq!(choice(&mut h).1, RekeySetting::Minutes, "and keeps its choice");
+
+  h.click("dropdown-editor-engine");
+  h.click("editor-engine-option-1");
+  assert_eq!(choice(&mut h).0, EngineSetting::Native);
+  assert!(!h.drawn("editor-rekey-native") && !h.drawn("editor-engine-deprecated"));
+  h.click("dropdown-editor-rekey");
+  assert!(h.drawn("editor-rekey-option-0"));
+}
+
+#[gpui_kit::test]
+fn the_rekey_minutes_have_limits_where_they_show(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-engine-invalid"), cx);
+  h.backend(&[features::TUNNEL_ENGINE]);
+  assert!(h.drawn("editor-rekey-error"));
+  assert!(!h.drawn("editor-numeric-error"), "not under the other numbers");
+  h.click("button-editor-save");
+  assert!(h.sent().is_empty(), "Save is disabled");
+
+  h.keys("ctrl-a");
+  for (typed, minutes, valid) in [("0", 0, false), ("1441", 1441, false), ("1440", 1440, true)] {
+    h.type_into(Text::RekeyMinutes, "");
+    h.keys("ctrl-a");
+    h.type_into(Text::RekeyMinutes, typed);
+    assert_eq!(h.draft().rekey_minutes, minutes);
+    assert_eq!(!h.drawn("editor-rekey-error"), valid, "{typed}");
+  }
+  h.click("button-editor-save");
+  let save = h.next("save_identity");
+  let (_, identity) = save.saved().expect("an identity");
+  assert_eq!(
+    (
+      identity.tunnel_engine(),
+      identity.rekey_policy(),
+      identity.rekey_minutes
+    ),
+    (EngineSetting::Native, RekeySetting::Minutes, 1440)
+  );
+}
+
+/// The choice is out of sight without the feature: it neither blocks a save nor gets lost in one.
+#[gpui_kit::test]
+fn a_hidden_engine_choice_survives_a_save(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-engine-invalid"), cx);
+  h.backend(&[]);
+  assert!(!h.drawn("dropdown-editor-engine") && !h.drawn("editor-rekey-error"));
+  h.type_into(Text::Mtu, "1");
+  h.keys("ctrl-a");
+  h.type_into(Text::Mtu, "1400");
+  h.click("button-editor-save");
+  let save = h.next("save_identity");
+  let (_, identity) = save.saved().expect("an identity");
+  assert_eq!(identity.mtu, 1400);
+  assert_eq!(
+    (
+      identity.tunnel_engine(),
+      identity.rekey_policy(),
+      identity.rekey_minutes
+    ),
+    (EngineSetting::Native, RekeySetting::Minutes, 1441)
+  );
+}
+
+/// The former name of a policy, which no release stored, is an unknown value: it means the default and
+/// goes only when the user chooses another.
+#[gpui_kit::test]
+fn an_unknown_rekey_policy_reads_as_the_default_and_survives_a_save(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-engine"), cx);
+  h.backend(&[features::TUNNEL_ENGINE]);
+  h.update(|e| e.draft.as_mut().expect("a form").rekey_policy = "openconnect".into());
+  let draft = h.draft();
+  assert_eq!(draft.rekey_policy(), RekeySetting::Default);
+  assert_eq!(draft.tunnel_options().rekey, None);
+  h.type_into(Text::Mtu, "1");
+  h.keys("ctrl-a");
+  h.type_into(Text::Mtu, "1400");
+  h.click("button-editor-save");
+  let save = h.next("save_identity");
+  let (_, identity) = save.saved().expect("an identity");
+  assert_eq!((identity.mtu, identity.rekey_policy.as_str()), (1400, "openconnect"));
+}
+
+#[gpui_kit::test]
+fn the_proxy_takes_a_login_once_it_is_filled_in(cx: &mut TestAppContext) {
+  const LOGIN: [&str; 2] = ["editor-proxy-username", "editor-proxy-password"];
+  let mut h = open(None, Some("editor-new-connection"), cx);
+  h.update(|e| e.draft.as_mut().expect("a form").name = "Work".into());
+  assert!(!h.drawn("editor-proxy"), "an unknown backend");
+  h.backend(&[features::TUNNEL_ENGINE]);
+  assert!(!h.drawn("editor-proxy"), "a backend without it");
+  h.backend(&[features::PROXY]);
+  assert!(h.drawn("editor-proxy") && !LOGIN.iter().any(|selector| h.drawn(selector)));
+
+  h.type_into(Text::Proxy, "proxy.example.com");
+  assert!(LOGIN.iter().all(|selector| h.drawn(selector)));
+  assert!(h.drawn("editor-proxy-error"));
+  h.click("button-editor-save");
+  assert!(h.sent().is_empty(), "Save is disabled");
+  h.keys("ctrl-a");
+  h.type_into(Text::Proxy, "http://proxy.example.com:3128");
+  assert!(!h.drawn("editor-proxy-error"));
+
+  h.type_into(Text::ProxyPassword, "hunter2-pw");
+  assert!(h.drawn("editor-proxy-error"), "a password without a username");
+  h.type_into(Text::ProxyUsername, "jdoe");
+  assert!(!h.drawn("editor-proxy-error"));
+  let view = h.view();
+  let copied = view.read_with(&h.vcx, |editor, _| {
+    editor.seen.values().any(|text| text == "hunter2-pw")
+  });
+  assert!(!copied, "the password stays in the draft and its input");
+  h.click("button-editor-save");
+  let save = h.next("save_identity");
+  let (_, identity) = save.saved().expect("an identity");
+  assert_eq!(
+    [&identity.proxy, &identity.proxy_username, &identity.proxy_password].map(|value| value.expose()),
+    ["http://proxy.example.com:3128", "jdoe", "hunter2-pw"]
+  );
+}
+
+/// An identity with a proxy shows it whatever the backend lists, also while the user empties the field.
+#[gpui_kit::test]
+fn a_stored_proxy_can_always_be_seen_and_removed(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-new-connection"), cx);
+  h.backend(&[]);
+  h.update(|e| {
+    let stored = Identity {
+      name: "Work".into(),
+      proxy: "http://proxy.example.com:3128".into(),
+      proxy_username: "jdoe".into(),
+      proxy_password: "hunter2-pw".into(),
+      ..form::blank(None)
+    };
+    actions::loaded(e, Ok(stored));
+  });
+  assert!(h.drawn("editor-proxy") && h.drawn("editor-proxy-password"));
+  assert_eq!(h.shown(Text::Proxy), "http://proxy.example.com:3128");
+  h.type_into(Text::Proxy, "");
+  h.keys("ctrl-a backspace");
+  assert_eq!(h.draft().proxy.expose(), "");
+  assert!(h.drawn("editor-proxy") && !h.drawn("editor-proxy-password"));
+  h.click("button-editor-save");
+  let save = h.next("save_identity");
+  let (_, identity) = save.saved().expect("an identity");
+  assert_eq!(
+    [&identity.proxy, &identity.proxy_username, &identity.proxy_password].map(|value| value.expose()),
+    [""; 3]
+  );
+}
+
+#[gpui_kit::test]
+fn openconnect_with_a_proxy_is_not_saved(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-proxy-openconnect"), cx);
+  h.backend(&[features::PROXY]);
+  assert!(!h.drawn("editor-proxy-error"), "no engine to choose");
+  h.backend(&[features::TUNNEL_ENGINE, features::PROXY]);
+  assert!(h.drawn("editor-proxy-error"));
+  h.click("button-editor-save");
+  assert!(h.sent().is_empty(), "Save is disabled");
+  h.click("dropdown-editor-engine");
+  h.click("editor-engine-option-1");
+  assert!(!h.drawn("editor-proxy-error"));
+  h.click("button-editor-save");
+  let save = h.next("save_identity");
+  let (_, identity) = save.saved().expect("an identity");
+  assert_eq!(identity.tunnel_engine(), EngineSetting::Native);
+  assert!(identity.has_proxy());
+}
+
+#[gpui_kit::test]
+fn detect_never_goes_past_the_proxy(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-proxy-login"), cx);
+  h.update(|e| {
+    actions::detected(e, ProbeOutcome::ProxyRefused(ProxyRefusal::Backend));
+  });
+  assert_eq!(h.draft().auth_method(), AuthMethod::Saml, "the method stays");
+  let hint = h.editor(|e| e.session.hint.clone());
+  assert_eq!(hint, Hint::ProxyRefused(ProxyRefusal::Backend));
+  with_locale(Locale::En, || {
+    assert_eq!(
+      hint.text().as_deref(),
+      Some("Probe failed: This backend does not support a proxy. Update the backend to connect.")
+    );
+  });
 }
 
 #[gpui_kit::test]
@@ -768,7 +998,7 @@ fn another_identity_while_dirty_takes_a_second_open(cx: &mut TestAppContext) {
   h.sent();
   h.vcx.update(|_, cx| windows::open_editor(Some("Password".into()), cx));
   draw(&mut h.vcx);
-  let unsaved = h.editor(|e| super::panes::Frame::of(e).unsaved);
+  let unsaved = h.editor(|e| super::panes::Frame::of(e, false, false).unsaved);
   assert!(unsaved, "M17");
   assert_eq!(h.editor(|e| e.identity.clone()).as_deref(), Some("Auto detect"));
   assert!(h.sent().is_empty());

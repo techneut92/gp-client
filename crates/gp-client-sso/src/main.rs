@@ -4,6 +4,7 @@
 //! on stdout and exits with that result's code. When stdin ends first, the helper exits 1 without a result.
 
 mod end;
+mod proxy;
 mod request;
 mod status;
 mod tls;

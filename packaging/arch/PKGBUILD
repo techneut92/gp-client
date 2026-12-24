@@ -3,7 +3,7 @@
 # Builds the checkout this file sits in: run makepkg in packaging/arch. The release workflow does so in
 # archlinux:base-devel.
 pkgname=gp-client
-pkgver=2.0.1
+pkgver=2.1.0
 pkgrel=1
 pkgdesc="GlobalProtect-compatible VPN client"
 arch=('x86_64' 'aarch64')

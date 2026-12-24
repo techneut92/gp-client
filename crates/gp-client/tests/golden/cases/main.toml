@@ -477,3 +477,83 @@ ui = "details"
 [[case.clip]]
 rect = [18, 360, 424, 347]
 reason = "the details list scrolls; in nl and fy its last rows continue below the fold"
+
+# An identity with a proxy that does not connect past it: the backend does not take a proxy, the identity
+# asks for openconnect, or the stored proxy cannot be used.
+
+[[case]]
+name = "proxy-backend"
+window = "main"
+conn = "proxy-backend"
+app = "reshoot"
+
+[[case]]
+name = "proxy-engine"
+window = "main"
+conn = "proxy-engine"
+app = "reshoot"
+
+[[case]]
+name = "proxy-stored"
+window = "main"
+conn = "proxy-stored"
+app = "reshoot"
+
+# A gateway the native engine cannot serve: the attempt that failed on it, without and with a proxy, and
+# the connection that skipped it with its notice and its details.
+
+[[case]]
+name = "engine-unsupported"
+window = "main"
+conn = "unsupported"
+app = "reshoot"
+
+[[case]]
+name = "engine-unsupported-proxy"
+window = "main"
+conn = "unsupported-proxy"
+app = "reshoot"
+
+[[case]]
+name = "engine-skipped"
+window = "main"
+conn = "engine"
+app = "reshoot"
+
+[[case]]
+name = "details-engine"
+window = "main"
+conn = "engine"
+app = "reshoot"
+ui = "details"
+
+[[case.clip]]
+rect = [18, 360, 424, 347]
+reason = "the details list scrolls; its last rows continue below the fold"
+
+[[case]]
+name = "details-engine-end"
+window = "main"
+conn = "engine"
+app = "reshoot"
+ui = "details"
+stage = ["scroll:details-view-list"]
+
+[[case.clip]]
+rect = [18, 360, 424, 347]
+reason = "the details list scrolls; its first rows end above the fold"
+
+# openconnect carries the tunnel and the backend advises the native engine: alone, and after a gateway that
+# the native engine cannot serve.
+
+[[case]]
+name = "engine-advice"
+window = "main"
+conn = "engine-advice"
+app = "reshoot"
+
+[[case]]
+name = "engine-both"
+window = "main"
+conn = "engine-both"
+app = "reshoot"

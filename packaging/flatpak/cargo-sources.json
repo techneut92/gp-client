@@ -3408,14 +3408,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/gp-protocol/gp-protocol-1.7.0.crate",
-        "sha256": "dd5f095fa65f1825e7a4cf5f43338932037c3cc03164967c975442b8fc019626",
-        "dest": "cargo/vendor/gp-protocol-1.7.0"
+        "url": "https://static.crates.io/crates/gp-protocol/gp-protocol-1.8.0.crate",
+        "sha256": "31ea8ff25cbe1a0a8e48818fd0f251d541881d20f7947d727a6ee2932cf77aea",
+        "dest": "cargo/vendor/gp-protocol-1.8.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"dd5f095fa65f1825e7a4cf5f43338932037c3cc03164967c975442b8fc019626\", \"files\": {}}",
-        "dest": "cargo/vendor/gp-protocol-1.7.0",
+        "contents": "{\"package\": \"31ea8ff25cbe1a0a8e48818fd0f251d541881d20f7947d727a6ee2932cf77aea\", \"files\": {}}",
+        "dest": "cargo/vendor/gp-protocol-1.8.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {

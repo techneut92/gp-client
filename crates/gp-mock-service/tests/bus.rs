@@ -344,6 +344,7 @@ async fn error_replies_resolve_their_templates_when_sent() {
       kind: FailureKind::Network,
       detail: "refused by 127.0.0.1:4443".to_owned(),
       server: Some("127.0.0.1:4443".to_owned()),
+      unsupported: None,
     }
   );
   finished(&mock).await;
@@ -743,6 +744,37 @@ fn members(xml: &str) -> BTreeMap<String, BTreeSet<String>> {
   out
 }
 
+/// `Features` as a client reads it with the other properties: missing unless a scenario offers it.
+#[tokio::test(flavor = "multi_thread")]
+async fn features_are_offered_or_left_out() {
+  for (scenario, expected) in [
+    ("", None),
+    ("{\"property\":\"Features\",\"value\":null}", None),
+    (
+      "{\"property\":\"Features\",\"value\":[\"tunnelEngine\"]}",
+      Some(vec!["tunnelEngine".to_owned()]),
+    ),
+  ] {
+    let bus = PrivateBus::start();
+    let _mock = mock(&bus, scenario).await;
+    let gui = bus.client().await;
+    let mut properties: std::collections::HashMap<String, zbus::OwnedVariant> =
+      call(&gui, "org.freedesktop.DBus.Properties", "GetAll", &(V6,))
+        .await
+        .unwrap()
+        .body()
+        .deserialize()
+        .unwrap();
+    assert!(properties.contains_key("Version"), "{properties:?}");
+    let features = properties
+      .remove("Features")
+      .map(|value| Vec::<String>::try_from(value).unwrap());
+    assert_eq!(features, expected, "{scenario}");
+    let one = call(&gui, "org.freedesktop.DBus.Properties", "Get", &(V6, "Features")).await;
+    assert_eq!(one.is_ok(), expected.is_some(), "{scenario}");
+  }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn introspection_matches_the_member_tables() {
   let bus = PrivateBus::start();
@@ -782,6 +814,7 @@ async fn introspection_matches_the_member_tables() {
       "method Statistics()->s",
       "method TakeIssuedSignIn(t)->s",
       "method VpncScripts()->as",
+      "property Features as read",
       "property ProtocolRange (uu) read",
       "property Version s read",
       "signal StateChanged(s)",

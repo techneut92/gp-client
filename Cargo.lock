@@ -2675,7 +2675,7 @@ dependencies = [
 
 [[package]]
 name = "gp-client"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
@@ -2703,7 +2703,7 @@ dependencies = [
 
 [[package]]
 name = "gp-client-core"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2733,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "gp-client-sso"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "gp-protocol",
  "gp-sso",
@@ -2753,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "gp-mock-service"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "futures",
  "gp-protocol",
@@ -2767,9 +2767,9 @@ dependencies = [
 
 [[package]]
 name = "gp-protocol"
-version = "1.7.0"
+version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd5f095fa65f1825e7a4cf5f43338932037c3cc03164967c975442b8fc019626"
+checksum = "31ea8ff25cbe1a0a8e48818fd0f251d541881d20f7947d727a6ee2932cf77aea"
 dependencies = [
  "base64 0.23.1",
  "jiff 1.1.1",
@@ -2779,7 +2779,7 @@ dependencies = [
 
 [[package]]
 name = "gp-sso"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "base64 0.23.1",
  "gp-protocol",

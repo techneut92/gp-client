@@ -38,6 +38,7 @@ pub fn failed(kind: FailureKind, detail: impl Into<String>, server: Option<Strin
       kind,
       detail: detail.into(),
       server,
+      unsupported: None,
     },
   }
 }

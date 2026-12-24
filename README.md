@@ -30,6 +30,7 @@ identity. The tunnel itself runs in the separate `gpservice` backend of
 - [Install](#install)
 - [The backend](#the-backend)
 - [The sign-in window](#the-sign-in-window)
+- [Proxy](#proxy)
 - [Translations](#translations)
 - [Building](#building)
 - [Support](#support)
@@ -54,6 +55,8 @@ identity. The tunnel itself runs in the separate `gpservice` backend of
 - **Portals and gateways.** MFA prompts, a gateway list with response times,
   a gateway to always use, HIP reports, session extension and a warning
   before the session expires.
+- **HTTP or SOCKS5 proxy per identity**, for networks without a direct way to
+  the gateway; see [Proxy](#proxy).
 - **Scoped DNS per identity**, so only the listed domains resolve through the
   VPN; see [`docs/scoped-dns.md`](docs/scoped-dns.md).
 - **Desktop integration.** A tray icon with a connect menu, close to tray,
@@ -203,6 +206,36 @@ removes what the sites of that identity kept, in both places.
 
 `gp-client-sso --version` prints its version with the GTK and WebKitGTK it
 runs on.
+
+## Proxy
+
+An identity can connect through a proxy, with a backend that supports it. Fill
+in **Proxy** on the Connection tab of the identity, as `http://host:port` (a
+proxy that allows `CONNECT`) or `socks5://host:port`. A username and password
+go in their own fields, never in the address, and are stored encrypted. An
+HTTP proxy gets them as Basic authentication. They should then be plain ASCII:
+the sign-in window and the backend can encode any other character differently,
+and the proxy would refuse one of the two.
+
+Only the native tunnel engine can use a proxy: for an identity that asks for
+openconnect, choose **Native** first.
+
+For a proxy that wants NTLM or Kerberos, run a relay for it on this machine and
+fill in the address of the relay. When the VPN takes all traffic, the proxy
+behind the relay needs a route outside the tunnel. Without one, the relay's own
+connection goes into the tunnel and the tunnel stops.
+
+The proxy carries the calls to the portal and the gateway, the tunnel and the
+built-in sign-in window, and it resolves their names. An identity with a proxy
+never connects without it: when the backend does not support a proxy, the
+identity asks for openconnect, or the address is not valid, the connect ends
+with a message that says so.
+
+- **Your own browser** has its own proxy settings. A sign-in in the browser
+  uses those and not the proxy of the identity.
+- **ESP is not used through a proxy.** The tunnel then runs over TLS.
+- **Response times** of the gateways are not measured, as a ping would go past
+  the proxy.
 
 ## Translations
 

@@ -3,7 +3,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use gp_protocol::{Failure, SamlMethod, Secret};
+use gp_protocol::{Failure, ProxyOptions, SamlMethod, Secret};
 use serde::{Deserialize, Serialize};
 
 pub const CONTRACT_VERSION: u32 = 1;
@@ -39,6 +39,10 @@ pub struct SsoRequest {
   /// The session cookies an earlier sign-in returned.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub session_cookies: Vec<SessionCookie>,
+  /// The proxy every load goes through. A helper that does not know the field refuses the request, as it does every
+  /// unknown field, so it never loads past the proxy.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proxy: Option<ProxyOptions>,
 }
 
 /// A cookie without an expiry date. The cookie file does not keep these, so the GUI holds them in memory for the next
@@ -177,6 +181,7 @@ impl fmt::Debug for SsoRequest {
       .field("lang", &self.lang)
       .field("strings", &self.strings)
       .field("session_cookies", &self.session_cookies.len())
+      .field("proxy", &self.proxy.is_some())
       .finish()
   }
 }

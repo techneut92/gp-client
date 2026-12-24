@@ -32,7 +32,7 @@ A scenario is a JSONL file. Blank lines and lines that start with `//` are skipp
 |---|---|
 | `{"serve": ["GPService1", "GPService2"]}` | The interfaces to serve. Default: both. At most once, before the first step. |
 | `{"vars": {"NAME": "value"}}` | Defaults for `${NAME}` templates. At most once, before the first step. `--var` and the `vars` argument of `Scenario::load` override them; overriding a name this line does not declare is a load error. |
-| `{"property": "ProtocolRange", "value": [5, 6]}` | Sets a `GPService2` value. Properties: `ProtocolRange` (`[min, max]`, default `[5, 6]`), `Version` (string, default `"1.7.0 (mock)"`), `Statistics` (a `TunnelStatistics`, default all zero) and `VpncScripts` (list of paths, default empty). The lines before the first other step apply before the name is claimed. |
+| `{"property": "ProtocolRange", "value": [5, 6]}` | Sets a `GPService2` value. Properties: `ProtocolRange` (`[min, max]`, default `[5, 6]`), `Version` (string, default `"1.7.0 (mock)"`), `Features` (list of `gp_protocol::features` names; by default, and with `null`, the property is missing, as on a backend from before it), `Statistics` (a `TunnelStatistics`, default all zero) and `VpncScripts` (list of paths, default empty). The lines before the first other step apply before the name is claimed. |
 | `{"expect": "GPService2.ConnectAuth", "args": {..}, "timeoutMs": 5000}` | Waits for the next scripted call, which must be this member with arguments that match `args`. `timeoutMs` is optional: without it the step waits for ever. |
 | `{"reply": {"ok": value}, "afterMs": 0}` | The answer to the `expect` line right above it, sent after `afterMs`. |
 | `{"reply": {"error": "StalePrompt", "message": ".."}}` | An error answer. |
@@ -61,7 +61,7 @@ A member that returns nothing may leave out its `reply` line; it then answers `{
 
 `ControllerLost` is not a call: it waits until the controller leaves the bus. The controller is the sender of the last `GPService2.ConnectAuth`, `GPService1.ConnectAuth` or `GPService1.Connect` that was answered `ok`; a sender that left the bus before that answer was sent is lost as soon as it is sent. If the controller leaves while another step waits, a later `expect` of `ControllerLost` is met at once.
 
-These members are never scripted; the mock answers them from its state and properties, and records each call: `GPService2.State` (the last emitted state), `GPService2.Statistics` (the `Statistics` value while `connected` or `reconnecting`, else `null`), `GPService2.VpncScripts`, the properties `ProtocolRange` and `Version`, and `GPService1.Status` (the protocol 5 projection of the last emitted state).
+These members are never scripted; the mock answers them from its state and properties, and records each call: `GPService2.State` (the last emitted state), `GPService2.Statistics` (the `Statistics` value while `connected` or `reconnecting`, else `null`), `GPService2.VpncScripts`, the properties `ProtocolRange`, `Version` and `Features`, and `GPService1.Status` (the protocol 5 projection of the last emitted state).
 
 ### Matching
 
@@ -142,7 +142,7 @@ Scripts in `scenarios/sso`:
 
 ## Scenarios
 
-The numbers are the scenarios of design 7.4. Shared data: the portal `vpn.example.com`; the gateways `EU-West` (`gw1.example.com`), `US-East` (`gw2.example.com`) and `AP-South` (`gw3.example.com`); the user `alice`; the canaries `S3cr3t-PIN-4711` (PIN), `hunter2-pw` (password), `mfa-424242` (MFA response), `cookie-ABCDEF` and `cookie-PRELOGON` (cookies), and `saml-request-SENTINEL` in every SAML request. A SAML request is never used for two launches (design 2.5), so no scenario serves the same one twice: `request.samlRequest` in the `gp-fake-sso` record of each launch shows which one it used.
+The numbers are the scenarios of design 7.4. Shared data: the portal `vpn.example.com`; the gateways `EU-West` (`gw1.example.com`), `US-East` (`gw2.example.com`) and `AP-South` (`gw3.example.com`); the user `alice`; the canaries `S3cr3t-PIN-4711` (PIN), `hunter2-pw` (password), `mfa-424242` (MFA response), `cookie-ABCDEF` and `cookie-PRELOGON` (cookies), `proxy-user-2718` and `proxy-pw-1618` (the login of a proxy), and `saml-request-SENTINEL` in every SAML request. A SAML request is never used for two launches (design 2.5), so no scenario serves the same one twice: `request.samlRequest` in the `gp-fake-sso` record of each launch shows which one it used.
 
 | File | Scenario |
 |---|---|
@@ -178,6 +178,8 @@ The numbers are the scenarios of design 7.4. Shared data: the portal `vpn.exampl
 | `22-gateway-ip-family.jsonl` | 22. `tunnel.gatewayIp` `auto`, `ipv4`, `ipv6`. |
 | `23-statistics.jsonl` | 23. `Statistics` values while `connected`; `reconnecting` 5 s after `connected`, `connected` 2 s later, then `Disconnect`. |
 | `connected.jsonl` | Development and captures: `connected` from the start; `GPService2.Disconnect` ends it. |
+| `tunnel-engine.jsonl` | A backend with the feature `tunnelEngine`: `tunnel.engine` and `tunnel.rekey` in four connects, the engine that runs, the advice to choose another one (`advisedEngine`), a skipped gateway and then a failure the native engine cannot serve (`unsupported`). |
+| `proxy.jsonl` | A backend with the feature `proxy`: `target.proxy` in the probe and the connect, for an HTTP proxy with a login, a SOCKS5 proxy without one, and an identity without a proxy. `GW1` is a listener of the test's, which must see no ping. |
 | `v5-connect.jsonl` | A 1.6.x backend (`GPService1` only): `Probe`, `ConnectAuth`, `SubmitMfa`, `SelectGateway`, `Disconnect`. |
 
 ## Tests

@@ -377,3 +377,87 @@ phase_ms = 1000
 [[case.clip]]
 rect = [160, 52, 538, 623]
 reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+# The tunnel engine and the rekey policy, which show only for a backend that lists tunnelEngine.
+
+[[case]]
+name = "editor-engine"
+window = "editor"
+app = "tunnel-engine"
+ui = "editor-engine"
+
+[[case.clip]]
+rect = [160, 52, 538, 623]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-engine-minutes"
+window = "editor"
+app = "tunnel-engine"
+ui = "editor-engine-minutes"
+
+[[case.clip]]
+rect = [160, 52, 538, 623]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-engine-openconnect"
+window = "editor"
+app = "tunnel-engine"
+ui = "editor-engine-openconnect"
+
+[[case.clip]]
+rect = [160, 52, 538, 623]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-engine-invalid"
+window = "editor"
+app = "tunnel-engine"
+ui = "editor-engine-invalid"
+
+[[case.clip]]
+rect = [160, 52, 538, 623]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+# The proxy, which shows for a backend that lists it or an identity that has one.
+
+[[case]]
+name = "editor-proxy"
+window = "editor"
+app = "proxy"
+ui = "editor-proxy"
+
+[[case.clip]]
+rect = [160, 52, 538, 623]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-proxy-login"
+window = "editor"
+app = "proxy"
+ui = "editor-proxy-login"
+
+[[case.clip]]
+rect = [160, 52, 538, 623]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-proxy-refused"
+window = "editor"
+app = "proxy"
+ui = "editor-proxy-refused"
+
+[[case.clip]]
+rect = [160, 52, 538, 623]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+
+[[case]]
+name = "editor-proxy-openconnect"
+window = "editor"
+app = "proxy"
+ui = "editor-proxy-openconnect"
+
+[[case.clip]]
+rect = [160, 52, 538, 623]
+reason = "the pane scrolls: its top and bottom cut text, its sides do not"

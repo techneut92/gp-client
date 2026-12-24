@@ -1,0 +1,33 @@
+// A backend with the feature proxy: target.proxy in the probe and the connect. An HTTP proxy with a login, whose
+// gateways the GUI does not ping: GW1 is the test's listener, which sees no connection. Then a SOCKS5 proxy without
+// a login, with the helper (sso/success.jsonl), and an identity without a proxy.
+{"vars":{"GW1":"127.0.0.1:10441"}}
+{"property":"Version","value":"1.8.0 (mock)"}
+{"property":"Features","value":["proxy"]}
+{"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com","proxy":{"url":"http://proxy.example.com:3128","username":"proxy-user-2718","password":"proxy-pw-1618"}}}}}
+{"reply":{"ok":{"kind":"prompt","prompt":{"kind":"password","usernameLabel":"Username","passwordLabel":"Password"}}}}
+{"expect":"GPService2.ConnectAuth","args":{"request":{"target":{"server":"vpn.example.com","proxy":{"url":"http://proxy.example.com:3128","username":"proxy-user-2718","password":"proxy-pw-1618"}},"gateway":{"mode":"ask"}}}}
+{"reply":{"ok":1}}
+{"emit":{"attempt":1,"state":{"kind":"gatewaySelect","promptId":1,"portal":"vpn.example.com","preferred":"${GW1}","gateways":[{"name":"EU-West","address":"${GW1}"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}]}},"afterMs":50}
+{"expect":"GPService2.Answer","args":{"promptId":1,"answer":{"kind":"gateway","address":"${GW1}"}}}
+{"reply":{"ok":null}}
+{"emit":{"attempt":1,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"${GW1}"},"gateways":[{"name":"EU-West","address":"${GW1}"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"tls","skipped":[],"signIn":"interactive"}}},"afterMs":50}
+{"expect":"GPService2.Disconnect"}
+{"emit":{"attempt":1,"state":{"kind":"disconnecting","cancelling":false}}}
+{"emit":{"attempt":1,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}
+{"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com","sso":"embedded","proxy":{"url":"socks5://[::1]:1080","username":null,"password":null}}}}}
+{"reply":{"ok":{"kind":"prompt","prompt":{"kind":"saml","samlRequest":"https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL","samlMethod":"REDIRECT","supportsBrowser":true}}}}
+{"expect":"GPService2.ConnectAuth","args":{"request":{"target":{"server":"vpn.example.com","proxy":{"url":"socks5://[::1]:1080","username":null,"password":null}},"credential":{"kind":"saml","username":"alice","preloginCookie":"cookie-ABCDEF"}}}}
+{"reply":{"ok":2}}
+{"emit":{"attempt":2,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"${GW1}"},"gateways":[{"name":"EU-West","address":"${GW1}"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"tls","skipped":[],"signIn":"interactive"}}},"afterMs":50}
+{"expect":"GPService2.Disconnect"}
+{"emit":{"attempt":2,"state":{"kind":"disconnecting","cancelling":false}}}
+{"emit":{"attempt":2,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}
+{"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com","proxy":null}}}}
+{"reply":{"ok":{"kind":"prompt","prompt":{"kind":"password","usernameLabel":"Username","passwordLabel":"Password"}}}}
+{"expect":"GPService2.ConnectAuth","args":{"request":{"target":{"server":"vpn.example.com","proxy":null}}}}
+{"reply":{"ok":3}}
+{"emit":{"attempt":3,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"${GW1}"},"gateways":[{"name":"EU-West","address":"${GW1}"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[],"signIn":"interactive"}}},"afterMs":50}
+{"expect":"GPService2.Disconnect"}
+{"emit":{"attempt":3,"state":{"kind":"disconnecting","cancelling":false}}}
+{"emit":{"attempt":3,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}

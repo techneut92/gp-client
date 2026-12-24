@@ -74,6 +74,7 @@ fn run() -> Result<Infallible, String> {
         kind: FailureKind::Internal,
         detail,
         server: None,
+        unsupported: None,
       },
     })?;
   }

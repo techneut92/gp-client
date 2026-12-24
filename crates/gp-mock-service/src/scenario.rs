@@ -57,6 +57,7 @@ pub(crate) enum Member {
   V5Status,
   V6ProtocolRange,
   V6Version,
+  V6Features,
   V6Probe,
   V6ConnectAuth,
   V6Disconnect,
@@ -85,7 +86,7 @@ pub(crate) enum Returns {
 }
 
 impl Member {
-  const ALL: [Self; 21] = [
+  const ALL: [Self; 22] = [
     Self::V5Connect,
     Self::V5Disconnect,
     Self::V5Probe,
@@ -96,6 +97,7 @@ impl Member {
     Self::V5Status,
     Self::V6ProtocolRange,
     Self::V6Version,
+    Self::V6Features,
     Self::V6Probe,
     Self::V6ConnectAuth,
     Self::V6Disconnect,
@@ -121,6 +123,7 @@ impl Member {
       Self::V5Status => "GPService1.Status",
       Self::V6ProtocolRange => "GPService2.ProtocolRange",
       Self::V6Version => "GPService2.Version",
+      Self::V6Features => "GPService2.Features",
       Self::V6Probe => "GPService2.Probe",
       Self::V6ConnectAuth => "GPService2.ConnectAuth",
       Self::V6Disconnect => "GPService2.Disconnect",
@@ -164,6 +167,7 @@ impl Member {
       Self::V5Status
       | Self::V6ProtocolRange
       | Self::V6Version
+      | Self::V6Features
       | Self::V6State
       | Self::V6Statistics
       | Self::V6VpncScripts => Returns::Auto,
@@ -261,6 +265,8 @@ impl Serve {
 pub(crate) enum Property {
   ProtocolRange(u32, u32),
   Version(String),
+  /// `None`: a backend without the property.
+  Features(Option<Vec<String>>),
   Statistics(TunnelStatistics),
   VpncScripts(Vec<String>),
 }
@@ -757,13 +763,14 @@ fn property(name: &str, value: Option<&Value>) -> Result<Property, String> {
       Property::ProtocolRange(min, max)
     }
     "Version" => Property::Version(serde_json::from_value(value).map_err(bad)?),
+    "Features" => Property::Features(serde_json::from_value(value).map_err(bad)?),
     "Statistics" => Property::Statistics(
       decode_exact(&value, "TunnelStatistics").map_err(|err| format!("bad value for `{name}`: {err}"))?,
     ),
     "VpncScripts" => Property::VpncScripts(serde_json::from_value(value).map_err(bad)?),
     other => {
       return Err(format!(
-        "unknown property `{other}`; properties: ProtocolRange, Version, Statistics, VpncScripts"
+        "unknown property `{other}`; properties: ProtocolRange, Version, Features, Statistics, VpncScripts"
       ));
     }
   })
@@ -985,6 +992,11 @@ mod tests {
       error("{\"property\":\"ProtocolRange\",\"value\":[5]}")
         .message
         .contains("ProtocolRange")
+    );
+    assert!(
+      error("{\"property\":\"Features\",\"value\":\"tunnelEngine\"}")
+        .message
+        .contains("Features")
     );
     assert!(
       error("{\"serve\":[\"GPService1\"]}\n{\"expect\":\"GPService2.Disconnect\"}")

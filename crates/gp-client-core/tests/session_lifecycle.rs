@@ -8,16 +8,16 @@ mod harness;
 
 use std::collections::HashMap;
 use std::os::unix::process::CommandExt;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gp_client_core::config::SsoGraphics;
 use gp_client_core::identity::{AUTH_VIEW_BROWSER, AuthMethod};
 use gp_client_core::notify::{Notifier, Text};
-use gp_client_core::protocol::{DisconnectReason, Extension, FailureKind, FileField};
+use gp_client_core::protocol::{DisconnectReason, Extension, FailureKind, FileField, Secret};
 use gp_client_core::session::snapshot::{Challenge, ConnSnapshot, CoreEvent, Phase, Step};
-use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome};
+use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, ProxyRefusal};
 use gp_client_core::system::{BackendGate, BackendInfo};
 use gp_client_core::{Bus, Core, CoreOptions, Zeroizing};
 use gp_mock_service::fake_sso::{self, SsoRecord};
@@ -353,6 +353,8 @@ fn s14_session_ended() {
 #[derive(Default, Clone)]
 struct Desktop {
   shown: Arc<Mutex<Vec<Shown>>>,
+  /// Whether it reads markup in a body.
+  markup: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone)]
@@ -362,6 +364,7 @@ struct Shown {
   replaces_id: u32,
   app_icon: String,
   summary: String,
+  body: String,
   actions: Vec<String>,
   desktop_entry: Option<String>,
   urgency: Option<u8>,
@@ -369,6 +372,15 @@ struct Shown {
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Desktop {
+  fn get_capabilities(&self) -> Vec<String> {
+    let markup = self.markup.load(Ordering::SeqCst).then_some("body-markup");
+    ["body", "actions"]
+      .into_iter()
+      .chain(markup)
+      .map(str::to_owned)
+      .collect()
+  }
+
   #[allow(clippy::too_many_arguments, reason = "the method's D-Bus signature")]
   async fn notify(
     &self,
@@ -376,7 +388,7 @@ impl Desktop {
     replaces_id: u32,
     app_icon: String,
     summary: String,
-    _body: String,
+    body: String,
     actions: Vec<String>,
     hints: HashMap<String, OwnedVariant>,
     _expire_timeout: i32,
@@ -393,6 +405,7 @@ impl Desktop {
       replaces_id,
       app_icon,
       summary,
+      body,
       actions,
       desktop_entry: hints
         .get("desktop-entry")
@@ -419,6 +432,36 @@ impl Desktop {
       tokio::time::sleep(Duration::from_millis(20)).await;
     }
   }
+}
+
+/// The body of a failure can carry text of the backend, which no server may take for markup.
+#[test]
+fn a_notification_body_is_never_markup() {
+  isolated("a_notification_body_is_never_markup", None, || async {
+    let desktop = Desktop::default();
+    let _server = zbus::connection::Builder::session()
+      .name("org.freedesktop.Notifications")
+      .serve_at("/org/freedesktop/Notifications", desktop.clone())
+      .build()
+      .await
+      .unwrap();
+    let s = Session::with_mock_elsewhere().await;
+    let notifier = Notifier::start(&s.core);
+    for (markup, body) in [
+      (false, "a <b>bold</b> & b"),
+      (true, "a &lt;b&gt;bold&lt;/b&gt; &amp; b"),
+    ] {
+      desktop.markup.store(markup, Ordering::SeqCst);
+      let text = Text {
+        summary: format!("markup {markup}"),
+        body: "a <b>bold</b> & b".into(),
+        extend: None,
+      };
+      notifier.show(&Notice::Ended(DisconnectReason::ControllerLost), text.clone());
+      let shown = desktop.until("of an end", |n| n.summary == text.summary).await;
+      assert_eq!(shown.body, body);
+    }
+  });
 }
 
 /// Scenario 15 through the notification task: the expiry warning's Extend action calls
@@ -557,6 +600,7 @@ fn mock_backend(protocol: (u32, u32)) -> BackendInfo {
   BackendInfo {
     version: "1.7.0 (mock)".into(),
     protocol,
+    features: Vec::new(),
   }
 }
 
@@ -828,6 +872,32 @@ fn s20e_gate_read_again_on_a_new_owner_and_on_connect() {
     assert_eq!(activations(), 3);
     assert_activated_clean();
   });
+}
+
+/// An older backend takes the place of one that left idle: what the gate read said of the first does not
+/// let a proxy go to the second, which the connect itself starts.
+#[test]
+fn a_backend_replaced_while_idle_is_asked_again_for_the_proxy() {
+  isolated(
+    "a_backend_replaced_while_idle_is_asked_again_for_the_proxy",
+    None,
+    || async {
+      activatable(r#"{"property":"Features","value":["proxy"]}"#).await;
+      let mut s = Session::with_mock_elsewhere().await;
+      let mut proxied = identity(AuthMethod::Password);
+      proxied.proxy = Secret::new("http://proxy.example.com:3128");
+      s.save(proxied).await;
+      gate_is(&s, BackendGate::Ok).await;
+      assert!(s.core.app().borrow().system.backend.as_ref().unwrap().has("proxy"));
+      activatable(r#"{"property":"Features","value":[]}"#).await;
+      kill_backend().await;
+      s.core.connect(NAME);
+      s.until("a refused proxy", |c| c.proxy_refused == Some(ProxyRefusal::Backend))
+        .await;
+      assert_eq!(activations(), 2);
+      assert_activated_clean();
+    },
+  );
 }
 
 /// Backend 1.6.1 exits after 60 s idle. Its leaving is not a reason to start it again, which would

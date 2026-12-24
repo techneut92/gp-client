@@ -6,8 +6,9 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use super::{APP_VERSION, FlatpakInstall, FlatpakOrigin, RunningAs, SystemInfo};
-use crate::protocol::{DisconnectReason, Failure, TunnelTransport};
-use crate::session::snapshot::{AppSnapshot, ConnSnapshot, Phase};
+use crate::protocol::{DisconnectReason, Failure, TunnelEngine, TunnelRekey, TunnelTransport};
+use crate::session::ProxyRefusal;
+use crate::session::snapshot::{AppSnapshot, ConnSnapshot, IdentitySummary, Phase};
 
 const UNKNOWN: &str = "unknown";
 const HELPER_WAIT: Duration = Duration::from_secs(5);
@@ -42,6 +43,11 @@ pub(crate) fn render(facts: &Facts<'_>) -> String {
     ),
     format!("Backend: {}", backend(system)),
     format!("State: {}", state(conn)),
+    format!(
+      "Tunnel options: {}",
+      identity(app, conn).map_or_else(|| UNKNOWN.into(), tunnel_options)
+    ),
+    format!("Proxy: {}", identity(app, conn).map_or(UNKNOWN, proxy)),
     format!("Last failure: {}", last_failure(conn).unwrap_or_else(|| "none".into())),
     format!(
       "SSO graphics: {}; helper last exit: {}",
@@ -89,6 +95,9 @@ fn backend(system: &SystemInfo) -> String {
   if let Some(backend) = &system.backend {
     parts.push(backend.version.clone());
     parts.push(format!("protocol {}-{}", backend.protocol.0, backend.protocol.1));
+    if !backend.features.is_empty() {
+      parts.push(format!("features {}", backend.features.join(" ")));
+    }
   }
   parts.push(format!("gate {}", gate.as_str()));
   parts.join(", ")
@@ -109,21 +118,65 @@ fn state(conn: &ConnSnapshot) -> String {
     (_, Some(DisconnectReason::Dropped { retries, .. })) => *retries,
     _ => 0,
   };
-  match conn.connected.as_deref().map(|connected| connected.transport) {
-    Some(transport) => {
-      let transport = match transport {
-        TunnelTransport::Negotiating => "negotiating",
-        TunnelTransport::Esp => "esp",
-        TunnelTransport::Tls => "tls",
-      };
-      format!("{phase}, transport {transport}, retries {retries}")
-    }
-    None => format!("{phase}, retries {retries}"),
+  let mut parts = vec![phase.to_owned()];
+  if let Some(connected) = conn.connected.as_deref() {
+    parts.extend(connected.engine.map(|running| format!("engine {}", engine(running))));
+    let transport = match connected.transport {
+      TunnelTransport::Negotiating => "negotiating",
+      TunnelTransport::Esp => "esp",
+      TunnelTransport::Tls => "tls",
+    };
+    parts.push(format!("transport {transport}"));
+  }
+  parts.push(format!("retries {retries}"));
+  parts.join(", ")
+}
+
+/// The identity of the current or last attempt; it is not named.
+fn identity<'a>(app: &'a AppSnapshot, conn: &ConnSnapshot) -> Option<&'a IdentitySummary> {
+  let name = conn.identity.as_ref()?;
+  app.identities.iter().find(|identity| identity.name == *name)
+}
+
+/// Whether there is a proxy, and its kind.
+fn proxy(identity: &IdentitySummary) -> &'static str {
+  match identity.proxy {
+    Ok(None) => "none",
+    Ok(Some(kind)) => kind.as_str(),
+    Err(_) => "not valid",
+  }
+}
+
+/// What the identity asks for.
+fn tunnel_options(identity: &IdentitySummary) -> String {
+  let rekey = match identity.tunnel_rekey {
+    None => "default".into(),
+    Some(TunnelRekey::Gateway) => "gateway".into(),
+    Some(TunnelRekey::Lifetime) => "lifetime".into(),
+    Some(TunnelRekey::Off) => "off".into(),
+    Some(TunnelRekey::Seconds(seconds)) => format!("every {seconds} s"),
+  };
+  format!(
+    "engine {}, rekey {rekey}",
+    identity.tunnel_engine.map_or("default", engine)
+  )
+}
+
+fn engine(engine: TunnelEngine) -> &'static str {
+  match engine {
+    TunnelEngine::Openconnect => "openconnect",
+    TunnelEngine::Native => "native",
   }
 }
 
 /// The failure code with its certificate reason or rejected field, and the host; never its detail.
 fn last_failure(conn: &ConnSnapshot) -> Option<String> {
+  match conn.proxy_refused {
+    Some(ProxyRefusal::Backend) => return Some("proxy not supported by the backend".into()),
+    Some(ProxyRefusal::Engine) => return Some("proxy not supported by openconnect".into()),
+    Some(ProxyRefusal::Stored(_)) => return Some("proxy not valid".into()),
+    None => {}
+  }
   let failure: &Failure = match conn.ended.as_ref()? {
     DisconnectReason::Failed { failure } => failure,
     DisconnectReason::Dropped {
@@ -202,12 +255,14 @@ fn parse_toolkit(text: &str) -> Toolkit {
 mod tests {
   use std::sync::Arc;
 
+  use gp_sso::proxy::ProxyError;
+
   use super::*;
-  use crate::identity::AuthMethod;
+  use crate::identity::{AuthMethod, Identity};
   use crate::protocol::{
-    CertificateReason, ConnectedInfo, FailureKind, Gateway, SignInUse, TunnelAddress, TunnelConfiguration,
+    CertificateReason, ConnectedInfo, FailureKind, Gateway, Secret, SignInUse, TunnelAddress, TunnelConfiguration,
   };
-  use crate::session::snapshot::{Challenge, IdentitySummary};
+  use crate::session::snapshot::Challenge;
   use crate::system::{BackendGate, BackendInfo, FlatpakScope, InstallKind};
 
   const CANARIES: [&str; 9] = [
@@ -254,6 +309,8 @@ mod tests {
       transport: TunnelTransport::Esp,
       skipped: Vec::new(),
       sign_in: SignInUse::Saved,
+      engine: None,
+      advised_engine: None,
     }
   }
 
@@ -262,6 +319,7 @@ mod tests {
       kind,
       detail: "hunter2-pw cookie-ABCDEF S3cr3t-PIN-4711 SAMLResponse=PHNhbWw".into(),
       server: Some(server.into()),
+      unsupported: None,
     }
   }
 
@@ -276,6 +334,9 @@ mod tests {
       cert_file_name: None,
       smart_card: None,
       vpnc_script_rejected: false,
+      tunnel_engine: None,
+      tunnel_rekey: None,
+      proxy: Ok(None),
     });
     app.system.running_as = Some(RunningAs::Flatpak(FlatpakInstall {
       origin: FlatpakOrigin::Bundle,
@@ -289,6 +350,7 @@ mod tests {
     app.system.backend = Some(BackendInfo {
       version: "1.7.0 (abcdef123)".into(),
       protocol: (5, 6),
+      features: Vec::new(),
     });
     app.system.sso_helper_exit = Some(0);
     app
@@ -337,6 +399,8 @@ mod tests {
          Session: wayland, COSMIC\n\
          Backend: 1.7.0 (abcdef123), protocol 5-6, gate ok\n\
          State: connected, transport esp, retries 0\n\
+         Tunnel options: engine default, rekey default\n\
+         Proxy: none\n\
          Last failure: tlsHandshake at vpn.example.com\n\
          SSO graphics: default; helper last exit: 0\n\
          WebKitGTK: 2.54.1; GTK: 4.24.1\n"
@@ -344,6 +408,99 @@ mod tests {
     );
     for canary in CANARIES {
       assert!(!report.contains(canary), "{canary} leaked:\n{report}");
+    }
+  }
+
+  #[test]
+  fn the_engine_the_rekey_policy_and_the_features_are_named() {
+    let (mut app, mut conn) = (app(), conn());
+    let mut info = connected();
+    info.engine = Some(TunnelEngine::Native);
+    conn.connected = Some(Arc::new(info));
+    conn.ended = Some(DisconnectReason::Failed {
+      failure: Failure {
+        unsupported: Some("S3cr3t-PIN-4711".into()),
+        ..failure(FailureKind::TunnelFailed, "gw.example.com")
+      },
+    });
+    app.system.backend.as_mut().unwrap().features = vec!["tunnelEngine".into(), "proxy".into()];
+    let first = report(&app, &conn);
+    assert!(
+      first.contains("\nBackend: 1.7.0 (abcdef123), protocol 5-6, features tunnelEngine proxy, gate ok\n"),
+      "{first}"
+    );
+    assert!(
+      first.contains("\nState: connected, engine native, transport esp, retries 0\n"),
+      "{first}"
+    );
+    assert!(
+      first.contains("\nLast failure: tunnelFailed at gw.example.com\n"),
+      "{first}"
+    );
+    for (engine, rekey, expected) in [
+      (
+        Some(TunnelEngine::Native),
+        Some(TunnelRekey::Seconds(5400)),
+        "native, rekey every 5400 s",
+      ),
+      (
+        Some(TunnelEngine::Openconnect),
+        Some(TunnelRekey::Gateway),
+        "openconnect, rekey gateway",
+      ),
+      (None, Some(TunnelRekey::Lifetime), "default, rekey lifetime"),
+      (None, Some(TunnelRekey::Off), "default, rekey off"),
+    ] {
+      app.identities[0].tunnel_engine = engine;
+      app.identities[0].tunnel_rekey = rekey;
+      let report = report(&app, &conn);
+      assert!(
+        report.contains(&format!("\nTunnel options: engine {expected}\n")),
+        "{report}"
+      );
+      for canary in CANARIES {
+        assert!(!report.contains(canary), "{canary} leaked:\n{report}");
+      }
+    }
+  }
+
+  #[test]
+  fn a_proxy_is_named_by_its_kind_alone() {
+    let (mut app, mut conn) = (app(), conn());
+    let mut stored = Identity {
+      name: "Canary-Identity".into(),
+      proxy_username: Secret::new("canary.proxy.user"),
+      proxy_password: Secret::new("hunter2-pw"),
+      ..Identity::default()
+    };
+    for (address, line) in [
+      ("http://canary-proxy.example.com:3128", "http"),
+      ("socks5://canary-proxy.example.com:1080", "socks5"),
+      (
+        "http://canary.proxy.user:hunter2-pw@canary-proxy.example.com:3128",
+        "not valid",
+      ),
+    ] {
+      stored.proxy = Secret::new(address);
+      app.identities = vec![stored.summary(None)];
+      for (refused, failure) in [
+        (None, "tlsHandshake at vpn.example.com"),
+        (Some(ProxyRefusal::Backend), "proxy not supported by the backend"),
+        (Some(ProxyRefusal::Engine), "proxy not supported by openconnect"),
+        (
+          Some(ProxyRefusal::Stored(ProxyError::LoginInAddress)),
+          "proxy not valid",
+        ),
+      ] {
+        conn.proxy_refused = refused;
+        let report = report(&app, &conn);
+        assert!(report.contains(&format!("\nProxy: {line}\n")), "{report}");
+        assert!(report.contains(&format!("\nLast failure: {failure}\n")), "{report}");
+        assert!(!report.contains("canary"), "{report}");
+        for canary in CANARIES {
+          assert!(!report.contains(canary), "{canary} leaked:\n{report}");
+        }
+      }
     }
   }
 
@@ -380,7 +537,10 @@ mod tests {
       "GP Client {APP_VERSION} (detecting)\nOS: unknown\nSession: unknown, unknown\n"
     )));
     assert!(report.contains("\nBackend: not checked\n"), "{report}");
-    assert!(report.contains("\nState: reconnecting, retries 2\n"), "{report}");
+    assert!(
+      report.contains("\nState: reconnecting, retries 2\nTunnel options: unknown\n"),
+      "{report}"
+    );
     assert!(
       report.contains("\nLast failure: serverCertificate(expired) at [2001:db8::1]:443\n"),
       "{report}"
@@ -418,6 +578,7 @@ mod tests {
           },
           detail: String::new(),
           server: None,
+          unsupported: None,
         },
       }),
       ..ConnSnapshot::default()

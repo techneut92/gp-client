@@ -56,6 +56,9 @@ fn check(request: &SsoRequest) -> Result<(), String> {
     }
     _ => {}
   }
+  if let Some(proxy) = &request.proxy {
+    gp_sso::proxy::check(proxy).map_err(|err| err.to_string())?;
+  }
   for (name, dir) in [("dataDir", &request.data_dir), ("cacheDir", &request.cache_dir)] {
     if !dir.is_absolute() || dir.to_str().is_none() {
       return Err(format!("{name} is not an absolute UTF-8 path"));
@@ -135,6 +138,18 @@ mod tests {
       (with(|v| v["dataDir"] = json!("relative")), "dataDir"),
       (with(|v| v["attempt"] = json!("S3cr3t-PIN-4711")), "does not match"),
       ("{not json\n".to_owned(), "does not match"),
+      (
+        with(|v| v["proxy"] = json!({ "url": "http://user:S3cr3t@127.0.0.1:3128" })),
+        "holds a user name or password",
+      ),
+      (
+        with(|v| v["proxy"] = json!({ "url": "https://S3cr3t.example.com:3128" })),
+        "the proxy is not",
+      ),
+      (
+        with(|v| v["proxy"] = json!({ "url": "http://127.0.0.1:3128", "password": "S3cr3t" })),
+        "no user name",
+      ),
     ];
     for (text, expected) in cases {
       let err = read_line(&text).unwrap_err();

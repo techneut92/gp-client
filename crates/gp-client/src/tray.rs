@@ -474,6 +474,9 @@ mod tests {
       cert_file_name: None,
       smart_card: None,
       vpnc_script_rejected: false,
+      tunnel_engine: None,
+      tunnel_rekey: None,
+      proxy: Ok(None),
     }
   }
 
@@ -505,6 +508,7 @@ mod tests {
       kind: FailureKind::Network,
       detail: "connection refused".into(),
       server: None,
+      unsupported: None,
     }
   }
 

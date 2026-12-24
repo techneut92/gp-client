@@ -7,16 +7,65 @@ All notable changes to GP Client are documented here. The format is based on
 Releases up to and including **1.4.0** were published as the *gpgui* build of GP
 Client, where the GUI and the `gpservice` backend were released in lockstep. From
 **1.5.0** onward GP Client is a standalone application in its own repository and
-versions **independently** of the backend (which the GUI updates from the
-[GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)
-fork).
+versions **independently** of the backend (which the GUI updates from
+[GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)).
 
-## [Unreleased]
+## [2.1.0] - 2026-12-24
+
+The choice of a tunnel engine, the rekey policy and the proxy need backend
+1.8.0. Everything else works with 1.7.0 and newer, as before.
+
+### Added
+- **Tunnel engine and rekey policy per identity.** With a backend that offers
+  the choice, the Connection tab of an identity has two more menus: the engine
+  that runs the tunnel (Native or openconnect) and when the native engine
+  renews the tunnel's keys: at the interval the gateway gives, at the
+  session's lifetime, every so many minutes or never. "Default" leaves both to
+  the backend. With an older backend the tab stays as it was and a stored
+  choice is kept
+  ([#47](https://github.com/techneut92/gp-client/issues/47)).
+- **The engine in the connection details.** The details name the engine that
+  runs the tunnel. The diagnostics add the engine, the rekey policy and the
+  features the backend lists
+  ([#47](https://github.com/techneut92/gp-client/issues/47)).
+- **A clear message when the native engine cannot serve a gateway.** The
+  window and the notification give the reason and advise the openconnect
+  engine, except for an identity with a proxy, which openconnect cannot use.
+  GP Client never switches engines by itself. When automatic selection skipped
+  such a gateway and connected to another one, the main window says so once per
+  connection and the details give the reason
+  ([#47](https://github.com/techneut92/gp-client/issues/47)).
+- **HTTP and SOCKS5 proxy per identity.** With a backend that supports it, the
+  Connection tab of an identity has a Proxy field, and a username and password
+  once it is filled in. The portal and gateway calls, the tunnel and the
+  built-in sign-in window go through the proxy. Only the native engine can use
+  one, so the editor does not save a proxy for an identity that asks for
+  openconnect. An identity with a proxy never connects without it: with
+  openconnect, or with a backend that does not support a proxy, the connect
+  ends with a message that says what to change. The diagnostics name only the
+  kind of proxy
+  ([#47](https://github.com/techneut92/gp-client/issues/47)).
+
+### Deprecated
+- **The openconnect engine.** The backend is going to remove it. When the
+  backend says so for a connection that still runs on openconnect, the main
+  window advises the native engine until you close the notice, once per
+  connection. The Connection tab says it at the engine of an identity that
+  asks for openconnect. GP Client does not switch by itself: choose Native as
+  the tunnel engine of the identity, and report it if that does not work
+  ([#47](https://github.com/techneut92/gp-client/issues/47)).
 
 ### Changed
 - **The backend repository is now `techneut92/GlobalProtect-Service`.** The
   update check, the install steps and the links use the new name. GitHub
   still redirects the old name, so 2.0.1 keeps finding backend releases.
+
+### Fixed
+- **Notifications show text from a server literally.** On desktops that read
+  markup in notifications, a message from a portal or gateway could change
+  how the notification looked, or lose characters such as `<` and `&`.
+- **A longer status text is centred.** A text under the status title that
+  takes more than one line was aligned to the left, below a centred title.
 
 ## [2.0.1] - 2026-12-21
 

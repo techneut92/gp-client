@@ -6,8 +6,10 @@ use std::sync::Arc;
 use gp_client_core::Sent;
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::protocol::{
-  ConnectedInfo, DisconnectReason, Failure, FailureKind, Gateway, SignInUse, TunnelConfiguration, TunnelTransport,
+  ConnectedInfo, DisconnectReason, Failure, FailureKind, Gateway, SignInUse, SkipReason, SkippedGateway,
+  TunnelConfiguration, TunnelEngine, TunnelTransport,
 };
+use gp_client_core::session::ProxyRefusal;
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, IdentitySummary, Phase};
 use gp_client_core::system::{BackendGate, InstallOutcome};
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
@@ -34,6 +36,9 @@ fn unlocked() -> AppSnapshot {
     cert_file_name: None,
     smart_card: None,
     vpnc_script_rejected: false,
+    tunnel_engine: None,
+    tunnel_rekey: None,
+    proxy: Ok(None),
   }];
   app
 }
@@ -68,9 +73,34 @@ fn connected() -> ConnSnapshot {
       transport: TunnelTransport::Esp,
       skipped: Vec::new(),
       sign_in: SignInUse::Interactive,
+      engine: None,
+      advised_engine: None,
     })),
     ..ConnSnapshot::default()
   }
+}
+
+/// Connected after a gateway that automatic mode skipped, with the backend's `unsupported` for it.
+fn skipped(unsupported: Option<&str>) -> ConnSnapshot {
+  let mut conn = connected();
+  let info = Arc::make_mut(conn.connected.as_mut().expect("it is connected"));
+  info.skipped = vec![SkippedGateway {
+    gateway: Gateway {
+      name: "US-East".into(),
+      address: "gw2.example.com".into(),
+    },
+    reason: SkipReason::TunnelFailed,
+    unsupported: unsupported.map(str::to_owned),
+  }];
+  conn
+}
+
+/// `conn` on openconnect, with the engine the backend advises instead.
+fn advises(mut conn: ConnSnapshot, advised: Option<TunnelEngine>) -> ConnSnapshot {
+  let info = Arc::make_mut(conn.connected.as_mut().expect("it is connected"));
+  info.engine = Some(TunnelEngine::Openconnect);
+  info.advised_engine = advised;
+  conn
 }
 
 fn challenge(challenge: Challenge) -> ConnSnapshot {
@@ -184,6 +214,7 @@ fn a_crashed_sign_in_after_an_update_offers_a_restart(cx: &mut TestAppContext) {
         kind,
         detail: String::new(),
         server: None,
+        unsupported: None,
       },
     }),
     ..ConnSnapshot::default()
@@ -202,6 +233,139 @@ fn a_crashed_sign_in_after_an_update_offers_a_restart(cx: &mut TestAppContext) {
     click(&mut vcx, "button-action");
     assert_eq!(sent(&mut core.sent), [command], "{case}");
   }
+}
+
+/// The notice `id` stays away once it is closed, however often the state of its connection changes, and
+/// comes back for the next connection.
+fn noticed_once_per_connection(
+  without: ConnSnapshot,
+  first: ConnSnapshot,
+  id: &'static str,
+  close: &'static str,
+  cx: &mut TestAppContext,
+) {
+  let (core, mut vcx) = open(without, unlocked(), cx);
+  assert!(vcx.debug_bounds(id).is_none());
+  core.conn.send_replace(first.clone());
+  draw(&mut vcx);
+  assert!(vcx.debug_bounds(id).is_some());
+  click(&mut vcx, close);
+  assert!(vcx.debug_bounds(id).is_none());
+  let reconnecting = ConnSnapshot {
+    phase: Phase::Reconnecting {
+      retry: 1,
+      gives_up_at: 0,
+    },
+    ..first.clone()
+  };
+  for conn in [reconnecting, first.clone()] {
+    core.conn.send_replace(conn);
+    draw(&mut vcx);
+    assert!(vcx.debug_bounds(id).is_none());
+  }
+  core.conn.send_replace(ConnSnapshot { seq: 2, ..first });
+  draw(&mut vcx);
+  assert!(vcx.debug_bounds(id).is_some());
+}
+
+#[gpui_kit::test]
+fn a_gateway_the_native_engine_cannot_serve_is_noticed_once_per_connection(cx: &mut TestAppContext) {
+  let (other_reason, unsupported) = (skipped(None), skipped(Some("no common TLS version")));
+  noticed_once_per_connection(
+    other_reason,
+    unsupported,
+    "engine-skipped",
+    "button-engine-skipped-close",
+    cx,
+  );
+}
+
+#[gpui_kit::test]
+fn an_engine_that_goes_away_is_noticed_once_per_connection(cx: &mut TestAppContext) {
+  let [without, first] = [None, Some(TunnelEngine::Native)].map(|advised| advises(connected(), advised));
+  noticed_once_per_connection(without, first, "engine-advice", "button-engine-advice-close", cx);
+}
+
+/// openconnect without advice is openconnect where a choice would change nothing.
+#[gpui_kit::test]
+fn only_the_advice_to_choose_native_is_shown(cx: &mut TestAppContext) {
+  let (core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
+  for (advised, shown) in [
+    (None, false),
+    (Some(TunnelEngine::Openconnect), false),
+    (Some(TunnelEngine::Native), true),
+  ] {
+    core.conn.send_replace(advises(connected(), advised));
+    draw(&mut vcx);
+    assert_eq!(vcx.debug_bounds("engine-advice").is_some(), shown, "{advised:?}");
+  }
+}
+
+#[gpui_kit::test]
+fn two_notices_show_together_and_close_apart(cx: &mut TestAppContext) {
+  let both = advises(skipped(Some("no common TLS version")), Some(TunnelEngine::Native));
+  let (_core, mut vcx) = open(both, unlocked(), cx);
+  let skipped = vcx.debug_bounds("engine-skipped").expect("the skipped gateway");
+  let advice = vcx.debug_bounds("engine-advice").expect("the advice");
+  assert!(skipped.bottom() < advice.top());
+  click(&mut vcx, "button-engine-skipped-close");
+  assert!(vcx.debug_bounds("engine-skipped").is_none() && vcx.debug_bounds("engine-advice").is_some());
+  click(&mut vcx, "button-engine-advice-close");
+  assert!(vcx.debug_bounds("engine-advice").is_none());
+}
+
+/// The hero gives the reason, so the footer does not repeat it.
+#[gpui_kit::test]
+fn the_footer_leaves_an_unsupported_gateway_to_the_hero(cx: &mut TestAppContext) {
+  let (_core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
+  let view = view(&mut vcx);
+  let log = |unsupported: Option<&str>, dropped: bool| {
+    let failure = Failure {
+      kind: FailureKind::TunnelFailed,
+      detail: "the detail".into(),
+      server: None,
+      unsupported: unsupported.map(str::to_owned),
+    };
+    let ended = if dropped {
+      DisconnectReason::Dropped {
+        retries: 1,
+        failure: Some(failure),
+      }
+    } else {
+      DisconnectReason::Failed { failure }
+    };
+    [false, true].map(|has_proxy| {
+      let conn = ConnSnapshot {
+        has_proxy,
+        ended: Some(ended.clone()),
+        ..ConnSnapshot::default()
+      };
+      view.read_with(&vcx, |view, _| view.footer_log(&conn).0.to_string())
+    })
+  };
+  for dropped in [false, true] {
+    assert_eq!(log(None, dropped), ["the detail"; 2]);
+    assert_eq!(log(Some("no common TLS version"), dropped), [""; 2]);
+  }
+}
+
+#[gpui_kit::test]
+fn the_footer_leaves_a_refused_proxy_to_the_hero(cx: &mut TestAppContext) {
+  let (_core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
+  let conn = ConnSnapshot {
+    ended: Some(DisconnectReason::Failed {
+      failure: Failure {
+        kind: FailureKind::Internal,
+        detail: ProxyRefusal::Backend.to_string(),
+        server: None,
+        unsupported: None,
+      },
+    }),
+    proxy_refused: Some(ProxyRefusal::Backend),
+    ..ConnSnapshot::default()
+  };
+  let log = view(&mut vcx).read_with(&vcx, |view, _| view.footer_log(&conn).0.to_string());
+  assert_eq!(log, "");
 }
 
 #[gpui_kit::test]

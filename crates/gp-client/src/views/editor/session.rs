@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use gp_client_core::CertInfo;
 use gp_client_core::protocol::FailureKind;
+use gp_client_core::session::ProxyRefusal;
 use gp_client_core::vault::VaultError;
 use gpui_kit::{Pixels, Point, SharedString};
 
@@ -53,6 +54,7 @@ pub(crate) enum Hint {
     browser: bool,
   },
   Failed(FailureKind),
+  ProxyRefused(ProxyRefusal),
 }
 
 impl Hint {
@@ -74,6 +76,7 @@ impl Hint {
       Hint::Saml { browser: true } => i18n::manager_hint_saml_browser().into(),
       Hint::Saml { browser: false } => i18n::manager_hint_saml().into(),
       Hint::Failed(kind) => i18n::manager_probe_failed(i18n::failure(kind)).into(),
+      Hint::ProxyRefused(refusal) => i18n::manager_probe_failed(i18n::proxy_refused(refusal)).into(),
     };
     Some(text)
   }
@@ -114,6 +117,8 @@ pub(crate) struct Session {
   pub scanning: bool,
   /// The scripts the backend allows (1.18), read once per opening; `None` while unknown.
   pub scripts: Option<Vec<String>>,
+  /// The identity came with a proxy, so its field stays while the user removes it.
+  pub had_proxy: bool,
   pub probing: bool,
   /// A save, delete or forget in flight.
   pub busy: bool,

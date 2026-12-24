@@ -333,7 +333,7 @@ async fn keep_stderr(
 fn keep_line(ring: &Mutex<VecDeque<String>>, line: &[u8], render_failed: Option<&CancellationToken>) {
   let line = line.strip_suffix(b"\r").unwrap_or(line);
   let line = String::from_utf8_lossy(line).into_owned();
-  tracing::debug!(target: "gp_client_core::sso::helper", "helper: {line}");
+  tracing::debug!(target: "gp_client_core::sso::helper", "helper: {}", super::logged_line(&line));
   if let Some(token) = render_failed
     && super::render_failed(&line)
   {
@@ -375,6 +375,7 @@ mod tests {
       ca_files: Vec::new(),
       lang: "en".into(),
       session_cookies: Vec::new(),
+      proxy: None,
       strings: SsoStrings {
         window_title: text(),
         address_loading: text(),

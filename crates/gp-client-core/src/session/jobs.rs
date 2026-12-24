@@ -8,13 +8,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gp_sso::contract::SsoResult;
+use gp_sso::proxy::ProxyError;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use super::Notice;
 use super::snapshot::{Challenge, CoreEvent, GatewaySignInPrompt, Step};
-use crate::backend::Backend;
+use super::{Notice, ProxyRefusal};
+use crate::backend::{Backend, CallError};
 use crate::config::SsoGraphics;
 use crate::identity::{AuthMethod, Identity, LastCert};
 use crate::paths;
@@ -58,6 +59,30 @@ pub(super) enum JobEnd {
     forgot: bool,
   },
   Ended(DisconnectReason),
+  ProxyRefused(ProxyRefusal),
+}
+
+/// An end before `ConnectAuth`.
+enum Stopped {
+  Ended(DisconnectReason),
+  ProxyRefused(ProxyRefusal),
+}
+
+impl From<DisconnectReason> for Stopped {
+  fn from(reason: DisconnectReason) -> Self {
+    Self::Ended(reason)
+  }
+}
+
+impl From<CallError> for Stopped {
+  fn from(error: CallError) -> Self {
+    match error {
+      CallError::NoProxy => Self::ProxyRefused(ProxyRefusal::Backend),
+      error => Self::Ended(DisconnectReason::Failed {
+        failure: error.into_failure(),
+      }),
+    }
+  }
 }
 
 pub(super) struct Prepared {
@@ -105,13 +130,23 @@ impl JobCtx {
   }
 
   pub(super) async fn prepare(mut self, identity: Identity, use_saved: bool) {
-    let end = self.prepared(identity, use_saved).await.unwrap_or_else(JobEnd::Ended);
+    let end = match self.prepared(identity, use_saved).await {
+      Ok(end) => end,
+      Err(Stopped::Ended(reason)) => JobEnd::Ended(reason),
+      Err(Stopped::ProxyRefused(refusal)) => JobEnd::ProxyRefused(refusal),
+    };
     self.send(JobEvent::Done(end));
   }
 
-  async fn prepared(&mut self, mut identity: Identity, use_saved: bool) -> Result<JobEnd, DisconnectReason> {
-    let certificate = self.client_certificate(&identity).await?;
-    let target = target(&identity, certificate);
+  async fn prepared(&mut self, mut identity: Identity, use_saved: bool) -> Result<JobEnd, Stopped> {
+    let mut target = target(&identity).map_err(|e| Stopped::ProxyRefused(ProxyRefusal::Stored(e)))?;
+    if target.proxy.is_some() {
+      let backend = self.call(self.backend.takes_proxy()).await?;
+      if backend.takes_engine && identity.engine_refuses_proxy() {
+        return Err(Stopped::ProxyRefused(ProxyRefusal::Engine));
+      }
+    }
+    target.client_certificate = self.client_certificate(&identity).await?;
     if use_saved
       && identity.remember_sign_in
       && let Some(saved) = &identity.saved_sign_in
@@ -126,7 +161,7 @@ impl JobCtx {
     let mut reply = self.probe(&target).await?;
     loop {
       let prompt = match reply {
-        ProbeReply::Error { failure } => return Err(DisconnectReason::Failed { failure }),
+        ProbeReply::Error { failure } => return Err(DisconnectReason::Failed { failure }.into()),
         ProbeReply::Prompt {
           prompt: AuthPrompt::Password { .. },
         } => {
@@ -197,13 +232,17 @@ impl JobCtx {
     self.send(JobEvent::Done(end));
   }
 
-  async fn probe(&self, target: &Target) -> Result<ProbeReply, DisconnectReason> {
+  async fn probe(&self, target: &Target) -> Result<ProbeReply, Stopped> {
     self.local(Some(Step::CheckingPortal), None);
     let request = ProbeRequest { target: target.clone() };
+    self.call(self.backend.probe(&request)).await
+  }
+
+  async fn call<T>(&self, call: impl Future<Output = Result<T, CallError>>) -> Result<T, Stopped> {
     tokio::select! {
       biased;
-      () = self.cancel.cancelled() => Err(DisconnectReason::User),
-      reply = self.backend.probe(&request) => reply.map_err(|e| DisconnectReason::Failed { failure: e.into_failure() }),
+      () = self.cancel.cancelled() => Err(DisconnectReason::User.into()),
+      reply = call => Ok(reply?),
     }
   }
 
@@ -408,6 +447,9 @@ impl JobCtx {
   ) -> Result<Run, DisconnectReason> {
     let texts = sso::texts().ok_or_else(|| failed(FailureKind::Internal, "sign-in texts not set"))?;
     let data_dir = paths::sso_data_dir().ok_or_else(|| failed(FailureKind::Internal, "no data directory"))?;
+    let proxy = identity
+      .proxy_options()
+      .map_err(|e| failed(FailureKind::Internal, &e.to_string()))?;
     let mut forget = tries.forget.clone();
     if identity.sso_forget_pending {
       forget.extend(identity.sso_origins.iter().cloned());
@@ -430,6 +472,7 @@ impl JobCtx {
       attempt: tries.attempt(),
       forget_origins: forget,
       session_cookies,
+      proxy,
       data_dir: &data_dir,
       flatpak: self.core.env.flatpak,
       texts,
@@ -598,11 +641,12 @@ fn ready(identity: &Identity, target: Target, credential: AuthCredential, saved:
   }))
 }
 
-pub(super) fn target(identity: &Identity, client_certificate: Option<ClientCertificate>) -> Target {
-  Target {
+/// The target without its certificate; an error for a proxy that cannot be used.
+pub(super) fn target(identity: &Identity) -> Result<Target, ProxyError> {
+  Ok(Target {
     server: identity.portal.trim().to_owned(),
     as_gateway: identity.as_gateway,
-    client_certificate,
+    client_certificate: None,
     ignore_tls_errors: identity.ignore_tls_errors,
     profile: identity.client_profile(),
     sso: if identity.browser_sign_in() {
@@ -610,7 +654,8 @@ pub(super) fn target(identity: &Identity, client_certificate: Option<ClientCerti
     } else {
       SsoMode::Embedded
     },
-  }
+    proxy: identity.proxy_options()?,
+  })
 }
 
 /// The certificate and key files as data, read before any call (design 3.6).

@@ -6,7 +6,7 @@ use gpui_kit::{App, IntoElement, ParentElement, RenderOnce, SharedString, Styled
 
 use crate::theme::line_carry;
 use crate::theme::orb::Orb;
-use crate::theme::tokens::{LINE_HEIGHT_TEXT, MUTED, TEXT_HEADING, W680, tabular_nums};
+use crate::theme::tokens::{LINE_HEIGHT_TEXT, MAIN_SIZE, MUTED, TEXT_HEADING, W680, tabular_nums};
 
 #[derive(IntoElement)]
 pub struct Hero {
@@ -41,6 +41,8 @@ impl Hero {
 /// `.status-sub`'s height when it is empty.
 const SUB_MIN_HEIGHT: f32 = 16.0;
 const SUB_SIZE: f32 = 12.5;
+/// The width the main window leaves the hero inside its padding.
+const SUB_WIDTH: f32 = MAIN_SIZE.0 - 2. * 18.;
 
 /// The title and the sub-line as WebKit stacks them; an empty sub-line keeps its minimum height.
 fn carry(title_size: f32, sub: bool) -> f32 {
@@ -52,9 +54,21 @@ fn carry(title_size: f32, sub: bool) -> f32 {
   line_carry(&[title_size * LINE_HEIGHT_TEXT, sub])
 }
 
+/// Whether the main window breaks the sub-line into more than one line.
+fn wraps(sub: &SharedString, window: &Window) -> bool {
+  let mut style = window.text_style();
+  style.font_features = tabular_nums();
+  let runs = [style.to_run(sub.len())];
+  window
+    .text_system()
+    .shape_text(sub.clone(), px(SUB_SIZE), &runs, None, None)
+    .is_ok_and(|lines| lines.iter().any(|line| line.width() > px(SUB_WIDTH)))
+}
+
 impl RenderOnce for Hero {
-  fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+  fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
     let title_size = if self.compact { 17. } else { 21. };
+    let wraps = self.sub.as_ref().is_some_and(|sub| wraps(sub, window));
     div()
       .w_full()
       .flex()
@@ -75,6 +89,8 @@ impl RenderOnce for Hero {
         div()
           .mt(px(5.))
           .min_h(px(SUB_MIN_HEIGHT))
+          // The column centres a single line; text_center would move it by a part of a pixel.
+          .when(wraps, |this| this.text_center())
           .text_size(px(SUB_SIZE))
           .font_features(tabular_nums())
           .text_color(MUTED)

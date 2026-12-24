@@ -126,7 +126,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/techneut92/gp-client.git
-        tag: v2.0.1
+        tag: v2.1.0
         x-checker-data:
           type: git
           tag-pattern: ^v([\d.]+)$
@@ -152,7 +152,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/techneut92/gp-client.git
-        tag: v2.0.1
+        tag: v2.1.0
         x-checker-data:
           type: git
           tag-pattern: ^v([\d.]+)$

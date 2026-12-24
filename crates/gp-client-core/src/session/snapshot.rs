@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::Notice;
+use gp_sso::proxy::{ProxyError, ProxyKind};
+
+use super::{Notice, ProxyRefusal};
 use crate::config::Config;
 use crate::identity::AuthMethod;
 use crate::pkcs11::CertInfo;
@@ -17,6 +19,8 @@ pub struct ConnSnapshot {
   pub seq: u64,
   /// The identity of the current or last attempt (Q8).
   pub identity: Option<String>,
+  /// Whether that identity had a proxy when the attempt began.
+  pub has_proxy: bool,
   pub phase: Phase,
   /// The source of the footer progress line.
   pub step: Option<Step>,
@@ -27,6 +31,8 @@ pub struct ConnSnapshot {
   pub statistics: Option<protocol::TunnelStatistics>,
   /// How the last attempt ended; cleared by the next connect.
   pub ended: Option<DisconnectReason>,
+  /// Set beside `ended` when the last attempt ended because of its proxy.
+  pub proxy_refused: Option<ProxyRefusal>,
 }
 
 impl ConnSnapshot {
@@ -179,6 +185,11 @@ pub struct IdentitySummary {
   pub cert_file_name: Option<String>,
   pub smart_card: Option<SmartCardRef>,
   pub vpnc_script_rejected: bool,
+  /// The choices of [`crate::identity::Identity::tunnel_options`], for diagnostics.
+  pub tunnel_engine: Option<protocol::TunnelEngine>,
+  pub tunnel_rekey: Option<protocol::TunnelRekey>,
+  /// The kind of proxy, for diagnostics.
+  pub proxy: Result<Option<ProxyKind>, ProxyError>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,6 +218,7 @@ mod tests {
       kind: FailureKind::TlsHandshake,
       detail: String::new(),
       server: None,
+      unsupported: None,
     };
     let idle = |ended| ConnSnapshot {
       ended,

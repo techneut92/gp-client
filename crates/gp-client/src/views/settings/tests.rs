@@ -60,6 +60,9 @@ fn identity(name: &str, auth_method: AuthMethod) -> IdentitySummary {
     cert_file_name: None,
     smart_card: None,
     vpnc_script_rejected: false,
+    tunnel_engine: None,
+    tunnel_rekey: None,
+    proxy: Ok(None),
   }
 }
 
@@ -74,6 +77,7 @@ fn running_backend() -> BackendInfo {
   BackendInfo {
     version: "1.7.0 (abcdef123)".into(),
     protocol: (5, 6),
+    features: Vec::new(),
   }
 }
 

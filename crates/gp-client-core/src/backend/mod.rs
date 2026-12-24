@@ -19,14 +19,16 @@ use zeroize::Zeroizing;
 
 use crate::protocol::{
   self, AuthPrompt, Compat, ConnectAuthRequest, Failure, FailureKind, ProbeReply, ProbeRequest, PromptAnswer,
-  SavedSignIn, ServiceState, TunnelStatistics,
+  SavedSignIn, ServiceState, Target, TunnelStatistics, features,
 };
 use crate::runtime::Bus;
+use crate::session::ProxyRefusal;
 use crate::system::{BackendGate, BackendInfo};
 
 pub(crate) const BUS_NAME: &str = "io.github.techneut92.GPService";
 pub(crate) const OBJECT_PATH: &str = "/io/github/techneut92/GPService";
 pub(crate) const INTERFACE: &str = "io.github.techneut92.GPService2";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const ERRORS: &str = "io.github.techneut92.GPService2.Error.";
 const DBUS_ERRORS: &str = "org.freedesktop.DBus.Error.";
 /// The bus driver's name, which no client can send as.
@@ -42,10 +44,12 @@ fn bus_name() -> BusName<'static> {
   BusName::WellKnown(WellKnownName::from_static_str_unchecked(BUS_NAME))
 }
 
-/// A failed call. `Stale` is the `StalePrompt` answer, which ends nothing (R4, scenario 9).
+/// A failed call. `Stale` is the `StalePrompt` answer, which ends nothing (R4, scenario 9). `NoProxy`: the
+/// request has a proxy and was not sent, since the backend would drop it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CallError {
   Stale,
+  NoProxy,
   Failed(Failure),
 }
 
@@ -53,6 +57,7 @@ impl CallError {
   pub(crate) fn into_failure(self) -> Failure {
     match self {
       Self::Stale => internal(format!("{ERRORS}StalePrompt")),
+      Self::NoProxy => internal(ProxyRefusal::Backend.to_string()),
       Self::Failed(failure) => failure,
     }
   }
@@ -63,6 +68,7 @@ pub(crate) fn internal(detail: impl Into<String>) -> Failure {
     kind: FailureKind::Internal,
     detail: detail.into(),
     server: None,
+    unsupported: None,
   }
 }
 
@@ -79,6 +85,7 @@ fn call_error(error: &zbus::Error) -> CallError {
       kind: FailureKind::BackendStopped,
       detail: name.to_owned(),
       server: None,
+      unsupported: None,
     });
   }
   match name.strip_prefix(ERRORS) {
@@ -87,6 +94,7 @@ fn call_error(error: &zbus::Error) -> CallError {
       kind: FailureKind::NotAuthorized,
       detail: name.to_owned(),
       server: None,
+      unsupported: None,
     }),
     Some("Rejected") => CallError::Failed(
       description
@@ -167,6 +175,14 @@ impl GateRead {
   }
 }
 
+/// A running backend that lists the feature `proxy`.
+pub(crate) struct ProxyBackend {
+  /// Its unique name.
+  owner: String,
+  /// It lists `tunnelEngine` too, so it runs the engine that an identity asks for.
+  pub takes_engine: bool,
+}
+
 /// The one D-Bus connection of the process (R25), shared by the session actor and the editor's probes.
 #[derive(Clone)]
 pub(crate) struct Backend {
@@ -184,7 +200,7 @@ impl Backend {
     };
     let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
     let service = proxy(&conn, INTERFACE).await?;
-    let properties = proxy(&conn, "org.freedesktop.DBus.Properties").await?;
+    let properties = proxy(&conn, PROPERTIES).await?;
     Ok(Self {
       conn,
       dbus,
@@ -193,13 +209,44 @@ impl Backend {
     })
   }
 
-  /// A gated call that begins something and may start the service: `Probe`, `ConnectAuth`.
-  async fn starting<B: Serialize + DynamicType>(&self, member: &str, body: &B) -> Result<Message, CallError> {
+  /// A gated call that begins something and may start the service: `Probe`, `ConnectAuth`. A proxy in
+  /// `target` goes only to the running backend that said it takes one.
+  async fn starting<B: Serialize + DynamicType>(
+    &self,
+    member: &str,
+    target: &Target,
+    body: &B,
+  ) -> Result<Message, CallError> {
+    let destination = match target.proxy {
+      Some(_) => self.takes_proxy().await?.owner,
+      None => BUS_NAME.to_owned(),
+    };
     self
       .conn
-      .call_method(Some(BUS_NAME), OBJECT_PATH, Some(INTERFACE), member, body)
+      .call_method(Some(destination.as_str()), OBJECT_PATH, Some(INTERFACE), member, body)
       .await
       .map_err(|e| call_error(&e))
+  }
+
+  /// The backend, when it lists the feature `proxy`; may start the service. What the gate read earlier can be
+  /// of a backend replaced since.
+  pub(crate) async fn takes_proxy(&self) -> Result<ProxyBackend, CallError> {
+    read("Features", async {
+      let reply = self
+        .conn
+        .call_method(Some(BUS_NAME), OBJECT_PATH, Some(PROPERTIES), "GetAll", &(INTERFACE,))
+        .await
+        .map_err(|e| call_error(&e))?;
+      let GateRead { gate, info } = answered(decode("Features", &reply)?);
+      let info = info.filter(|info| gate == BackendGate::Ok && info.has(features::PROXY));
+      let owner = reply.header().sender().map(ToString::to_string);
+      let (info, owner) = info.zip(owner).ok_or(CallError::NoProxy)?;
+      Ok(ProxyBackend {
+        owner,
+        takes_engine: info.has(features::TUNNEL_ENGINE),
+      })
+    })
+    .await
   }
 
   /// A call about the running service with `NO_AUTO_START`: a backend that left stays gone and the
@@ -242,7 +289,7 @@ impl Backend {
 
   pub(crate) async fn probe(&self, request: &ProbeRequest) -> Result<ProbeReply, CallError> {
     let json = Self::json(request)?;
-    let reply = self.starting("Probe", &(json.as_str(),)).await?;
+    let reply = self.starting("Probe", &request.target, &(json.as_str(),)).await?;
     parse("Probe", decode::<String>("Probe", &reply)?)
   }
 
@@ -250,7 +297,7 @@ impl Backend {
   /// started.
   pub(crate) async fn connect_auth(&self, request: &ConnectAuthRequest) -> Result<(u64, Option<String>), CallError> {
     let json = Self::json(request)?;
-    let reply = self.starting("ConnectAuth", &(json.as_str(),)).await?;
+    let reply = self.starting("ConnectAuth", &request.target, &(json.as_str(),)).await?;
     let owner = reply.header().sender().map(ToString::to_string);
     Ok((decode("ConnectAuth", &reply)?, owner))
   }
@@ -447,7 +494,7 @@ async fn proxy(conn: &Connection, interface: &'static str) -> zbus::Result<zbus:
 }
 
 /// The gate from the properties a `GPService2` answered with; a range missing or of another type is a
-/// backend older than 1.7.0.
+/// backend older than 1.7.0, and `Features` missing or of another type is a backend that has none.
 fn answered(mut properties: HashMap<String, OwnedVariant>) -> GateRead {
   let protocol = properties
     .remove("ProtocolRange")
@@ -455,21 +502,29 @@ fn answered(mut properties: HashMap<String, OwnedVariant>) -> GateRead {
   let version = properties
     .remove("Version")
     .and_then(|value| String::try_from(value).ok());
+  let features = properties
+    .remove("Features")
+    .and_then(|value| Vec::<String>::try_from(value).ok())
+    .unwrap_or_default();
   let gate = match protocol.map(|(min, max)| protocol::negotiate(min, max)) {
     Some(Compat::Ok(_)) => BackendGate::Ok,
     Some(Compat::PeerTooNew) => BackendGate::TooNew,
     Some(Compat::PeerTooOld) | None => BackendGate::TooOld,
   };
-  let info = protocol
-    .zip(version)
-    .map(|(protocol, version)| BackendInfo { version, protocol });
+  let info = protocol.zip(version).map(|(protocol, version)| BackendInfo {
+    version,
+    protocol,
+    features,
+  });
   GateRead { gate, info }
 }
 
 #[cfg(test)]
 mod tests {
+  use serde_json::json;
+
   use super::*;
-  use crate::protocol::RejectedField;
+  use crate::protocol::{RejectedField, TunnelEngine};
 
   /// The error zbus makes of an error reply named `name`.
   fn method_error(name: &str, description: Option<&str>) -> zbus::Error {
@@ -508,6 +563,7 @@ mod tests {
       },
       detail: "not allowlisted".into(),
       server: None,
+      unsupported: None,
     };
     let rejected = method_error(
       "io.github.techneut92.GPService2.Error.Rejected",
@@ -556,6 +612,7 @@ mod tests {
       Some(BackendInfo {
         version: "1.7.0 (abc)".into(),
         protocol,
+        features: Vec::new(),
       })
     };
     assert_eq!(
@@ -587,6 +644,36 @@ mod tests {
   }
 
   #[test]
+  fn features_missing_or_of_another_type_are_none() {
+    let read = |features: Option<OwnedVariant>| {
+      let mut map = HashMap::from([
+        (
+          "ProtocolRange".to_owned(),
+          OwnedVariant::try_from(zbus::Structure::from((5_u32, 6_u32))).unwrap(),
+        ),
+        ("Version".to_owned(), OwnedVariant::from(zbus::Str::from("1.8.0 (abc)"))),
+      ]);
+      map.extend(features.map(|value| ("Features".to_owned(), value)));
+      let read = answered(map);
+      assert_eq!(read.gate, BackendGate::Ok);
+      read.info.unwrap()
+    };
+    let names = |names: &[&str]| OwnedVariant::try_from(zbus::Array::from(names.to_vec())).unwrap();
+    let info = read(Some(names(&["tunnelEngine", "aLaterOne"])));
+    assert_eq!(info.features, ["tunnelEngine", "aLaterOne"]);
+    assert!(info.has(protocol::features::TUNNEL_ENGINE) && !info.has(protocol::features::PROXY));
+    for none in [
+      None,
+      Some(names(&[])),
+      Some(OwnedVariant::from(zbus::Str::from("tunnelEngine"))),
+      Some(OwnedVariant::try_from(zbus::Array::from(vec![1_u32])).unwrap()),
+    ] {
+      let info = read(none);
+      assert!(info.features.is_empty() && !info.has(protocol::features::TUNNEL_ENGINE));
+    }
+  }
+
+  #[test]
   fn requests_fill_a_buffer_of_their_size() {
     let request = vec!["secret".repeat(16); 6];
     let json = Backend::json(&request).unwrap();
@@ -605,6 +692,48 @@ mod tests {
     };
     assert_eq!(change(DBUS), Some((":1.5".to_owned(), String::new())));
     assert_eq!(change(":1.9"), None);
+  }
+
+  #[test]
+  fn an_engine_of_a_later_backend_leaves_the_state_readable() {
+    use crate::protocol::VpnState;
+    let read = |kind: &str, engine: &str, advised: &str, mtu: serde_json::Value| {
+      let gateway = json!({"name": "EU-West", "address": "gw1.example.com"});
+      let info = json!({
+        "portal": "vpn.example.com", "gateway": gateway, "gateways": [gateway], "establishedAt": 1, "session": null,
+        "tunnel": {"interface": "tun0", "ipv4": null, "ipv6": null, "gatewayIp": "192.0.2.10", "dns": [],
+          "searchDomains": [], "splitDns": [], "includedRoutes": [], "excludedRoutes": [], "mtu": mtu,
+          "truncated": false},
+        "transport": "esp", "skipped": [], "signIn": "interactive", "engine": engine, "advisedEngine": advised
+      });
+      let state = json!({"attempt": 3, "state": {"kind": kind, "retry": 1, "givesUpAt": 0, "info": info}});
+      let message = Message::signal(OBJECT_PATH, INTERFACE, "StateChanged")
+        .sender(":1.5")
+        .build(&(state.to_string(),))
+        .unwrap();
+      Backend::state_of(&message, Some(":1.5"))
+    };
+    let (native, openconnect) = (Some(TunnelEngine::Native), Some(TunnelEngine::Openconnect));
+    for kind in ["connected", "reconnecting"] {
+      for (engine, advised, expected) in [
+        ("openconnect", "native", (openconnect, native)),
+        ("openconnect", "other", (openconnect, None)),
+        ("other", "native", (None, native)),
+        ("other", "other", (None, None)),
+      ] {
+        let state = read(kind, engine, advised, json!(1400)).expect("a state");
+        let (VpnState::Connected { info } | VpnState::Reconnecting { info, .. }) = state.state else {
+          panic!("not {kind}");
+        };
+        assert_eq!((state.attempt, info.tunnel.mtu), (3, 1400));
+        assert_eq!(
+          (info.engine, info.advised_engine),
+          expected,
+          "{kind} {engine} {advised}"
+        );
+      }
+      assert_eq!(read(kind, "other", "other", json!("large")), None);
+    }
   }
 
   #[test]

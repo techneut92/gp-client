@@ -3,11 +3,14 @@
 //! Every 1.6.1 field keeps its name and JSON type; fields added in 2.0 default and are skipped while
 //! default; unknown fields are carried in `rest`, so 1.6.1 and later 2.x versions read what 2.0 writes.
 
+use gp_sso::proxy::{self, ProxyError, ProxyKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::pkcs11;
-use crate::protocol::{self, ClientOs, ClientProfile, IpPreference, Secret, TunnelOptions};
+use crate::protocol::{
+  self, ClientOs, ClientProfile, IpPreference, ProxyOptions, Secret, TunnelEngine, TunnelOptions, TunnelRekey,
+};
 use crate::session::snapshot::{IdentitySummary, SmartCardRef};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,6 +61,23 @@ pub struct Identity {
   /// `"auto"`, `"ipv4"` or `"ipv6"`; see [`Identity::gateway_ip`].
   #[serde(skip_serializing_if = "is_default_gateway_ip")]
   pub gateway_ip: String,
+  /// `"default"`, `"native"` or `"openconnect"`; see [`Identity::tunnel_engine`].
+  #[serde(skip_serializing_if = "is_default_choice")]
+  pub tunnel_engine: String,
+  /// `"default"`, `"gateway"`, `"lifetime"`, `"minutes"` or `"off"`; see [`Identity::rekey_policy`].
+  #[serde(skip_serializing_if = "is_default_choice")]
+  pub rekey_policy: String,
+  /// Used by `"minutes"` only.
+  #[serde(skip_serializing_if = "is_default_rekey_minutes")]
+  pub rekey_minutes: u32,
+  /// `http://host:port` or `socks5://host:port`; empty for none. See [`Identity::proxy_options`]. Kept as a
+  /// secret with its login: an address edited by hand can have one in it.
+  #[serde(skip_serializing_if = "is_unset")]
+  pub proxy: Secret,
+  #[serde(skip_serializing_if = "is_unset")]
+  pub proxy_username: Secret,
+  #[serde(skip_serializing_if = "is_unset")]
+  pub proxy_password: Secret,
   #[serde(skip_serializing_if = "is_false")]
   pub remember_sign_in: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -101,6 +121,8 @@ impl std::ops::DerefMut for Unknown {
 
 const GATEWAY_MODE_ASK: &str = "ask";
 const GATEWAY_IP_AUTO: &str = "auto";
+const DEFAULT_CHOICE: &str = "default";
+const DEFAULT_REKEY_MINUTES: u32 = 60;
 pub const AUTH_VIEW_BROWSER: &str = "browser";
 pub const MAX_SSO_ORIGINS: usize = 32;
 
@@ -142,6 +164,12 @@ impl Default for Identity {
       gateway_mode: GATEWAY_MODE_ASK.to_owned(),
       gateway_fixed: None,
       gateway_ip: GATEWAY_IP_AUTO.to_owned(),
+      tunnel_engine: DEFAULT_CHOICE.to_owned(),
+      rekey_policy: DEFAULT_CHOICE.to_owned(),
+      rekey_minutes: DEFAULT_REKEY_MINUTES,
+      proxy: Secret::default(),
+      proxy_username: Secret::default(),
+      proxy_password: Secret::default(),
       remember_sign_in: false,
       saved_sign_in: None,
       last_cert: None,
@@ -156,12 +184,24 @@ fn is_false(value: &bool) -> bool {
   !*value
 }
 
+fn is_unset(value: &Secret) -> bool {
+  value.expose().is_empty()
+}
+
 fn is_default_gateway_mode(value: &str) -> bool {
   value == GATEWAY_MODE_ASK
 }
 
 fn is_default_gateway_ip(value: &str) -> bool {
   value == GATEWAY_IP_AUTO
+}
+
+fn is_default_choice(value: &str) -> bool {
+  value == DEFAULT_CHOICE
+}
+
+fn is_default_rekey_minutes(value: &u32) -> bool {
+  *value == DEFAULT_REKEY_MINUTES
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,16 +326,66 @@ impl GatewayModeSetting {
   }
 }
 
-/// The editor's numeric fields and their accepted values (G10). 0 always means "default".
+/// The stored tunnel engine; an unknown value from a later version reads as `Default`, which leaves the
+/// choice to the backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EngineSetting {
+  Default,
+  Native,
+  Openconnect,
+}
+
+impl EngineSetting {
+  pub const ALL: [Self; 3] = [Self::Default, Self::Native, Self::Openconnect];
+
+  pub fn as_str(self) -> &'static str {
+    match self {
+      Self::Default => DEFAULT_CHOICE,
+      Self::Native => "native",
+      Self::Openconnect => "openconnect",
+    }
+  }
+}
+
+/// The stored rekey policy of the native engine; an unknown value from a later version reads as
+/// `Default`, which leaves the choice to the backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RekeySetting {
+  Default,
+  /// At the interval the gateway gives.
+  Gateway,
+  Lifetime,
+  /// Every [`Identity::rekey_minutes`].
+  Minutes,
+  Off,
+}
+
+impl RekeySetting {
+  pub const ALL: [Self; 5] = [Self::Default, Self::Gateway, Self::Lifetime, Self::Minutes, Self::Off];
+
+  pub fn as_str(self) -> &'static str {
+    match self {
+      Self::Default => DEFAULT_CHOICE,
+      Self::Gateway => "gateway",
+      Self::Lifetime => "lifetime",
+      Self::Minutes => "minutes",
+      Self::Off => "off",
+    }
+  }
+}
+
+/// The editor's numeric fields and their accepted values (G10). 0 means "default", except for the
+/// rekey minutes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NumericField {
   Mtu,
   ReconnectTimeout,
   ForceDpd,
+  RekeyMinutes,
 }
 
 impl NumericField {
-  pub const ALL: [Self; 3] = [Self::Mtu, Self::ReconnectTimeout, Self::ForceDpd];
+  pub const ALL: [Self; 4] = [Self::Mtu, Self::ReconnectTimeout, Self::ForceDpd, Self::RekeyMinutes];
 
   /// The accepted range; the MTU also accepts 0.
   pub fn range(self) -> (u32, u32) {
@@ -303,12 +393,13 @@ impl NumericField {
       Self::Mtu => (576, 9000),
       Self::ReconnectTimeout => (0, 86_400),
       Self::ForceDpd => (0, 3600),
+      Self::RekeyMinutes => (1, 1440),
     }
   }
 
   pub fn accepts(self, value: u32) -> bool {
     let (min, max) = self.range();
-    value == 0 || (min..=max).contains(&value)
+    (value == 0 && self == Self::Mtu) || (min..=max).contains(&value)
   }
 
   pub fn value(self, identity: &Identity) -> u32 {
@@ -316,6 +407,7 @@ impl NumericField {
       Self::Mtu => identity.mtu,
       Self::ReconnectTimeout => identity.reconnect_timeout,
       Self::ForceDpd => identity.force_dpd,
+      Self::RekeyMinutes => identity.rekey_minutes,
     }
   }
 }
@@ -358,6 +450,23 @@ impl Identity {
     .to_owned();
   }
 
+  pub fn tunnel_engine(&self) -> EngineSetting {
+    let known = EngineSetting::ALL
+      .into_iter()
+      .find(|e| e.as_str() == self.tunnel_engine);
+    known.unwrap_or(EngineSetting::Default)
+  }
+
+  pub fn rekey_policy(&self) -> RekeySetting {
+    let known = RekeySetting::ALL.into_iter().find(|r| r.as_str() == self.rekey_policy);
+    known.unwrap_or(RekeySetting::Default)
+  }
+
+  /// Whether [`Identity::rekey_minutes`] counts: openconnect ignores the policy.
+  pub fn uses_rekey_minutes(&self) -> bool {
+    self.rekey_policy() == RekeySetting::Minutes && self.tunnel_engine() != EngineSetting::Openconnect
+  }
+
   pub fn browser_sign_in(&self) -> bool {
     self.auth_view == AUTH_VIEW_BROWSER
   }
@@ -367,16 +476,19 @@ impl Identity {
     (!self.cert_id.is_empty()).then(|| pkcs11::cert_uri(&self.cert_manufacturer, &self.cert_id))
   }
 
-  /// The numeric fields whose stored value is outside its range (G10); they are still sent unchanged.
+  /// The numeric fields in use whose stored value is outside its range (G10); they are still sent
+  /// unchanged.
   pub fn numeric_errors(&self) -> Vec<NumericField> {
     NumericField::ALL
       .into_iter()
+      .filter(|field| *field != NumericField::RekeyMinutes || self.uses_rekey_minutes())
       .filter(|field| !field.accepts(field.value(self)))
       .collect()
   }
 
   pub fn summary(&self, allowed_vpnc_scripts: Option<&[String]>) -> IdentitySummary {
     let method = self.auth_method();
+    let tunnel = self.tunnel_options();
     IdentitySummary {
       name: self.name.clone(),
       portal: self.portal.clone(),
@@ -395,6 +507,35 @@ impl Identity {
       }),
       vpnc_script_rejected: allowed_vpnc_scripts
         .is_some_and(|allowed| !self.vpnc_script.is_empty() && !allowed.contains(&self.vpnc_script)),
+      tunnel_engine: tunnel.engine,
+      tunnel_rekey: tunnel.rekey,
+      proxy: self.proxy_kind(),
+    }
+  }
+
+  pub fn has_proxy(&self) -> bool {
+    !self.proxy.expose().trim().is_empty()
+  }
+
+  /// Whether the identity has a proxy and asks for openconnect, which cannot use one.
+  pub fn engine_refuses_proxy(&self) -> bool {
+    self.has_proxy() && self.tunnel_engine() == EngineSetting::Openconnect
+  }
+
+  /// The proxy for the probe, the connect and the sign-in window; `None` for an identity without one. An
+  /// attempt whose proxy cannot be used must not go on without it.
+  pub fn proxy_options(&self) -> Result<Option<ProxyOptions>, ProxyError> {
+    if !self.has_proxy() {
+      return Ok(None);
+    }
+    let (username, password) = (self.proxy_username.expose(), self.proxy_password.expose());
+    proxy::options(self.proxy.expose().trim(), username, password).map(Some)
+  }
+
+  fn proxy_kind(&self) -> Result<Option<ProxyKind>, ProxyError> {
+    match self.proxy_options()? {
+      Some(options) => proxy::check(&options).map(|address| Some(address.kind)),
+      None => Ok(None),
     }
   }
 
@@ -413,6 +554,18 @@ impl Identity {
       hip: self.hip,
       gateway_ip: self.gateway_ip(),
       auto_extend_session: self.auto_extend_session,
+      engine: match self.tunnel_engine() {
+        EngineSetting::Default => None,
+        EngineSetting::Native => Some(TunnelEngine::Native),
+        EngineSetting::Openconnect => Some(TunnelEngine::Openconnect),
+      },
+      rekey: match self.rekey_policy() {
+        RekeySetting::Default => None,
+        RekeySetting::Gateway => Some(TunnelRekey::Gateway),
+        RekeySetting::Lifetime => Some(TunnelRekey::Lifetime),
+        RekeySetting::Minutes => Some(TunnelRekey::Seconds(self.rekey_minutes.saturating_mul(60))),
+        RekeySetting::Off => Some(TunnelRekey::Off),
+      },
     }
   }
 
@@ -505,6 +658,15 @@ mod tests {
     }
   }
 
+  fn proxied(proxy: &str, username: &str, password: &str) -> Identity {
+    Identity {
+      proxy: Secret::new(proxy),
+      proxy_username: Secret::new(username),
+      proxy_password: Secret::new(password),
+      ..sample()
+    }
+  }
+
   #[test]
   fn a_1_6_1_identity_decodes_with_2_0_defaults_and_writes_no_2_0_field() {
     let json = r#"{"name":"Work","portal":"vpn.example.com","auth_method":2,"as_gateway":false,"module_path":"",
@@ -516,6 +678,9 @@ mod tests {
     let identity: Identity = serde_json::from_str(json).unwrap();
     assert_eq!(identity.gateway_mode, "ask");
     assert_eq!(identity.gateway_ip, "auto");
+    assert_eq!(identity.tunnel_engine(), EngineSetting::Default);
+    assert_eq!(identity.rekey_policy(), RekeySetting::Default);
+    assert_eq!(identity.proxy_options(), Ok(None));
     assert!(identity.rest.is_empty());
     let original: Value = serde_json::from_str(json).unwrap();
     assert_eq!(serde_json::to_value(&identity).unwrap(), original);
@@ -523,19 +688,33 @@ mod tests {
 
   #[test]
   fn unknown_fields_and_unknown_mode_values_survive_a_save() {
-    let json = r#"{"name":"Work","gateway_mode":"roundRobin","gateway_ip":"ipv9","future":{"a":[1,2]}}"#;
-    let identity: Identity = serde_json::from_str(json).unwrap();
+    let json = r#"{"name":"Work","gateway_mode":"roundRobin","gateway_ip":"ipv9","tunnel_engine":"later",
+      "rekey_policy":"onDemand","future":{"a":[1,2]}}"#;
+    let mut identity: Identity = serde_json::from_str(json).unwrap();
+    identity.mtu = 1300;
     assert_eq!(identity.gateway_mode(), GatewayModeSetting::Ask);
     assert_eq!(identity.gateway_ip(), IpPreference::Auto);
+    assert_eq!(identity.tunnel_engine(), EngineSetting::Default);
+    assert_eq!(identity.rekey_policy(), RekeySetting::Default);
+    assert_eq!(
+      (identity.tunnel_options().engine, identity.tunnel_options().rekey),
+      (None, None)
+    );
     let written = serde_json::to_value(&identity).unwrap();
     assert_eq!(written["gateway_mode"], "roundRobin");
     assert_eq!(written["gateway_ip"], "ipv9");
+    assert_eq!(written["tunnel_engine"], "later");
+    assert_eq!(written["rekey_policy"], "onDemand");
     assert_eq!(written["future"], serde_json::json!({"a": [1, 2]}));
   }
 
   #[test]
   fn debug_never_prints_a_secret() {
-    let mut identity = sample();
+    let mut identity = proxied(
+      "http://proxy-user:proxy-pw@proxy.example.com:3128",
+      "proxy-user",
+      "proxy-pw",
+    );
     identity
       .rest
       .insert("later_secret".into(), Value::String("S3cr3t-PIN-4711".into()));
@@ -543,8 +722,14 @@ mod tests {
       user_auth_cookie: Secret::new("cookie-ABCDEF"),
       ..StoredSignIn::default()
     });
-    let debug = format!("{identity:?}");
-    for canary in ["S3cr3t-PIN-4711", "hunter2-pw", "cookie-ABCDEF"] {
+    let debug = format!("{identity:?} {:?}", identity.summary(None));
+    for canary in [
+      "S3cr3t-PIN-4711",
+      "hunter2-pw",
+      "cookie-ABCDEF",
+      "proxy-user",
+      "proxy-pw",
+    ] {
       assert!(!debug.contains(canary), "{canary} in {debug}");
     }
   }
@@ -563,6 +748,10 @@ mod tests {
       (NumericField::ForceDpd, 0, true),
       (NumericField::ForceDpd, 3600, true),
       (NumericField::ForceDpd, 3601, false),
+      (NumericField::RekeyMinutes, 0, false),
+      (NumericField::RekeyMinutes, 1, true),
+      (NumericField::RekeyMinutes, 1440, true),
+      (NumericField::RekeyMinutes, 1441, false),
     ];
     for (field, value, ok) in cases {
       assert_eq!(field.accepts(value), ok, "{field:?} {value}");
@@ -575,14 +764,154 @@ mod tests {
       mtu: 9216,
       reconnect_timeout: 100_000,
       force_dpd: 7200,
+      rekey_policy: "minutes".into(),
+      rekey_minutes: 1441,
       ..sample()
     };
     assert_eq!(identity.numeric_errors(), NumericField::ALL);
     let tunnel = identity.tunnel_options();
+    assert_eq!(tunnel.rekey, Some(TunnelRekey::Seconds(86_460)));
     assert_eq!(
       (tunnel.mtu, tunnel.reconnect_timeout_secs, tunnel.force_dpd_secs),
       (9216, 100_000, 7200)
     );
+  }
+
+  #[test]
+  fn the_rekey_minutes_count_only_where_the_policy_uses_them() {
+    let mut identity = Identity {
+      rekey_minutes: 0,
+      ..sample()
+    };
+    for policy in RekeySetting::ALL {
+      for engine in EngineSetting::ALL {
+        identity.rekey_policy = policy.as_str().into();
+        identity.tunnel_engine = engine.as_str().into();
+        let counts = policy == RekeySetting::Minutes && engine != EngineSetting::Openconnect;
+        assert_eq!(identity.uses_rekey_minutes(), counts, "{policy:?} {engine:?}");
+        let errors: &[NumericField] = if counts { &[NumericField::RekeyMinutes] } else { &[] };
+        assert_eq!(identity.numeric_errors(), errors, "{policy:?} {engine:?}");
+      }
+    }
+  }
+
+  #[test]
+  fn the_engine_and_the_rekey_policy_round_trip_and_reach_the_wire() {
+    let engines = [
+      (EngineSetting::Default, None),
+      (EngineSetting::Native, Some("native")),
+      (EngineSetting::Openconnect, Some("openconnect")),
+    ];
+    for (setting, wire) in engines {
+      let mut identity = sample();
+      identity.tunnel_engine = setting.as_str().into();
+      let written = serde_json::to_value(&identity).unwrap();
+      assert_eq!(
+        written.get("tunnel_engine").and_then(Value::as_str),
+        wire,
+        "{setting:?}"
+      );
+      let read: Identity = serde_json::from_value(written).unwrap();
+      assert_eq!(read, identity);
+      assert_eq!(read.tunnel_engine(), setting);
+      let tunnel = serde_json::to_value(read.tunnel_options()).unwrap();
+      assert_eq!(tunnel["engine"], serde_json::json!(wire));
+      assert_eq!(tunnel["rekey"], Value::Null);
+    }
+    let policies = [
+      (RekeySetting::Default, None, Value::Null),
+      (RekeySetting::Gateway, Some("gateway"), serde_json::json!("gateway")),
+      (RekeySetting::Lifetime, Some("lifetime"), serde_json::json!("lifetime")),
+      (
+        RekeySetting::Minutes,
+        Some("minutes"),
+        serde_json::json!({"seconds": 5400}),
+      ),
+      (RekeySetting::Off, Some("off"), serde_json::json!("off")),
+    ];
+    for (setting, stored, wire) in policies {
+      let mut identity = Identity {
+        rekey_minutes: 90,
+        ..sample()
+      };
+      identity.rekey_policy = setting.as_str().into();
+      let written = serde_json::to_value(&identity).unwrap();
+      assert_eq!(
+        written.get("rekey_policy").and_then(Value::as_str),
+        stored,
+        "{setting:?}"
+      );
+      assert_eq!(written["rekey_minutes"], 90, "{setting:?}");
+      let read: Identity = serde_json::from_value(written).unwrap();
+      assert_eq!(read, identity);
+      assert_eq!(read.rekey_policy(), setting);
+      let tunnel = serde_json::to_value(read.tunnel_options()).unwrap();
+      assert_eq!(tunnel["rekey"], wire);
+      assert_eq!(tunnel["engine"], Value::Null);
+    }
+  }
+
+  #[test]
+  fn a_proxy_round_trips_and_reaches_the_wire() {
+    let identity = proxied(" http://proxy.example.com:3128 ", "alice", "battery-staple");
+    let written = serde_json::to_value(&identity).unwrap();
+    assert_eq!(written["proxy_username"], "alice");
+    assert_eq!(written["proxy_password"], "battery-staple");
+    let read: Identity = serde_json::from_value(written).unwrap();
+    assert_eq!(read, identity);
+    let options = read.proxy_options().unwrap().unwrap();
+    assert_eq!(options.url, "http://proxy.example.com:3128");
+    assert_eq!(options.username.as_deref(), Some("alice"));
+    assert_eq!(options.password, Some(Secret::new("battery-staple")));
+    assert_eq!(read.summary(None).proxy, Ok(Some(ProxyKind::Http)));
+
+    let open = proxied("socks5://[::1]:1080", "", "");
+    let written = serde_json::to_value(&open).unwrap();
+    assert!(written.get("proxy_username").is_none() && written.get("proxy_password").is_none());
+    let options = open.proxy_options().unwrap().unwrap();
+    assert_eq!((options.username, options.password), (None, None));
+    assert_eq!(open.summary(None).proxy, Ok(Some(ProxyKind::Socks5)));
+  }
+
+  #[test]
+  fn only_openconnect_refuses_a_proxy() {
+    for engine in EngineSetting::ALL {
+      for (address, has_proxy) in [("http://proxy.example.com:3128", true), ("  ", false)] {
+        let mut identity = proxied(address, "", "");
+        identity.tunnel_engine = engine.as_str().into();
+        let refuses = has_proxy && engine == EngineSetting::Openconnect;
+        assert_eq!(identity.engine_refuses_proxy(), refuses, "{engine:?} {address:?}");
+      }
+    }
+  }
+
+  /// A stored proxy that cannot be used is an error, never an identity without a proxy.
+  #[test]
+  fn a_proxy_that_cannot_be_used_is_an_error() {
+    for (identity, error) in [
+      (proxied("proxy.example.com:3128", "", ""), ProxyError::Address),
+      (
+        proxied("http://alice:pw@proxy.example.com:3128", "", ""),
+        ProxyError::LoginInAddress,
+      ),
+      (
+        proxied("http://proxy.example.com:3128", "", "battery-staple"),
+        ProxyError::NoUsername,
+      ),
+      (
+        proxied("http://proxy.example.com:3128", "a:b", ""),
+        ProxyError::Login(ProxyKind::Http),
+      ),
+    ] {
+      assert!(identity.has_proxy());
+      assert_eq!(identity.proxy_options(), Err(error));
+      assert_eq!(identity.summary(None).proxy, Err(error));
+    }
+    for empty in ["", "  "] {
+      let identity = proxied(empty, "alice", "battery-staple");
+      assert!(!identity.has_proxy());
+      assert_eq!(identity.proxy_options(), Ok(None));
+    }
   }
 
   #[test]
@@ -635,6 +964,9 @@ mod tests {
         id: "03".into(),
         manufacturer: "piv_II".into(),
       }),
+      tunnel_engine: "native".into(),
+      rekey_policy: "minutes".into(),
+      rekey_minutes: 90,
       ..sample()
     };
 
@@ -672,6 +1004,7 @@ mod tests {
     copy.reconcile(None);
     assert!(copy.saved_sign_in.is_none() && copy.gateway_fixed.is_none() && copy.last_cert.is_none());
     assert!(copy.sso_origins.is_empty());
+    assert_eq!(copy.tunnel_options(), stored.tunnel_options());
     assert_eq!(copy.gateway_mode(), GatewayModeSetting::Ask);
   }
 

@@ -1,5 +1,7 @@
 pub mod desktop;
 pub mod helper;
+pub mod network;
+pub mod proxy;
 pub mod server;
 
 use std::sync::{Mutex, MutexGuard};

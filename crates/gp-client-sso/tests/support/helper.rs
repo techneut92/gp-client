@@ -125,6 +125,7 @@ pub fn request(method: SamlMethod, saml_request: impl Into<String>, data_dir: &P
     lang: "en".into(),
     strings: strings(),
     session_cookies: Vec::new(),
+    proxy: None,
   }
 }
 

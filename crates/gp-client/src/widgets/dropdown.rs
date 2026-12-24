@@ -451,6 +451,7 @@ impl RenderOnce for Dropdown {
       .bg(FIELD)
       .border_1()
       .rounded(px(radius))
+      .when(self.disabled, |this| this.opacity(0.6))
       .cursor(if disabled {
         gpui_kit::CursorStyle::Arrow
       } else {

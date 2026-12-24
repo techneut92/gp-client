@@ -8,10 +8,10 @@ use gpui_kit::{
   App, ElementId, IntoElement, ParentElement, RenderOnce, ScrollHandle, SharedString, Styled, Window, div, px,
 };
 
-use super::Handler;
 use super::button::{Button, Kind};
 use super::card::{self, DetailCard, DetailRow};
 use super::scroll::ScrollArea;
+use super::{Handler, Mark as _};
 
 /// One section: an upper-case label over its rows.
 #[derive(Debug, Clone, PartialEq)]
@@ -83,6 +83,7 @@ impl RenderOnce for DetailsView {
       .child(div().flex_none().flex().justify_start().mb(px(8.)).child(back))
       .child(
         div()
+          .mark(format!("{}-list", self.id))
           .flex_1()
           .min_h_0()
           .child(ScrollArea::new(ElementId::NamedChild(Arc::new(self.id), "list".into()), &scroll).children(sections)),
