@@ -40,7 +40,7 @@ pub const WAIT: Duration = Duration::from_secs(20);
 const RUN_LIMIT: Duration = Duration::from_secs(240);
 /// How long the vault may take, whose key derivation is slow by design, with as many tests beside this one as
 /// the machine has threads.
-const VAULT_WAIT: Duration = Duration::from_secs(120);
+pub const VAULT_WAIT: Duration = Duration::from_secs(120);
 
 pub const PORTAL: &str = "vpn.example.com";
 pub const NAME: &str = "work";

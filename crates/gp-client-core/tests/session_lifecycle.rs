@@ -678,9 +678,10 @@ fn s17_controller_lost() {
     #[cfg(windows)]
     gui.stdin(std::process::Stdio::piped());
     let mut gui = gui.spawn().unwrap();
+    // The GUI makes a vault first.
     let connected = mock
       .wait_for(
-        WAIT,
+        harness::VAULT_WAIT + WAIT,
         |r| matches!(&r.event, Event::Signal { body, .. } if body.contains("\"kind\":\"connected\"")),
       )
       .await;
