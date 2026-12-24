@@ -9,10 +9,6 @@ UninstalledAll=%1 is verwijderd.%n%nUw identiteiten en instellingen staan er nog
 UninstalledMost=%1 is verwijderd, op een paar bestanden of mappen na. Die kunt u zelf verwijderen.%n%nUw identiteiten en instellingen staan er nog. Wilt u die ook weg hebben, verwijder dan deze mappen:%n%n%%APPDATA%%\gp-client%n%%LOCALAPPDATA%%\io.github.techneut92.GPClient%n%nEen pincode die GP Client heeft onthouden staat in Referentiebeheer van Windows. Het stuurprogramma van Wintun blijft ook, want andere programma's kunnen het gebruiken.
 
 [CustomMessages]
-OthersCaption=Een ander programma gebruikt Wintun
-OthersDescription=GP Client kan de verbinding daarvan verbreken
-OthersText=GP Client gebruikt de netwerkadapter van Wintun, en iets anders op deze computer doet dat ook:%n%n%1%n%nAls Wintun voor GP Client start, verwijdert het adapters van een oude versie en adapters die uitgeschakeld zijn. Ook kan het een ouder stuurprogramma vervangen. Een andere VPN kan daardoor stoppen met werken.%n%nWeet u niet wat dit is, breek de installatie dan af.
-OtherDriver=een ouder stuurprogramma van Wintun, versie %1
 ReadyVersions=GP Client %1, met de service gpservice %2
 ReadyUpdate=Een VPN-verbinding via GP Client stopt als u op Installeren klikt.%nMaak na de update opnieuw verbinding.
 ReadyWintun=Wintun 0.14.1 komt van wintun.net, of uit het zipbestand ervan naast deze installer.

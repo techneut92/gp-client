@@ -112,8 +112,6 @@ const
 var
   Known, Elevated: Boolean;
   Updating, Stopped, Copying, Copied, ServiceFailed: Boolean;
-  Others: String;
-  OthersPage: TOutputMsgWizardPage;
   Download: TDownloadWizardPage;
 
 function MessageBox(Owner: HWND; Text, Caption: String; Kind: UINT): Integer;
@@ -210,50 +208,6 @@ begin
     not HasHash(Installed('LICENSE.txt'), '{#WintunLicenseHash}');
 end;
 
-// What else on this computer uses Wintun, one on each line. Its DLL can remove or stop these. This only reads.
-function OthersOfWintun: String;
-var
-#ifdef Test
-  Root: String;
-#endif
-  Names: TArrayOfString;
-  Key, Text: String;
-  Version: Int64;
-  I: Integer;
-begin
-  Result := '';
-#ifdef Test
-  #define Devices "HKCU, Root + "
-  Root := '{#UninstallKey}\Test\Enum\';
-#else
-  #define Devices "HKLM, 'SYSTEM\CurrentControlSet\Enum\' + "
-#endif
-  if RegGetSubkeyNames({#Devices}'SWD\Wintun', Names) then
-    for I := 0 to GetArrayLength(Names) - 1 do begin
-      Key := 'SWD\Wintun\' + Names[I];
-      if not RegQueryStringValue({#Devices}Key, 'FriendlyName', Text) and
-         not RegQueryStringValue({#Devices}Key, 'DeviceDesc', Text) then
-        Text := Names[I];
-      // Ours, from a version that was removed.
-      if Pos('GP Client Tunnel', Text) <> 1 then
-        Result := Result + #13#10 + Text;
-    end;
-  if RegGetSubkeyNames({#Devices}'ROOT\NET', Names) then
-    for I := 0 to GetArrayLength(Names) - 1 do begin
-      Key := 'ROOT\NET\' + Names[I];
-      if RegQueryMultiStringValue({#Devices}Key, 'HardwareID', Text) and (Pos('wintun'#0, Lowercase(Text + #0)) > 0) then begin
-        if not RegQueryStringValue({#Devices}Key, 'FriendlyName', Text) and
-           not RegQueryStringValue({#Devices}Key, 'DeviceDesc', Text) then
-          Text := 'ROOT\NET\' + Names[I];
-        Result := Result + #13#10 + Text;
-      end;
-    end;
-  if GetPackedVersion(ExpandConstant('{sys}\drivers\wintun.sys'), Version) and
-     (ComparePackedVersion(Version, PackVersionComponents(0, 14, 0, 0)) < 0) then
-    Result := Result + #13#10 + FmtMessage(CustomMessage('OtherDriver'), [VersionToStr(Version)]);
-  Result := Trim(Result);
-end;
-
 function HasWebView2: Boolean;
 var
   Version: String;
@@ -279,16 +233,12 @@ end;
 
 procedure InitializeWizard;
 begin
-  Others := OthersOfWintun;
-  OthersPage := CreateOutputMsgPage(wpWelcome, CustomMessage('OthersCaption'), CustomMessage('OthersDescription'),
-    FmtMessage(CustomMessage('OthersText'), [Others]));
   Download := CreateDownloadPage(SetupMessage(msgWizardPreparing), CustomMessage('DownloadDescription'), nil);
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = OthersPage.ID) and ((Others = '') or not WintunNeeded) or
-    (PageID = wpLicense) and not WintunNeeded;
+  Result := (PageID = wpLicense) and not WintunNeeded;
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo,
@@ -352,11 +302,7 @@ begin
   if not PathSame(WizardDirValue, ExpandConstant('{#Dir}')) then
     Result := FmtMessage(CustomMessage('FixedFolder'), [ExpandConstant('{#Dir}')])
   else if WintunNeeded then begin
-    if not WizardSilent then
-      Result := GetWintun
-    else if Others <> '' then
-      Result := FmtMessage(CustomMessage('OthersText'), [Others])
-    else if ExpandConstant('{param:AcceptWintunLicense}') <> 'yes' then
+    if WizardSilent and (ExpandConstant('{param:AcceptWintunLicense}') <> 'yes') then
       Result := CustomMessage('SilentLicense')
     else
       Result := GetWintun;
