@@ -72,6 +72,9 @@ pub enum WmRequest {
   Fullscreen,
 }
 
+/// For a case that does not depend on the backend.
+pub const ANY: Backend = Backend::X11;
+
 /// Both backends of design 7.7, X11 first: a machine without a Wayland compositor still runs the X11 group, and then
 /// fails the test instead of skipping Wayland.
 pub fn backends() -> Vec<Backend> {
@@ -154,7 +157,7 @@ impl Desktop {
       Backend::X11 => start_xvfb(),
       Backend::Wayland => start_compositor(compositor, program, root.path()),
     };
-    if super::helper::wrapped() {
+    if super::process::wrapped() {
       share_display(&bus_address, backend, &display);
     }
     let desktop = Self {
@@ -512,7 +515,7 @@ fn start_bus(root: &Path) -> (Running, String) {
   let config = dir.join("bus.conf");
   // A helper started through another command, such as `flatpak run`, may need the machine's session services. They
   // start with the bus's environment, which holds no display but this desktop's (`share_display`).
-  let services = if super::helper::wrapped() {
+  let services = if super::process::wrapped() {
     "<standard_session_servicedirs/>"
   } else {
     ""

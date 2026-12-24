@@ -4,8 +4,9 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use gp_protocol::{ProxyOptions, Secret};
-use gtk4::glib;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -113,7 +114,7 @@ async fn http(mut client: TcpStream, policy: Policy, server: &str, seen: &Mutex<
       let encoded = value.strip_prefix("Basic ")?;
       name
         .eq_ignore_ascii_case("proxy-authorization")
-        .then(|| String::from_utf8_lossy(&glib::base64_decode(encoded)).into_owned())
+        .then(|| String::from_utf8(STANDARD.decode(encoded).unwrap()).unwrap())
     });
     seen.lock().unwrap().logins.extend(login.clone());
     let refusal = match policy {
