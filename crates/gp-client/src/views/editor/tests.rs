@@ -334,12 +334,7 @@ fn a_scan_of_another_module_is_dropped_and_a_missing_certificate_stays(cx: &mut 
     (Pick::Cert.choices(e), Pick::Cert.selected(draft))
   });
   let missing = choices.last().expect("choices");
-  let label = if cfg!(windows) {
-    "Not found in Windows"
-  } else {
-    "Not present"
-  };
-  with_locale(Locale::En, || assert_eq!(missing.label, label));
+  with_locale(Locale::En, || assert_eq!(missing.label, "Not present"));
   assert_eq!(Some(missing.value.to_string()), selected, "M1");
   assert!(h.drawn("editor-cert-detail"));
 

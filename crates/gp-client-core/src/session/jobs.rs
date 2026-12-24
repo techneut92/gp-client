@@ -16,6 +16,8 @@ use zeroize::Zeroizing;
 use super::snapshot::{Challenge, CoreEvent, GatewaySignInPrompt, Step};
 use super::{Notice, ProxyRefusal};
 use crate::backend::{Backend, CallError};
+#[cfg(windows)]
+use crate::cards::Found;
 use crate::config::SsoGraphics;
 use crate::identity::{AuthMethod, Identity, LastCert};
 use crate::paths;
@@ -273,7 +275,11 @@ impl JobCtx {
           (uri, pin)
         }
       };
-      let request = card_request(&self.core, &uri, &pin).await;
+      let request = tokio::select! {
+        biased;
+        () = self.cancel.cancelled() => return Err(DisconnectReason::User),
+        request = card_request(&self.core, &uri, &pin) => request,
+      };
       if let Some(request) = request.map_err(|failure| DisconnectReason::Failed { failure })? {
         self.core.card_pins().give(uri, pin);
         return Ok(request);
@@ -319,7 +325,7 @@ impl JobCtx {
         missing,
       }
     };
-    // The list of Windows takes no time, and an empty one says what to do.
+    // Windows answers soon, and an empty list says what to do.
     let mut shown = cfg!(unix);
     if shown {
       self.local(None, Some(show(&certs)));
@@ -704,16 +710,21 @@ pub(super) fn target(identity: &Identity) -> Result<Target, ProxyError> {
   })
 }
 
-/// The certificate `uri` of a smart card as a request carries it; `None` when Windows does not list it. A PIN that a
-/// card refused goes no further.
+/// The certificate `uri` of a smart card as a request carries it; `None` when Windows does not list it. Without its card
+/// it fails as the service does on Linux. A PIN that a card refused goes no further.
 pub(super) async fn card_request(
   core: &Arc<CoreState>,
   uri: &str,
   pin: &Secret,
 ) -> Result<Option<ClientCertificate>, Failure> {
   #[cfg(windows)]
-  let Some(card) = find_card(core, uri).await else {
-    return Ok(None);
+  let card = match find_card(core, uri).await {
+    Found::Card(card) => card,
+    Found::NoCard => {
+      let detail = "the smart card with the certificate of this identity is not there";
+      return Err(failure(FailureKind::TokenRemoved, detail));
+    }
+    Found::Unlisted => return Ok(None),
   };
   if let Some(kind) = core.card_pins().refused(pin) {
     let detail = if *kind == FailureKind::PinIncorrect {
@@ -742,13 +753,16 @@ pub(super) async fn card_request(
 }
 
 #[cfg(windows)]
-async fn find_card(core: &Arc<CoreState>, container: &str) -> Option<crate::cards::CardCertificate> {
+async fn find_card(core: &Arc<CoreState>, container: &str) -> Found {
   let (core, container) = (Arc::clone(core), container.to_owned());
-  tokio::task::spawn_blocking(move || core.env.cards.find(&container))
-    .await
-    .ok()?
-    .inspect_err(|e| tracing::warn!("the certificates of Windows not read: {e}"))
-    .ok()?
+  match tokio::task::spawn_blocking(move || core.env.cards.find(&container)).await {
+    Ok(Ok(found)) => found,
+    Ok(Err(e)) => {
+      tracing::warn!("the certificates of Windows not read: {e}");
+      Found::Unlisted
+    }
+    Err(_) => Found::Unlisted,
+  }
 }
 
 /// The certificate and key files as data, read before any call (design 3.6).

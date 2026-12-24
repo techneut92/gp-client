@@ -147,7 +147,7 @@ impl Env {
       #[cfg(windows)]
       links: Some(Links::of_a_sign_in()),
       #[cfg(windows)]
-      cards: Cards::User,
+      cards: Cards::of_the_user(),
       #[cfg(windows)]
       updates_dir: paths::updates_dir().context("no folder for local data")?,
       current_desktop: std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
@@ -225,7 +225,7 @@ impl CoreState {
   }
 
   /// The smart-card certificates to choose from. Linux reads them from the card through `module`, Windows has them
-  /// in its store. Blocks.
+  /// in its store and is asked whether their card is there. Blocks.
   pub(crate) fn certificates(&self, module: &str) -> Vec<CertInfo> {
     #[cfg(unix)]
     let (found, source) = (pkcs11::enumerate(module), "pkcs11-tool not run");

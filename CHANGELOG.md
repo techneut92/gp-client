@@ -51,11 +51,12 @@ versions **independently** of the backend (which the GUI updates from
   the window cannot open, the message names WebView2, and the diagnostics give its
   version.
 - **The certificates of a smart card on Windows.** The editor and the question for
-  the PIN list what Windows has of your smart cards, so there is no module to
-  choose. Two certificates with one name show who issued them and until when they
-  are valid, and also the end of their serial number when those are the same.
-  When a certificate is not in Windows, such as that of an identity that was made
-  on Linux, GP Client asks for one and says why, and the identity keeps its own.
+  the PIN list the certificates of the smart cards that are in a reader, so there
+  is no module to choose. Two certificates with one name show who issued them and
+  until when they are valid, and also the end of their serial number when those
+  are the same. When the certificate of an identity is not there, because its card
+  is out or the identity was made on Linux, GP Client says so, and the identity
+  keeps its own.
   The service signs in with the card, so the card stays in while you are
   connected.
 - **A smaller and more readable design on Windows.** The windows, the distances

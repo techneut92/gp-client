@@ -16,6 +16,9 @@ pub mod vault;
 #[cfg_attr(windows, path = "windows/autostart.rs")]
 mod autostart;
 mod backend;
+#[cfg(any(windows, test))]
+#[path = "windows/card_keys.rs"]
+mod card_keys;
 mod card_pins;
 #[cfg(windows)]
 #[path = "windows/cards.rs"]
