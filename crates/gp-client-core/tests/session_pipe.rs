@@ -18,7 +18,7 @@ use gp_client_core::system::{BackendGate, test_support};
 use gp_client_core::{Bus, CoreOptions, Zeroizing};
 use gp_mock_service::Event;
 use harness::{
-  NAME, PORTAL, Session, WAIT, connected_state, dir, emit, expect, gate_is, identity, isolated, password_connect,
+  NAME, PORTAL, Session, WAIT, connected_state, dir, emit, expect, gate_is, identity, isolated, log, password_connect,
   pipe_name, recheck, reply, session_info, start_core, user_disconnect,
 };
 use serde_json::{Value, json};
@@ -33,6 +33,18 @@ fn failed(kind: FailureKind) -> impl Fn(&DisconnectReason) -> bool {
 
 fn ended(notice: &Notice) -> bool {
   matches!(notice, Notice::Ended(_))
+}
+
+/// The backend leaves, and core has seen it: what a connect sends before that goes to the one that left.
+async fn leave(s: &mut Session) {
+  let seen = || log().matches("the pipe to the backend ended").count();
+  let before = seen();
+  s.stop_mock().await;
+  let deadline = Instant::now() + WAIT;
+  while seen() == before {
+    assert!(Instant::now() < deadline, "core never saw the backend leave");
+    tokio::time::sleep(Duration::from_millis(10)).await;
+  }
 }
 
 /// One connect and its disconnect.
@@ -145,9 +157,16 @@ fn a_connect_while_the_backend_restarts_waits_for_it() {
     let mut s = Session::start_text(NOTHING).await;
     s.save(identity(AuthMethod::Password)).await;
     gate_is(&s, BackendGate::Ok).await;
-    s.stop_mock().await;
+    leave(&mut s).await;
+    // After a change of the identities the session asks the backend for its scripts. That holds up nothing.
+    let mut other = identity(AuthMethod::Password);
+    other.name = "other".into();
+    s.save(other).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let asked = Instant::now();
     s.core.connect(NAME);
     s.until("preparing", |c| c.phase == Phase::Preparing).await;
+    assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
     tokio::time::sleep(Duration::from_millis(500)).await;
     s.start_mock(&one_round()).await;
     s.connected().await;
@@ -171,7 +190,7 @@ fn a_backend_replaced_while_idle_is_asked_again_for_the_proxy() {
       s.save(proxied).await;
       gate_is(&s, BackendGate::Ok).await;
       assert!(s.core.app().borrow().system.backend.as_ref().unwrap().has("proxy"));
-      s.stop_mock().await;
+      leave(&mut s).await;
       s.core.connect(NAME);
       s.start_mock(NOTHING).await;
       s.until("a refused proxy", |c| c.proxy_refused == Some(ProxyRefusal::Backend))
@@ -352,7 +371,7 @@ fn older_states_do_not_undo_the_reply_of_a_connect() {
       expect("ConnectAuth"),
       reply(json!(1), 0),
     ];
-    s.stop_mock().await;
+    leave(&mut s).await;
     s.core.connect(NAME);
     s.start_mock(&failing.join("\n")).await;
     s.ended("network", failed(FailureKind::Network)).await;
@@ -387,6 +406,7 @@ fn connects_on_new_backends_each_notify() {
       user_disconnect(1),
     ];
     for _ in 0..2 {
+      leave(&mut s).await;
       s.start_mock(&saved.join("\n")).await;
       s.connect_and_wait().await;
       s.disconnect_and_wait().await;

@@ -293,10 +293,11 @@ impl Backend {
     .await
   }
 
+  /// Does not wait for a backend on its way back: the session reads this by itself, and a connect would wait
+  /// behind it.
   pub(crate) async fn vpnc_scripts(&self) -> Result<Vec<String>, CallError> {
     read("VpncScripts", async {
-      let connection = self.coming().await?;
-      Ok(connection.call(Method::VpncScripts, &()).await?.0)
+      Ok(self.running()?.call(Method::VpncScripts, &()).await?.0)
     })
     .await
   }
@@ -484,8 +485,8 @@ impl Supervisor {
       ended = receive(reader, &owner, &waiting, &self.subscriber) => ended,
       ended = send(writer, &mut queue, &waiting) => ended,
     };
-    tracing::info!("the pipe to the backend ended: {ended}");
     self.change(Link::Looking, &owner, "");
+    tracing::info!("the pipe to the backend ended: {ended}");
   }
 }
 
@@ -758,6 +759,8 @@ mod tests {
     assert_eq!(owner(&mut events).await, change("pipe:1", ""));
     assert_eq!(backend.disconnect().await.unwrap_err(), stopped(NOT_RUNNING));
     assert_eq!(backend.gate(Activation::Never).await, None);
+    let scripts = tokio::time::timeout(RESTART / 2, backend.vpnc_scripts()).await;
+    assert!(scripts.expect("it waited for the next one").is_err());
 
     // One that begins something does.
     let request = probe(None);
