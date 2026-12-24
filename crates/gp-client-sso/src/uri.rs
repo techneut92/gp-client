@@ -45,6 +45,8 @@ impl Web {
 
 /// Schemes a main-frame navigation loads in the window; any other (`mailto:`, `tel:`, an app's) would only fail it.
 const PAGE_SCHEMES: [&str; 6] = ["http", "https", "data", "about", "blob", "javascript"];
+/// Okta FastPass, the one app a sign-in is handed to.
+pub const OKTA_SCHEME: &str = "com-okta-authenticator";
 
 pub fn loads_in_place(uri: &str) -> bool {
   PAGE_SCHEMES.iter().any(|scheme| has_scheme(uri, scheme))
@@ -92,6 +94,14 @@ pub fn host(uri: &str) -> Option<String> {
 pub fn record_matches(name: &str, host: &str) -> bool {
   let (name, host) = (name.to_ascii_lowercase(), host.to_ascii_lowercase());
   !name.is_empty() && (host == name || host.ends_with(&format!(".{name}")))
+}
+
+/// A URI for the log: its origin, or only its scheme.
+pub fn label(uri: &str) -> String {
+  origin(uri).unwrap_or_else(|| match uri.split_once(':') {
+    Some((scheme, _)) => format!("a {scheme}: URI"),
+    None => "an empty URI".to_owned(),
+  })
 }
 
 #[cfg(test)]
@@ -183,6 +193,16 @@ mod tests {
     ] {
       assert!(!loads_in_place(uri), "{uri}");
     }
+  }
+
+  #[test]
+  fn labels_hold_no_more_than_the_origin() {
+    assert_eq!(
+      label("https://user:pw@idp.example.com/sso?SAMLRequest=abc"),
+      "https://idp.example.com"
+    );
+    assert_eq!(label("globalprotectcallback:token"), "a globalprotectcallback: URI");
+    assert_eq!(label(""), "an empty URI");
   }
 
   #[test]
