@@ -1,16 +1,33 @@
 //! The PINs that a smart card refused while the app runs. A card locks after a few wrong ones, so none of them goes to
 //! a card again by itself. Two certificates can be on one card, and nothing here tells, so it holds for all of them.
 
+use std::sync::{Arc, Weak};
+
+use tokio_util::sync::CancellationToken;
+
 use crate::protocol::{FailureKind, Secret};
 
 /// A PIN with the certificate whose card got it, as [`Identity::cert_uri`](crate::identity::Identity::cert_uri) names
 /// that.
 pub(crate) type Given = (String, Secret);
 
+/// A card looks at the PIN, until this is dropped.
+pub(crate) struct Look {
+  pin: Secret,
+  over: CancellationToken,
+}
+
+impl Drop for Look {
+  fn drop(&mut self) {
+    self.over.cancel();
+  }
+}
+
 #[derive(Default)]
 pub(crate) struct CardPins {
-  /// The one of the attempt.
+  /// The one of the attempt that the backend has.
   given: Option<Given>,
+  looks: Vec<Weak<Look>>,
   refused: Vec<(Secret, FailureKind)>,
 }
 
@@ -40,8 +57,29 @@ impl CardPins {
       .retain(|(refused, kind)| refused != pin || *kind == FailureKind::PinIncorrect);
   }
 
-  pub fn give(&mut self, certificate: String, pin: Secret) {
-    self.given = Some((certificate, pin));
+  /// The look at `pin` that goes on: the token is cancelled at its end.
+  pub fn looking(&self, pin: &Secret) -> Option<CancellationToken> {
+    let mut looks = self.looks.iter().filter_map(Weak::upgrade);
+    looks.find(|look| look.pin == *pin).map(|look| look.over.clone())
+  }
+
+  /// Begins a look at `pin`, unless a card refused it.
+  pub fn look(&mut self, pin: &Secret) -> Result<Arc<Look>, FailureKind> {
+    if let Some(kind) = self.refused(pin) {
+      return Err(kind.clone());
+    }
+    let look = Arc::new(Look {
+      pin: pin.clone(),
+      over: CancellationToken::new(),
+    });
+    self.looks.retain(|look| look.strong_count() > 0);
+    self.looks.push(Arc::downgrade(&look));
+    Ok(look)
+  }
+
+  /// The backend gets `given` for an attempt.
+  pub fn give(&mut self, given: Given) {
+    self.given = Some(given);
   }
 
   /// The attempt ended, with `failure` when it failed. Gives the PIN when the card refused it.
@@ -72,7 +110,7 @@ mod tests {
     let (pin, other) = (Secret::new("111111"), Secret::new("222222"));
     let mut pins = CardPins::default();
     let mut attempt = |pin: &Secret, failure: Option<&FailureKind>| {
-      pins.give("one".into(), pin.clone());
+      pins.give(("one".into(), pin.clone()));
       let refused = pins
         .ended(failure)
         .is_some_and(|given| given == ("one".into(), pin.clone()));
@@ -88,6 +126,20 @@ mod tests {
     assert_eq!(attempt(&other, locked.as_ref()), (true, locked.clone()));
     assert!(pins.ended(wrong.as_ref()).is_none(), "no PIN was given");
     assert!(!pins.refuse(&Secret::default(), &FailureKind::PinIncorrect), "no PIN");
+  }
+
+  #[test]
+  fn a_look_lasts_until_it_is_dropped() {
+    let (pin, other) = (Secret::new("111111"), Secret::new("222222"));
+    let mut pins = CardPins::default();
+    let look = pins.look(&pin).ok().expect("a look");
+    let over = pins.looking(&pin).expect("it goes on");
+    assert!(!over.is_cancelled() && pins.looking(&other).is_none());
+    pins.refuse(&pin, &FailureKind::PinLocked);
+    drop(look);
+    assert!(over.is_cancelled() && pins.looking(&pin).is_none());
+    assert_eq!(pins.look(&pin).err(), Some(FailureKind::PinLocked));
+    assert!(pins.look(&other).is_ok());
   }
 
   #[test]

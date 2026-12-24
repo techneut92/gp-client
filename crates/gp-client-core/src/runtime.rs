@@ -23,6 +23,7 @@ use crate::keyring::{PinStore, SecretService};
 #[cfg(unix)]
 use crate::pkcs11;
 use crate::pkcs11::CertInfo;
+use crate::protocol::Secret;
 use crate::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent, ImportState, VaultStatus};
 use crate::session::{self, SessionCommand};
 #[cfg(windows)]
@@ -241,6 +242,20 @@ impl CoreState {
 
   pub(crate) fn card_pins(&self) -> MutexGuard<'_, CardPins> {
     lock(&self.card_pins)
+  }
+
+  /// What `read` says of the PINs once no card looks at `pin` any more: until then nobody knows whether it is refused.
+  pub(crate) async fn after_look<T>(&self, pin: &Secret, read: impl FnOnce(&mut CardPins) -> T) -> T {
+    loop {
+      let over = {
+        let mut pins = self.card_pins();
+        match pins.looking(pin) {
+          Some(over) => over,
+          None => return read(&mut pins),
+        }
+      };
+      over.cancelled().await;
+    }
   }
 
   /// The card refused a PIN: it is remembered no longer, so that the next connect asks for one.

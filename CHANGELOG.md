@@ -114,10 +114,10 @@ versions **independently** of the backend (which the GUI updates from
 ### Fixed
 - **A PIN that the smart card refused is forgotten.** GP Client gave a remembered
   PIN to the card at every connection and every "Detect", also when it was wrong,
-  and a card locks after a few wrong ones. Now the next connection asks for one.
-  An incorrect PIN does not go to a card again until you restart GP Client. After a
-  card that was locked, or that rejected the PIN for another reason, you can type
-  the same one again.
+  and a card locks after a few wrong ones. Now the next connection asks for one,
+  also when you cancelled before the card had answered. An incorrect PIN does not go
+  to a card again until you restart GP Client. After a card that was locked, or that
+  rejected the PIN for another reason, you can type the same one again.
 - **The pulse around the dot of the connection state is round.** It was a
   square with round corners.
 - **An edit of an identity no longer ends its single sign-on session.** Every save

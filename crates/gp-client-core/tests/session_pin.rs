@@ -257,6 +257,59 @@ fn only_the_pin_that_was_refused_is_forgotten() {
   });
 }
 
+/// The card counts a wrong PIN also when the user no longer waits for its answer.
+#[test]
+fn a_pin_that_the_card_refuses_after_a_cancel_goes_to_it_once() {
+  isolated(
+    "a_pin_that_the_card_refuses_after_a_cancel_goes_to_it_once",
+    None,
+    || async {
+      const SLOW: u64 = 1_500;
+      let refusals = REFUSALS.iter().map(|(code, _)| look(code, code, SLOW));
+      let mut s = Session::start_text(&refusals.collect::<String>()).await;
+      for (looks, (pin, kind)) in REFUSALS.into_iter().enumerate() {
+        let draft = remembers(pin);
+        s.save(draft.clone()).await;
+        connect(&s, NAME);
+        s.called("Probe", looks + 1).await;
+        cancel(&mut s).await;
+
+        // One that waits for the answer can be cancelled too.
+        let waits = connect(&s, NAME);
+        s.until("the second attempt", |c| c.seq == waits).await;
+        cancel(&mut s).await;
+        let attempt = connect(&s, NAME);
+        let (detected, asked) = tokio::join!(detect(&s, &draft), async {
+          let mut conn = s.core.conn();
+          let end = conn.wait_for(|c| c.seq == attempt && (asks(c) || c.phase == Phase::Idle));
+          asks(&*tokio::time::timeout(harness::WAIT, end).await.unwrap().unwrap())
+        });
+        assert_eq!(detected, kind, "Detect gives the PIN to no card");
+        assert!(asked, "{pin}: the next connection asks");
+        cancel(&mut s).await;
+        forgotten(&s, NAME).await;
+      }
+      s.finish().await;
+    },
+  );
+}
+
+#[test]
+fn a_pin_that_the_card_takes_after_a_cancel_stays() {
+  isolated("a_pin_that_the_card_takes_after_a_cancel_stays", None, || async {
+    let scenario = look("1234", "noGateways", 1_000) + &look("1234", "noGateways", 0);
+    let mut s = Session::start_text(&scenario).await;
+    s.save(remembers("1234")).await;
+    connect(&s, NAME);
+    s.called("Probe", 1).await;
+    cancel(&mut s).await;
+    let attempt = connect(&s, NAME);
+    assert_eq!(outcome(&mut s, attempt).await, Some(FailureKind::NoGateways));
+    assert_eq!(remembered(&s, NAME).await, ("1234".into(), false));
+    s.finish().await;
+  });
+}
+
 #[test]
 fn a_typed_pin_that_the_card_refused_goes_to_it_once() {
   isolated("a_typed_pin_that_the_card_refused_goes_to_it_once", None, || async {

@@ -20,7 +20,7 @@ use crate::backend::{Activation, Backend, BackendEvent, CallError, Events, GateR
 use crate::identity::{AuthMethod, GatewayModeSetting, Identity, StoredGateway};
 use crate::protocol::{
   AuthCredential, AuthPrompt, AuthPromptKind, ClientCertificate, ConnectedInfo, DisconnectReason, Extension, Failure,
-  FailureKind, Gateway, ProbeReply, ProbeRequest, PromptAnswer, Secret, ServiceState, TunnelStatistics, VpnState,
+  FailureKind, Gateway, ProbeReply, PromptAnswer, Secret, ServiceState, TunnelStatistics, VpnState,
 };
 use crate::runtime::{CoreState, SessionCookies};
 use crate::sso::helper::OneHelper;
@@ -745,8 +745,6 @@ impl Actor {
 
   /// The attempt ends, once the backend let go of it when it has it.
   async fn job_ended(&mut self, cancelled: bool, reason: DisconnectReason) {
-    // Also when the user cancelled while the card refused its PIN.
-    self.forget_refused_pin(&reason);
     let Some(a) = &mut self.attempt else { return };
     let reason = if cancelled { DisconnectReason::User } else { reason };
     if a.id.is_some() {
@@ -760,7 +758,7 @@ impl Actor {
     }
   }
 
-  async fn connect_auth(&mut self, prepared: Prepared) {
+  async fn connect_auth(&mut self, mut prepared: Prepared) {
     let (Some(a), Some(backend)) = (&mut self.attempt, self.backend.clone()) else {
       return;
     };
@@ -771,6 +769,9 @@ impl Actor {
       identity.sso_origins.clear();
     }
     a.local.step = Some(Step::ContactingService);
+    if let Some(given) = prepared.given.take() {
+      self.core.card_pins().give(given);
+    }
     self.publish();
     let result = backend.connect_auth(&prepared.request).await;
     drop(prepared);
@@ -1479,13 +1480,14 @@ async fn editor_probe(core: &Arc<CoreState>, backend: &Backend, draft: Identity)
     Ok(target) => target,
     Err(error) => return ProbeOutcome::ProxyRefused(ProxyRefusal::Stored(error)),
   };
-  let card = draft
-    .cert_uri()
-    .filter(|_| draft.auth_method() == AuthMethod::SmartCard);
+  let mut given = None;
   target.client_certificate = match draft.auth_method() {
-    AuthMethod::SmartCard => match &card {
-      Some(uri) => match probe_card(core, uri, &draft.pin).await {
-        Ok(certificate) => Some(certificate),
+    AuthMethod::SmartCard => match draft.cert_uri() {
+      Some(uri) => match probe_card(core, &uri, &draft.pin).await {
+        Ok(certificate) => {
+          given = Some((uri, draft.pin));
+          Some(certificate)
+        }
         Err(failure) => return ProbeOutcome::Failed(failure),
       },
       None => None,
@@ -1496,7 +1498,7 @@ async fn editor_probe(core: &Arc<CoreState>, backend: &Backend, draft: Identity)
     },
     AuthMethod::Auto | AuthMethod::Saml | AuthMethod::Password => None,
   };
-  match backend.probe(&ProbeRequest { target }).await {
+  match jobs::probe(core, backend, target, given).await {
     Ok(ProbeReply::Prompt {
       prompt: AuthPrompt::Saml { supports_browser, .. },
     }) => ProbeOutcome::Saml { supports_browser },
@@ -1509,14 +1511,7 @@ async fn editor_probe(core: &Arc<CoreState>, backend: &Backend, draft: Identity)
       username_label,
       password_label,
     },
-    Ok(ProbeReply::Error { failure }) => {
-      if let Some(uri) = card
-        && core.card_pins().refuse(&draft.pin, &failure.kind)
-      {
-        core.forget_card_pin((uri, draft.pin)).await;
-      }
-      ProbeOutcome::Failed(failure)
-    }
+    Ok(ProbeReply::Error { failure }) => ProbeOutcome::Failed(failure),
     Err(error) => probe_refused(error),
   }
 }
