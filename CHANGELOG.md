@@ -34,7 +34,9 @@ versions **independently** of the backend (which the GUI updates from
   Before it sends anything, it checks that the system or the administrators own
   the pipe and that Windows runs what serves it as the service of GP Client. When
   something else has that name, the window says so and what to do, and nothing is
-  sent. There is no service to install yet.
+  sent. There is no service to install yet. A development build takes
+  `--pipe <name>` to talk to a service that an administrator runs in a console; a
+  release build does not have that option.
 - **A smaller and more readable design on Windows.** The windows, the distances
   and the icons are three quarters of their size on Linux. Texts shrink less, so
   the smallest ones stay readable, and the greys of the texts are lighter: each of

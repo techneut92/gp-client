@@ -273,6 +273,12 @@ installed backend on the system bus; with `DBUS_SYSTEM_BUS_ADDRESS` set it uses
 that bus instead, for example one that runs the
 [mock backend](crates/gp-mock-service).
 
+On Windows it talks to the installed service only, and sends nothing to another
+program that took its name. For work on the service, a build without `--release`
+also takes the name of a pipe. In an elevated console:
+`gpservice --console --pipe gp-dev`; as a normal user:
+`cargo run -p gp-client -- --pipe gp-dev`.
+
 The repository is a Cargo workspace:
 
 | Crate | |
