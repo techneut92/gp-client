@@ -17,7 +17,7 @@ use std::{
 
 use gp_client_core::Zeroizing;
 use gp_client_core::config::SsoGraphics;
-use gp_client_core::identity::{AUTH_VIEW_BROWSER, AuthMethod};
+use gp_client_core::identity::{AUTH_VIEW_BROWSER, AuthMethod, Identity};
 use gp_client_core::protocol::{DisconnectReason, Extension, FailureKind, FileField};
 use gp_client_core::session::snapshot::{Challenge, ConnSnapshot, Phase, Step};
 use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome};
@@ -2056,6 +2056,78 @@ fn s12h_session_cookies_reach_the_next_sign_in() {
         [&none, &kept, &none, &kept, &kept, &none].map(Clone::clone),
         "first, again, after forget sign-in, again, rejected, after the rejection"
       );
+      s.finish().await;
+    },
+  );
+}
+
+/// An edit that signs in as before, also under a new name, keeps the session of the identity provider. One for
+/// another user does not.
+#[test]
+fn an_edit_keeps_the_session_cookies_while_the_sign_in_stays_the_same() {
+  const COOKIE: &str = r#"{"name":"idp_session","value":"session-SENTINEL","domain":"idp.example.com","path":"/","secure":true,"httpOnly":true,"sameSite":"none"}"#;
+  let signed_in = format!(
+    r#"[{{"result":{{"result":"success","data":{{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"}},"origins":["https://idp.example.com"],"sessionCookies":[{COOKIE}]}}}}]"#
+  );
+  let script = [signed_in.as_str(); 3].join("\n") + "\n";
+  isolated_with(
+    "an_edit_keeps_the_session_cookies_while_the_sign_in_stays_the_same",
+    Setup {
+      sso_script: Some(&script),
+      ..Setup::default()
+    },
+    || async {
+      let mut scenario = Vec::new();
+      for n in 1..=3 {
+        scenario.extend([
+          expect("Probe"),
+          saml_prompt("saml-request-SENTINEL"),
+          expect("ConnectAuth"),
+          reply(json!(n), 0),
+          emit(n, connected_state(session_info(), "interactive")),
+          user_disconnect(n),
+        ]);
+      }
+      let mut s = Session::start_text(&scenario.join("\n")).await;
+      let first = identity(AuthMethod::Saml);
+      s.save(first.clone()).await;
+      let renamed = Identity {
+        name: "Renamed".into(),
+        remember_sign_in: !first.remember_sign_in,
+        ..first.clone()
+      };
+      let another_user = Identity {
+        username: "bob".into(),
+        ..renamed.clone()
+      };
+      let edits = [
+        None,
+        Some((first.name.clone(), renamed)),
+        Some(("Renamed".into(), another_user)),
+      ];
+      for edit in edits {
+        let mut name = first.name.clone();
+        if let Some((before, after)) = edit {
+          name.clone_from(&after.name);
+          s.core.save_identity(Some(before), after).await.unwrap().unwrap();
+        }
+        s.core.connect(&name);
+        s.connected().await;
+        s.disconnect_and_wait().await;
+      }
+      let handed_over: Vec<_> = sso_starts()
+        .iter()
+        .map(|launch| match launch {
+          SsoRecord::Start {
+            request: Some(request), ..
+          } => request
+            .get("sessionCookies")
+            .and_then(|cookies| cookies.as_array())
+            .map_or(0, Vec::len),
+          other => panic!("{other:?}"),
+        })
+        .collect();
+      assert_eq!(handed_over, [0, 1, 0], "first, after a harmless edit, for another user");
       s.finish().await;
     },
   );

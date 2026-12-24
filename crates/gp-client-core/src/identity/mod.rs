@@ -631,25 +631,30 @@ impl Identity {
     self.sso_origins.drain(..excess);
   }
 
+  /// Whether both sign in at the same portal as the same user, with the same method and certificate.
+  pub(crate) fn signs_in_like(&self, other: &Self) -> bool {
+    self.portal == other.portal
+      && self.username == other.username
+      && self.auth_method == other.auth_method
+      && self.cert_id == other.cert_id
+      && self.cert_manufacturer == other.cert_manufacturer
+      && self.cert_file == other.cert_file
+      && self.key_file == other.key_file
+  }
+
   /// Prepares an edited identity for storing over `stored`: the fields core writes come from the
   /// stored copy, and the remembered sign-in and the fixed gateway go when what they belong to changed.
   /// A new identity starts without any of them.
   pub(crate) fn reconcile(&mut self, stored: Option<&Identity>) {
     let old = stored.cloned().unwrap_or_default();
+    let same_sign_in = self.signs_in_like(&old);
     self.saved_sign_in = old.saved_sign_in;
     self.last_cert = old.last_cert;
     self.sso_origins = old.sso_origins;
     self.sso_forget_pending = old.sso_forget_pending;
     self.gateway_fixed = old.gateway_fixed;
     self.rest = old.rest;
-    let sign_in_target_changed = self.portal != old.portal
-      || self.username != old.username
-      || self.auth_method != old.auth_method
-      || self.cert_id != old.cert_id
-      || self.cert_manufacturer != old.cert_manufacturer
-      || self.cert_file != old.cert_file
-      || self.key_file != old.key_file;
-    if sign_in_target_changed {
+    if !same_sign_in {
       self.saved_sign_in = None;
     }
     if self.portal != old.portal {

@@ -525,8 +525,16 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
         let result = state
           .vault_op(move |vault, state| {
             let name = identity.name.clone();
+            let before = previous_name.as_deref().unwrap_or(&name);
+            let same = vault
+              .identity(before)
+              .is_ok_and(|before| before.signs_in_like(&identity));
             vault.save_identity(previous_name.as_deref(), *identity)?;
-            state.drop_session_cookies(previous_name.as_deref().unwrap_or(&name));
+            let cookies = state.session_cookies(before);
+            state.drop_session_cookies(before);
+            if same {
+              state.keep_session_cookies(&name, cookies);
+            }
             if let Some(previous) = previous_name {
               follow_selection(state, &previous, Some(name));
             }
