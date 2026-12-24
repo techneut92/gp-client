@@ -527,9 +527,10 @@ pub fn start_core(helper: PathBuf) -> CoreHandle {
     bus: gp_client_core::Bus::Session,
     helper,
   });
-  // A service in a console, for `real_service.rs`.
+  // For `real_service.rs`: one that Windows runs under the name of its pipe, or one in a console.
   #[cfg(windows)]
   let (name, trust) = match std::env::var("GP_SERVICE_PIPE") {
+    Ok(name) if name.starts_with("io.github.") => (name, gp_client_core::Trust::Service),
     Ok(name) => (name, gp_client_core::Trust::Administrators),
     Err(_) => (pipe_name(), gp_client_core::Trust::SameUser),
   };

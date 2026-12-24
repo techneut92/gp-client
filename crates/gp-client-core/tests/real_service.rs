@@ -1,11 +1,12 @@
-//! Core against a real service in a console, a real adapter and the test gateway of the backend. An administrator
+//! Core against a real service, a real adapter and the test gateway of the backend. An administrator
 //! starts the service, this test runs as a normal user, and nothing of the network outside 198.18.0.0/15 changes:
 //!
 //! `gpservice --console --pipe gp-dev --state <folder>`, and for each gateway `serve --sign-in --to <file>`
 //!
 //! `GP_SERVICE_PIPE=gp-dev GP_SERVICE_GATEWAYS=127.0.0.1:<port>,127.0.0.1:<port>`
 //!
-//! with the second gateway started with `--suite none`.
+//! with the second gateway started with `--suite none`. After `gpservice install --test` the pipe has the name of that
+//! service, and it gets the check of a release build.
 #![cfg(windows)]
 
 #[path = "session_harness.rs"]
@@ -16,7 +17,7 @@ use gp_client_core::protocol::TunnelTransport;
 use harness::{Session, identity, isolated};
 
 #[test]
-#[ignore = "needs a service in a console, see above"]
+#[ignore = "needs a service, see above"]
 fn two_tunnels_of_a_real_service() {
   isolated("two_tunnels_of_a_real_service", None, || async {
     let gateways = std::env::var("GP_SERVICE_GATEWAYS").expect("GP_SERVICE_GATEWAYS names the two gateways");
