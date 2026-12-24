@@ -137,6 +137,7 @@ versions **independently** of the backend (which the GUI updates from
   reads as a sentence now, and the setup screen says "hoofd-PIN" everywhere.
 - **Frisian spelling.** "Ûntskoattelje" and "Út" had lost their accent in five
   texts.
+- **No loose dots beside the ring** that turns while GP Client connects.
 
 ## [2.1.0] - 2026-12-24
 
