@@ -54,8 +54,11 @@ impl MainView {
         .into_any_element();
     }
     let body: Vec<AnyElement> = match kind {
-      0 | 3 => vec![self.identity_card(app, cx), manage_link().into_any_element()],
-      2 | 4 => self.connected_card(conn, cx),
+      0 | 3 => vec![
+        self.identity_card(app, banner.is_some(), cx),
+        manage_link().into_any_element(),
+      ],
+      2 | 4 => self.connected_card(conn, banner.is_some(), cx),
       _ => challenge.into_iter().collect(),
     };
     ScrollArea::new("main", &self.scroll)
@@ -75,7 +78,8 @@ impl MainView {
       .into_any_element()
   }
 
-  fn identity_card(&mut self, app: &AppSnapshot, cx: &mut Context<Self>) -> AnyElement {
+  /// The picker with the rows of the chosen identity; `banner` says that the update banner is above it.
+  fn identity_card(&mut self, app: &AppSnapshot, banner: bool, cx: &mut Context<Self>) -> AnyElement {
     let Some(selected) = self.selected(app).cloned() else {
       return empty_card();
     };
@@ -97,7 +101,9 @@ impl MainView {
       }
     });
     let chips = self.chips(&selected);
-    let tight = COMPACT && chips.len() > 4;
+    // The texts of the compact design leave no space for the banner, a refused script (two lines) or the five
+    // rows of a smart card.
+    let tight = COMPACT && (banner || selected.vpnc_script_rejected || chips.len() > 4);
     card::card()
       .child(card::label(i18n::main_identity()))
       .child(
@@ -107,7 +113,6 @@ impl MainView {
             .placeholder_sub(i18n::main_add_one_to_connect()),
         ),
       )
-      // A smart card makes five rows of them, which the texts of the compact design leave no space for.
       .child(DetailCard::new(chips).tight(tight))
       .into_any_element()
   }
@@ -177,16 +182,16 @@ impl MainView {
   }
 
   /// The tiles and the detail card of a connection (ui-main 7.4) with the session row and the
-  /// Details link (1.18).
-  fn connected_card(&self, conn: &ConnSnapshot, cx: &mut Context<Self>) -> Vec<AnyElement> {
+  /// Details link (1.18). `banner` says that the update banner is above it.
+  fn connected_card(&self, conn: &ConnSnapshot, banner: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
     let info = conn.connected.as_deref();
     let ip = info
       .and_then(|i| i.tunnel.ipv4.as_ref().or(i.tunnel.ipv6.as_ref()))
       .map_or_else(|| DASH.to_owned(), |a| a.address.clone());
     let interface = info.map_or_else(|| DASH.to_owned(), |i| or_dash(&i.tunnel.interface));
     let notices = [self.skipped_notice(info, cx), self.advice_notice(info, cx)];
-    // With both of them the texts of the compact design leave a little too little of the window.
-    let tight = COMPACT && notices.iter().all(Option::is_some);
+    // With two of these and the banner the texts of the compact design leave a little too little of the window.
+    let tight = COMPACT && notices.iter().flatten().count() + usize::from(banner) > 1;
     let gap = |size: f32, less: f32| px(if tight { less } else { size });
     let tiles = div()
       .flex()
@@ -196,11 +201,13 @@ impl MainView {
       .child(card::tile(i18n::main_interface(), interface, TEXT));
     let portal = info.map_or_else(|| DASH.to_owned(), |i| or_dash(&i.portal));
     let gateway = info.map_or_else(|| DASH.to_owned(), gateway_label);
-    let rows = vec![
+    let rows = [
       card::detail_row(DetailRow::new(i18n::main_portal(), portal)),
       card::detail_row(DetailRow::new(i18n::main_gateway(), gateway)),
       self.session_row(info, cx),
     ];
+    // The banner is the highest of the three.
+    let rows = rows.map(|row| row.when(tight && banner, |row| row.py(px(8.))));
     let open = self.act(cx, |this, _, cx| {
       this.store.update(cx, |store, cx| {
         store.ui.main_route = MainRoute::Details;
@@ -215,7 +222,7 @@ impl MainView {
       .collect();
     card.extend([
       tiles.into_any_element(),
-      frame(rows).into_any_element(),
+      frame(rows.into()).into_any_element(),
       div()
         .flex()
         .justify_end()

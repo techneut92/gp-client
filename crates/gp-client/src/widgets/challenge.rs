@@ -288,7 +288,8 @@ impl GatewayRow {
 pub type OnSelect = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
 /// Lower in the compact design, where the line above the list may take two lines, so that the card fits.
-pub const LIST_MAX_HEIGHT: f32 = if COMPACT { 208.0 } else { 246.0 };
+/// It ends within a fourth row, which shows that there is more.
+pub const LIST_MAX_HEIGHT: f32 = if COMPACT { 216.0 } else { 246.0 };
 
 /// `.gw-list`: a radio group; a click or an arrow key chooses a row.
 #[derive(IntoElement)]
@@ -373,7 +374,7 @@ impl RenderOnce for GatewayList {
           .justify_start()
           .gap(px(10.))
           .px(px(12.))
-          .py(px(11.))
+          .py(px(if COMPACT { 9. } else { 11. }))
           .rounded(px(RADIUS_SM))
           .border_1()
           .bg(if chosen { GW_ROW_SELECTED } else { FIELD })
@@ -423,6 +424,7 @@ impl RenderOnce for GatewayList {
 
     div()
       .id(self.id.clone())
+      .debug_selector(|| "gateway-list".into())
       .key_context(rail::ROVING)
       .w_full()
       .mt(px(14.))

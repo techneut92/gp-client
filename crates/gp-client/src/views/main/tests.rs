@@ -13,7 +13,7 @@ use gp_client_core::session::ProxyRefusal;
 use gp_client_core::session::snapshot::{
   AppSnapshot, Challenge, ConnSnapshot, GatewayRow, IdentitySummary, Latency, Phase, SmartCardRef,
 };
-use gp_client_core::system::{BackendGate, InstallOutcome};
+use gp_client_core::system::{BackendGate, InstallOutcome, Release};
 use gpui_kit::{Entity, Modifiers, TestAppContext, TextRun, VisualTestContext, font};
 
 use super::{MainView, PinError, Secret, SetupError};
@@ -22,8 +22,8 @@ use crate::store::headless::{Core, english, real_text, start_with};
 use crate::store::{GatewayChoice, Install, MainRoute};
 use crate::theme::fonts::UI_FAMILY;
 use crate::theme::motion::{RECHECK_RESET, T_RECHECK_ROTATE};
-use crate::theme::text_px;
-use crate::theme::tokens::COMPACT;
+use crate::theme::tokens::{COMPACT, LINE_HEIGHT_TEXT};
+use crate::theme::{text_px, text_size};
 use crate::views::SurfaceView;
 use crate::windows::{self, Surface};
 
@@ -335,29 +335,45 @@ fn in_every_language(test: impl Fn(Locale, &mut TestAppContext)) {
   }
 }
 
-/// What the main window has to scroll for, at the scales of a screen that Windows offers. Every length is
-/// rounded to the pixels of the screen, so the sum differs a little between them.
-fn hidden(vcx: &mut VisualTestContext) -> Vec<f32> {
-  let scales = [1.0, 1.25, 1.5, 2.0];
-  let hidden = scales.map(|scale| {
+/// The scales that Windows offers for a screen, up to 225 %.
+const SCALES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25];
+const NOTHING: [f32; SCALES.len()] = [0.; SCALES.len()];
+
+/// What the main window has to scroll for at each of [`SCALES`]. Every length is rounded to the pixels of
+/// the screen, so the sum differs a little between them.
+fn hidden(vcx: &mut VisualTestContext) -> [f32; SCALES.len()] {
+  SCALES.map(|scale| {
     vcx.simulate_scale_factor_change(scale);
     draw(vcx);
     let view = view(vcx);
     f32::from(view.read_with(vcx, |view, _| view.scroll.max_offset().y))
-  });
-  hidden.to_vec()
+  })
 }
 
+/// With an update to install.
+fn update() -> AppSnapshot {
+  let mut app = unlocked();
+  app.updates.app = Some(Ok(Release {
+    version: "99.0.0".into(),
+    url: String::new(),
+  }));
+  app
+}
+
+/// Two notices, or one and the update banner.
 #[test]
 fn two_notices_leave_the_connection_in_a_window_of_full_height() {
-  in_every_language(|locale, cx| {
-    let both = advises(skipped(Some("no common TLS version")), Some(TunnelEngine::Native));
-    let (_core, mut vcx) = open_in(locale, both, unlocked(), cx);
-    assert_eq!(hidden(&mut vcx), [0.; 4], "{locale:?}: nothing to scroll to");
-  });
+  let one = skipped(Some("no common TLS version"));
+  let both = advises(one.clone(), Some(TunnelEngine::Native));
+  for (case, conn, app) in [("both", both, unlocked()), ("banner", one, update())] {
+    in_every_language(|locale, cx| {
+      let (_core, mut vcx) = open_in(locale, conn.clone(), app.clone(), cx);
+      assert_eq!(hidden(&mut vcx), NOTHING, "{case} {locale:?}: nothing to scroll to");
+    });
+  }
 }
 
-/// The fullest screens before a connection: a card that is not there, a script that is not allowed.
+/// The fullest screens before a connection: a card that is not there, a script that is not allowed, an update.
 #[test]
 fn a_full_identity_fits_in_a_window_of_full_height() {
   let mut card = unlocked();
@@ -369,7 +385,7 @@ fn a_full_identity_fits_in_a_window_of_full_height() {
   });
   let mut script = unlocked();
   script.identities[0].vpnc_script_rejected = true;
-  for app in [&card, &script] {
+  for (case, app) in [("card", &card), ("script", &script), ("update", &update())] {
     in_every_language(|locale, cx| {
       let (_core, mut vcx) = open_in(locale, ConnSnapshot::default(), app.clone(), cx);
       view(&mut vcx).update(&mut vcx, |view, cx| {
@@ -378,7 +394,7 @@ fn a_full_identity_fits_in_a_window_of_full_height() {
         }
         cx.notify();
       });
-      assert_eq!(hidden(&mut vcx), [0.; 4], "{locale:?}: nothing to scroll to");
+      assert_eq!(hidden(&mut vcx), NOTHING, "{case} {locale:?}: nothing to scroll to");
     });
   }
 }
@@ -416,7 +432,10 @@ fn the_explanation_on_a_card_fits_in_the_two_lines_of_the_compact_design() {
         ..challenge(card.clone())
       };
       let (_core, mut vcx) = open_in(locale, conn, unlocked(), cx);
-      let place = vcx.debug_bounds("chal-sub").expect("the card says what it is about");
+      let size = vcx
+        .debug_bounds("chal-sub")
+        .expect("the card says what it is about")
+        .size;
       let text = match card {
         Challenge::Pin { card, .. } => i18n::pin_prompt_device(card),
         _ => i18n::gw_sub(identity),
@@ -428,13 +447,39 @@ fn the_explanation_on_a_card_fits_in_the_two_lines_of_the_compact_design() {
         };
         let shaped = window
           .text_system()
-          .shape_text(text.into(), text_px(11.5), &[run], Some(place.size.width), None);
+          .shape_text(text.into(), text_px(11.5), &[run], Some(size.width), None);
         shaped.expect("the text is shaped")[0].wrap_boundaries().len() + 1
       });
+      let drawn = f32::from(size.height) / (text_size(11.5) * LINE_HEIGHT_TEXT);
       assert!(lines <= 2, "{locale:?}: {lines} lines");
-      assert_eq!(hidden(&mut vcx), [0.; 4], "{locale:?}: nothing to scroll to");
+      assert_eq!(drawn.round(), lines as f32, "{locale:?}: every line is drawn");
+      assert_eq!(hidden(&mut vcx), NOTHING, "{locale:?}: nothing to scroll to");
     });
   }
+}
+
+/// A list that is cut goes on visibly: not between two rows, where it looks complete.
+#[test]
+fn the_fourth_gateway_shows_that_the_list_goes_on() {
+  let gateways = ["ams", "fra", "lon"].map(|name| GatewayRow {
+    gateway: Gateway {
+      name: name.into(),
+      address: format!("{name}.example.com"),
+    },
+    latency: Latency::Pending,
+  });
+  let conn = challenge(Challenge::Gateway {
+    prompt_id: 1,
+    preferred: String::new(),
+    gateways: gateways.to_vec(),
+  });
+  let (_core, mut vcx) = open(conn, unlocked(), &mut real_text());
+  let list = vcx.debug_bounds("gateway-list").expect("the list");
+  let fourth = vcx
+    .debug_bounds("gateway-lon.example.com")
+    .expect("automatic and three gateways");
+  let shown = (list.bottom() - fourth.top()) / fourth.size.height;
+  assert!(shown > 0.4, "{shown} of the fourth row");
 }
 
 /// The hero gives the reason, so the footer does not repeat it.
