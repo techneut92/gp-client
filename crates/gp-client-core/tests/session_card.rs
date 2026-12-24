@@ -140,7 +140,11 @@ fn the_question_remembers_the_certificate_that_was_chosen() {
       cards().take_out("one");
       s.core.connect(NAME);
       let without = asked(&mut s, &["two"]).await;
-      assert_eq!(without, (None, false), "the other card does not get the PIN of this one");
+      assert_eq!(
+        without,
+        (None, false),
+        "the other card does not get the PIN of this one"
+      );
       s.answer(ChallengeAnswer::Cancel);
       s.ended_by_user().await;
       assert!(!log().contains(PIN), "the PIN is in the log");
