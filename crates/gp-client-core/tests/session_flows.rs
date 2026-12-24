@@ -1,4 +1,4 @@
-//! Design 7.4 scenarios 1 to 10, 21 and 22, the tunnel engine option, the proxy, R21 and `vpnc_script_rejected`:
+//! Design 7.4 scenarios 1 to 10, 21 and 22, the rekey policy, the proxy, R21 and `vpnc_script_rejected`:
 //! sign-in flows from connect to disconnect against gp-mock-service and gp-fake-sso.
 
 #[path = "session_harness.rs"]
@@ -10,9 +10,7 @@ use std::time::Duration;
 
 use gp_client_core::Zeroizing;
 use gp_client_core::identity::Identity;
-use gp_client_core::identity::{
-  AUTH_VIEW_BROWSER, AuthMethod, EngineSetting, GatewayModeSetting, LastCert, RekeySetting,
-};
+use gp_client_core::identity::{AUTH_VIEW_BROWSER, AuthMethod, GatewayModeSetting, LastCert, RekeySetting};
 use gp_client_core::protocol::features::{PROXY, TUNNEL_ENGINE};
 use gp_client_core::protocol::{
   DisconnectReason, Extension, FailureKind, FileField, IpPreference, Secret, SignInUse, TunnelEngine,
@@ -22,13 +20,14 @@ use gp_client_core::session::snapshot::{
 };
 use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, ProxyRefusal};
 use gp_client_core::single_instance::{self, Instance};
+use gp_client_core::vault::format;
 use gp_mock_service::fake_sso::SsoRecord;
 use gp_mock_service::{Blackhole, Event};
 use gp_sso::proxy::{ProxyError, ProxyKind};
 use harness::{
-  KEY_FILE, KEY_FILE_B64, NAME, PORTAL, PROXY_PASSWORD, PROXY_USER, Session, Setup, WAIT, applications, config_home,
-  connected_state, desktop_id, dir, emit, expect, http, identity, isolated, isolated_with, password_connect,
-  password_prompt, reply, saml_prompt, session_info, sso_starts, user_disconnect,
+  KEY_FILE, KEY_FILE_B64, NAME, PORTAL, PROXY_PASSWORD, PROXY_USER, Session, Setup, VAULT_PIN, WAIT, applications,
+  config_home, connected_state, desktop_id, dir, emit, expect, http, identity, isolated, isolated_with,
+  password_connect, password_prompt, reply, saml_prompt, session_info, sso_starts, user_disconnect,
 };
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -858,20 +857,19 @@ fn s21_hip() {
 
 /// The mock checks what each connect asks for; the snapshots carry what the backend answers.
 #[test]
-fn tunnel_engine_option() {
-  isolated("tunnel_engine_option", None, || async {
+fn the_rekey_policy_and_the_engine_that_runs() {
+  isolated("the_rekey_policy_and_the_engine_that_runs", None, || async {
     let mut s = Session::start("tunnel-engine.jsonl", &[]).await;
     let reason = Some("no common TLS version");
     let native = Some(TunnelEngine::Native);
-    let engine = |engine: EngineSetting, policy: RekeySetting| {
+    let rekey = |policy: RekeySetting| {
       let mut chosen = identity(AuthMethod::Password);
-      chosen.tunnel_engine = engine.as_str().into();
       chosen.rekey_policy = policy.as_str().into();
       chosen.rekey_minutes = 90;
       chosen
     };
 
-    s.save(engine(EngineSetting::Native, RekeySetting::Minutes)).await;
+    s.save(rekey(RekeySetting::Minutes)).await;
     let connected = s.connect_and_wait().await.connected.unwrap();
     assert_eq!((connected.engine, connected.advised_engine), (native, None));
     let backend = s.core.app().borrow().system.backend.clone().unwrap();
@@ -879,25 +877,25 @@ fn tunnel_engine_option() {
     let report = s.core.diagnostics().await.unwrap();
     assert!(
       report.contains("protocol 5-6, features tunnelEngine, gate ok\nState: connected, engine native, transport esp")
-        && report.contains("\nTunnel options: engine native, rekey every 5400 s\n"),
+        && report.contains("\nTunnel options: rekey every 5400 s\n"),
       "{report}"
     );
     s.disconnect_and_wait().await;
 
-    s.save(engine(EngineSetting::Openconnect, RekeySetting::Gateway)).await;
+    s.save(rekey(RekeySetting::Gateway)).await;
     let connected = s.connect_and_wait().await.connected.unwrap();
     assert_eq!(connected.engine, Some(TunnelEngine::Openconnect));
     assert_eq!(connected.advised_engine, native);
     s.disconnect_and_wait().await;
 
-    let mut auto = engine(EngineSetting::Default, RekeySetting::Default);
+    let mut auto = rekey(RekeySetting::Default);
     auto.set_gateway_mode(GatewayModeSetting::Auto);
     s.save(auto).await;
     let connected = s.connect_and_wait().await.connected.unwrap();
     assert_eq!(connected.skipped[0].unsupported.as_deref(), reason);
     s.disconnect_and_wait().await;
 
-    s.save(engine(EngineSetting::Default, RekeySetting::Lifetime)).await;
+    s.save(rekey(RekeySetting::Lifetime)).await;
     s.core.connect(NAME);
     let unsupported = |r: &DisconnectReason| matches!(r, DisconnectReason::Failed { failure } if failure.unsupported.as_deref() == reason);
     s.ended("an unsupported gateway", unsupported).await;
@@ -1157,103 +1155,65 @@ fn an_identity_with_a_proxy_never_connects_past_it() {
   });
 }
 
-/// A backend without the feature `tunnelEngine` offers no engine to choose, so a stored openconnect stops
-/// nothing here: the backend decides what it does with the proxy.
-#[test]
-fn a_backend_without_an_engine_choice_takes_a_stored_openconnect_with_a_proxy() {
-  isolated(
-    "a_backend_without_an_engine_choice_takes_a_stored_openconnect_with_a_proxy",
-    None,
-    || async {
-      let address = "http://proxy.example.com:3128";
-      let target = json!({"server": PORTAL, "proxy": {"url": address}});
-      let scenario = [
-        json!({"property": "Features", "value": ["proxy"]}).to_string(),
-        expect_request("Probe", json!({"target": target})),
-        password_prompt(),
-        expect_request("Probe", json!({"target": target})),
-        password_prompt(),
-        expect_request(
-          "ConnectAuth",
-          json!({"target": target, "tunnel": {"engine": "openconnect"}}),
-        ),
-        reply(json!(1), 0),
-        emit(1, connected_state(session_info(), "interactive")),
-        user_disconnect(1),
-      ];
-      let mut s = Session::start_text(&scenario.join("\n")).await;
-      let mut stored = proxied(AuthMethod::Password, address, PROXY_USER, PROXY_PASSWORD);
-      stored.tunnel_engine = EngineSetting::Openconnect.as_str().into();
-      s.save(stored.clone()).await;
-      let outcome = s.core.probe(ProbeForm { draft: stored }).await.unwrap();
-      assert!(matches!(outcome, ProbeOutcome::Password { .. }), "{outcome:?}");
-      let connected = s.connect_and_wait().await;
-      assert_eq!((connected.has_proxy, connected.proxy_refused), (true, None));
-      s.disconnect_and_wait().await;
-      s.finish().await;
-    },
-  );
+/// Loads the vault with openconnect chosen for its only identity, as 2.1.0 stored it.
+async fn choose_openconnect(s: &Session) {
+  let path = config_home().join("gp-client/identities.enc");
+  let file = std::fs::read(&path).unwrap();
+  let salt = format::salt_of(&file).unwrap();
+  let key = format::derive_key(VAULT_PIN, &salt);
+  let mut stored: Value = serde_json::from_slice(&format::open(&key, &file).unwrap()).unwrap();
+  stored[0]["tunnel_engine"] = json!("openconnect");
+  let text = serde_json::to_vec(&stored).unwrap();
+  std::fs::write(&path, format::seal(&key, &salt, &text)).unwrap();
+  let unlocked = s.core.unlock(Zeroizing::new(VAULT_PIN.into())).await.unwrap();
+  assert_eq!(unlocked, Ok(()));
 }
 
-/// Nothing is sent and no PIN is asked for. The backend's own lack goes first: a backend without the
-/// feature offers no engine to choose. An identity that leaves the engine to the backend connects.
+/// Which engine runs is up to the backend, with a proxy and without one: the openconnect that 2.1.0 stored
+/// stops nothing, is not sent and stays in the vault.
 #[test]
-fn an_identity_with_a_proxy_never_connects_on_openconnect() {
+fn an_identity_that_chose_openconnect_leaves_the_engine_to_the_backend() {
   isolated(
-    "an_identity_with_a_proxy_never_connects_on_openconnect",
+    "an_identity_that_chose_openconnect_leaves_the_engine_to_the_backend",
     None,
     || async {
       let address = "http://proxy.example.com:3128";
-      let target = json!({"server": PORTAL, "proxy": {"url": address}});
+      let attempt = |id: u64, proxy: Value| {
+        let target = json!({"server": PORTAL, "proxy": proxy});
+        [
+          expect_request("Probe", json!({"target": target})),
+          password_prompt(),
+          expect_request("Probe", json!({"target": target})),
+          password_prompt(),
+          expect_request("ConnectAuth", json!({"target": target, "tunnel": {"engine": null}})),
+          reply(json!(id), 0),
+          emit(id, connected_state(session_info(), "interactive")),
+          user_disconnect(id),
+        ]
+        .join("\n")
+      };
       let scenario = [
         json!({"property": "Features", "value": ["tunnelEngine", "proxy"]}).to_string(),
-        expect_request("Probe", json!({"target": target})),
-        password_prompt(),
-        expect_request("ConnectAuth", json!({"target": target, "tunnel": {"engine": null}})),
-        reply(json!(1), 0),
-        emit(1, connected_state(session_info(), "interactive")),
-        user_disconnect(1),
-        json!({"property": "Features", "value": []}).to_string(),
+        attempt(1, json!({"url": address})),
+        attempt(2, Value::Null),
       ];
       let mut s = Session::start_text(&scenario.join("\n")).await;
-      let on = |engine: EngineSetting, method: AuthMethod| {
-        let mut identity = proxied(method, address, PROXY_USER, PROXY_PASSWORD);
-        identity.tunnel_engine = engine.as_str().into();
-        identity
-      };
-      let mut count = 0;
-      for method in [AuthMethod::Password, AuthMethod::Saml, AuthMethod::SmartCard] {
-        let identity = on(EngineSetting::Openconnect, method);
-        s.save(identity.clone()).await;
-        s.core.connect(NAME);
-        count += 1;
-        proxy_refused(&mut s, ProxyRefusal::Engine, count).await;
-        let outcome = s.core.probe(ProbeForm { draft: identity }).await.unwrap();
-        assert_eq!(outcome, ProbeOutcome::ProxyRefused(ProxyRefusal::Engine));
+      s.save(proxied(AuthMethod::Password, address, PROXY_USER, PROXY_PASSWORD))
+        .await;
+      choose_openconnect(&s).await;
+      for has_proxy in [true, false] {
+        if !has_proxy {
+          s.save(identity(AuthMethod::Password)).await;
+        }
+        let stored = s.stored().await;
+        assert_eq!(stored.rest["tunnel_engine"], "openconnect");
+        assert_eq!(stored.has_proxy(), has_proxy);
+        let outcome = s.core.probe(ProbeForm { draft: stored }).await.unwrap();
+        assert!(matches!(outcome, ProbeOutcome::Password { .. }), "{outcome:?}");
+        let connected = s.connect_and_wait().await;
+        assert_eq!((connected.has_proxy, connected.proxy_refused), (has_proxy, None));
+        s.disconnect_and_wait().await;
       }
-      assert!(s.calls("Probe").is_empty() && s.calls("ConnectAuth").is_empty());
-      assert!(s.seen().iter().all(|c| c.challenge.is_none()));
-      let report = s.core.diagnostics().await.unwrap();
-      assert!(
-        report.contains("\nLast failure: proxy not supported by openconnect\n"),
-        "{report}"
-      );
-
-      s.save(on(EngineSetting::Default, AuthMethod::Password)).await;
-      s.connect_and_wait().await;
-      s.disconnect_and_wait().await;
-
-      let replaced = s.mock().wait_for(WAIT, |r| r.event == Event::Finished).await;
-      assert!(replaced.is_some(), "the backend kept its features");
-      let identity = on(EngineSetting::Openconnect, AuthMethod::Password);
-      s.save(identity.clone()).await;
-      s.core.connect(NAME);
-      s.until("a backend without the feature", |c| {
-        c.phase == Phase::Idle && c.proxy_refused == Some(ProxyRefusal::Backend)
-      })
-      .await;
-      let outcome = s.core.probe(ProbeForm { draft: identity }).await.unwrap();
-      assert_eq!(outcome, ProbeOutcome::ProxyRefused(ProxyRefusal::Backend));
       s.finish().await;
     },
   );

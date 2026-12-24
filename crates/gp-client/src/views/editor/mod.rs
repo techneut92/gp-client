@@ -21,8 +21,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gp_client_core::Zeroizing;
-use gp_client_core::identity::{AuthMethod, EngineSetting, GatewayModeSetting, Identity, NumericField, RekeySetting};
-use gp_client_core::protocol::{IpPreference, TunnelEngine};
+use gp_client_core::identity::{AuthMethod, GatewayModeSetting, Identity, NumericField, RekeySetting};
+use gp_client_core::protocol::IpPreference;
 use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::{
   AnyView, App, AppContext as _, Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Point, Render,
@@ -213,7 +213,6 @@ enum Pick {
   Sso,
   GatewayMode,
   GatewayIp,
-  Engine,
   Rekey,
   Os,
 }
@@ -233,14 +232,13 @@ const GATEWAY_IPS: [(IpPreference, &str); 3] = [
 ];
 
 impl Pick {
-  const ALL: [Pick; 9] = [
+  const ALL: [Pick; 8] = [
     Pick::Method,
     Pick::Module,
     Pick::Cert,
     Pick::Sso,
     Pick::GatewayMode,
     Pick::GatewayIp,
-    Pick::Engine,
     Pick::Rekey,
     Pick::Os,
   ];
@@ -318,22 +316,11 @@ impl Pick {
           Choice::new(value, label)
         })
         .collect(),
-      Pick::Engine => EngineSetting::ALL
-        .into_iter()
-        .map(|engine| {
-          let label = match engine {
-            EngineSetting::Default => i18n::settings_engine_default(),
-            EngineSetting::Native => i18n::engine(TunnelEngine::Native),
-            EngineSetting::Openconnect => i18n::engine(TunnelEngine::Openconnect),
-          };
-          Choice::new(engine.as_str(), label)
-        })
-        .collect(),
       Pick::Rekey => RekeySetting::ALL
         .into_iter()
         .map(|policy| {
           let label = match policy {
-            RekeySetting::Default => i18n::settings_engine_default(),
+            RekeySetting::Default => i18n::settings_rekey_default(),
             RekeySetting::Gateway => i18n::settings_rekey_gateway(),
             RekeySetting::Lifetime => i18n::settings_rekey_lifetime(),
             RekeySetting::Minutes => i18n::settings_rekey_minutes(),
@@ -357,7 +344,6 @@ impl Pick {
         let preference = draft.gateway_ip();
         GATEWAY_IPS.into_iter().find(|(p, _)| *p == preference)?.1.to_owned()
       }
-      Pick::Engine => draft.tunnel_engine().as_str().to_owned(),
       Pick::Rekey => draft.rekey_policy().as_str().to_owned(),
       Pick::Os => draft.os.clone(),
     })
@@ -702,11 +688,6 @@ impl Editor {
           d.set_gateway_ip(preference);
         }
       }),
-      Pick::Engine => self.update_draft(cx, |editor| {
-        if let Some(d) = editor.draft.as_mut() {
-          d.tunnel_engine = value;
-        }
-      }),
       Pick::Rekey => self.update_draft(cx, |editor| {
         if let Some(d) = editor.draft.as_mut() {
           d.rekey_policy = value;
@@ -808,7 +789,7 @@ impl Render for Editor {
     let store = self.store.read(cx);
     let frame = panes::Frame::of(
       &store.ui.editor,
-      form::takes_engine(&store.app),
+      form::takes_rekey(&store.app),
       form::takes_proxy(&store.app),
     );
     div()

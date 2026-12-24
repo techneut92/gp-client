@@ -185,8 +185,7 @@ pub struct IdentitySummary {
   pub cert_file_name: Option<String>,
   pub smart_card: Option<SmartCardRef>,
   pub vpnc_script_rejected: bool,
-  /// The choices of [`crate::identity::Identity::tunnel_options`], for diagnostics.
-  pub tunnel_engine: Option<protocol::TunnelEngine>,
+  /// The rekey policy of [`crate::identity::Identity::tunnel_options`], for diagnostics.
   pub tunnel_rekey: Option<protocol::TunnelRekey>,
   /// The kind of proxy, for diagnostics.
   pub proxy: Result<Option<ProxyKind>, ProxyError>,

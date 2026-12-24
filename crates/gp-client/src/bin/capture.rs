@@ -420,7 +420,6 @@ mod fixtures {
       cert_file_name: None,
       smart_card: None,
       vpnc_script_rejected: false,
-      tunnel_engine: None,
       tunnel_rekey: None,
       proxy: Ok(None),
     }
@@ -638,10 +637,9 @@ mod fixtures {
           },
         })
       },
-      "proxy-backend" | "proxy-engine" | "proxy-stored" => {
+      "proxy-backend" | "proxy-stored" => {
         let refusal = match name {
           "proxy-backend" => ProxyRefusal::Backend,
-          "proxy-engine" => ProxyRefusal::Engine,
           _ => ProxyRefusal::Stored(ProxyError::Address),
         };
         ConnSnapshot {

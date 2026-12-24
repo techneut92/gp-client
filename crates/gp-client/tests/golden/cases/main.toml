@@ -478,19 +478,13 @@ ui = "details"
 rect = [18, 360, 424, 347]
 reason = "the details list scrolls; in nl and fy its last rows continue below the fold"
 
-# An identity with a proxy that does not connect past it: the backend does not take a proxy, the identity
-# asks for openconnect, or the stored proxy cannot be used.
+# An identity with a proxy that does not connect past it: the backend does not take a proxy, or the stored
+# proxy cannot be used.
 
 [[case]]
 name = "proxy-backend"
 window = "main"
 conn = "proxy-backend"
-app = "reshoot"
-
-[[case]]
-name = "proxy-engine"
-window = "main"
-conn = "proxy-engine"
 app = "reshoot"
 
 [[case]]
