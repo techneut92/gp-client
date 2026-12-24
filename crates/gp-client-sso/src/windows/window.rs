@@ -186,7 +186,8 @@ fn restore(manager: &ICoreWebView2CookieManager, cookies: &[SessionCookie]) {
   note!("{restored} session cookies restored");
 }
 
-/// Removes what the sites at `origins` keep, and the cache of all sites.
+/// Removes what the sites at `origins` keep, and the cache and the history of all sites. The history has whole addresses,
+/// with what a sign-in put in them.
 fn forget(web: &ICoreWebView2, origins: &[String]) -> Result<()> {
   let hosts: Vec<String> = origins.iter().filter_map(|origin| uri::host(origin)).collect();
   if hosts.is_empty() {
@@ -225,12 +226,15 @@ fn forget(web: &ICoreWebView2, origins: &[String]) -> Result<()> {
     })??;
   }
   let profile: ICoreWebView2Profile2 = com!(web.Profile())?.cast()?;
+  let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(
+    COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY.0,
+  );
   web::wait(FORGET_BOUND, |done| {
     let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
       done(result);
       Ok(())
     }));
-    com!(profile.ClearBrowsingData(COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE, &handler))
+    com!(profile.ClearBrowsingData(kinds, &handler))
   })??;
   note!("forgot the website data of {}", hosts.join(", "));
   Ok(())
@@ -346,7 +350,12 @@ impl Flow {
       NavigationStartingEventHandler,
       |flow, args| {
         let target = com!(text(|out| args.Uri(out)));
-        com!(args.SetCancel(flow.route(&target, false)))
+        let refused = flow.route(&target, false);
+        if !refused {
+          // The site in a frame can keep a sign-in too, and Forget sign-in has to know it.
+          flow.machine.borrow_mut().record(uri::origin(&target));
+        }
+        com!(args.SetCancel(refused))
       }
     );
     on!(

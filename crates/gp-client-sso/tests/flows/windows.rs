@@ -2,6 +2,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, UdpSocket};
+use std::path::PathBuf;
 use std::process::Command;
 
 use super::support::process::{browser_processes, gone, kill};
@@ -322,6 +323,104 @@ fn no_packet_of_a_page_goes_past_the_proxy() {
     let sent = packets(&through(&proxy, None, BY_NAME, &desktop.dir("proxy")));
     assert_eq!(sent, 0, "{kind:?}");
   }
+}
+
+/// The files of WebView2 in `data` that hold `text`. It writes some of them only at its end, which a dropped `Helper` cuts
+/// off.
+fn holders(data: &Path, text: &str) -> Vec<PathBuf> {
+  let folder = data.join("EBWebView");
+  wait_for("WebView2 to end", LONG, || !folder.join("lockfile").exists());
+  let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+  let mut found = Vec::new();
+  let mut folders = vec![folder];
+  while let Some(folder) = folders.pop() {
+    for entry in std::fs::read_dir(folder).unwrap() {
+      let path = entry.unwrap().path();
+      if path.is_dir() {
+        folders.push(path);
+        continue;
+      }
+      let held = std::fs::read(&path).unwrap();
+      if [text.as_bytes(), &wide]
+        .iter()
+        .any(|text| held.windows(text.len()).any(|part| part == *text))
+      {
+        found.push(path);
+      }
+    }
+  }
+  found
+}
+
+/// The addresses of a sign-in hold its request, and codes of the identity provider.
+#[test]
+fn a_forgotten_sign_in_leaves_no_address() {
+  let _gui = gui();
+  let desktop = Desktop::new(ANY);
+  let data = desktop.dir("data");
+  let server = Server::http(LOCAL, |req| match req.path.as_str() {
+    "/saml?SAMLRequest=marker-of-the-first" => {
+      page("<script>location.href = '/next?code=marker-of-the-first'</script>")
+    }
+    "/next?code=marker-of-the-first" => page("<script>setTimeout(() => location.href = '/done', 500)</script>"),
+    _ => Response::redirect(callback()),
+  });
+  let first = request(
+    SamlMethod::Redirect,
+    server.url("/saml?SAMLRequest=marker-of-the-first"),
+    &data,
+  );
+  let mut helper = Helper::start(&desktop, &first);
+  success(&helper.wait(LONG), CompletionSource::Callback);
+  let held = holders(&data, "marker-of-the-first");
+  assert!(held.iter().any(|file| file.ends_with("History")), "{held:?}");
+  let mut forget = request(SamlMethod::Redirect, server.url("/again"), &data);
+  forget.forget_origins = vec![server.origin()];
+  let mut helper = Helper::start(&desktop, &forget);
+  success(&helper.wait(LONG), CompletionSource::Callback);
+  assert_eq!(holders(&data, "marker-of-the-first"), Vec::<PathBuf>::new());
+}
+
+/// An identity provider can keep its session at a host that only ever shows in a frame of its page.
+#[test]
+fn a_forgotten_sign_in_takes_the_cookies_of_its_frames_with_it() {
+  let _gui = gui();
+  let desktop = Desktop::new(ANY);
+  let data = desktop.dir("data");
+  let server = Server::http(LOCAL, |req| {
+    let port = req.header("host").unwrap().split_once(':').unwrap().1;
+    match req.route() {
+      "/saml" => page(&format!(
+        "<iframe src=\"http://login.idp.localhost:{port}/frame\"></iframe>\
+         <script>setTimeout(() => location.href = '/done', 1500)</script>"
+      )),
+      "/frame" => page("").header("set-cookie", format!("idp_session=1; {LASTING}")),
+      "/done" => Response::redirect(callback()),
+      _ => Response::not_found(),
+    }
+  });
+  let url = server.url("/saml").replace("127.0.0.1", "www.idp.localhost");
+  let run = |forget: Vec<String>| {
+    let mut request = request(SamlMethod::Redirect, url.clone(), &data);
+    request.forget_origins = forget;
+    let origins = success(
+      &Helper::start(&desktop, &request).wait(LONG),
+      CompletionSource::Callback,
+    );
+    let frames: Vec<bool> = server
+      .requests()
+      .iter()
+      .filter(|request| request.route() == "/frame")
+      .map(|request| request.cookie("idp_session").is_some())
+      .collect();
+    (origins, frames)
+  };
+  let (origins, frames) = run(Vec::new());
+  assert_eq!(frames, [false]);
+  let (_, frames) = run(Vec::new());
+  assert_eq!(frames, [false, true], "the frame did not keep its session");
+  let (_, frames) = run(origins);
+  assert_eq!(frames, [false, true, false]);
 }
 
 /// WebView2 would answer these with the account of Windows, before it asks anybody. Only a proxy asks for them here: when a
