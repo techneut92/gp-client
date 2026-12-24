@@ -362,16 +362,19 @@ impl JobCtx {
           .as_ref()
           .is_some_and(|stored| !certs.iter().any(|c| c.uri() == *stored))
     };
-    let show = |certs: &[CertInfo]| {
-      let missing = missing(certs);
-      let stored = stored.as_deref().filter(|_| !missing);
-      Challenge::Pin {
-        card: card.clone(),
-        module: module.clone(),
-        certs: certs.to_vec(),
-        preselect: preselect(stored, identity.last_cert.as_ref(), certs),
-        missing,
-      }
+    let last = identity.last_cert.as_ref();
+    let show = |certs: &[CertInfo]| Challenge::Pin {
+      card: card.clone(),
+      module: module.clone(),
+      certs: certs.to_vec(),
+      preselect: if cfg!(windows) {
+        let last = last.map(|l| pkcs11::cert_uri(&l.manufacturer, &l.id));
+        let listed: Vec<_> = certs.iter().map(CertInfo::uri).collect();
+        preselect_present([stored.clone(), last], &listed)
+      } else {
+        preselect(stored.as_deref(), last, certs)
+      },
+      missing: missing(certs),
     };
     // Windows answers soon, and an empty list says what to do.
     let mut shown = cfg!(unix);
@@ -871,6 +874,17 @@ fn preselect(stored: Option<&str>, last: Option<&LastCert>, certs: &[CertInfo]) 
     .or_else(|| certs.first().map(CertInfo::uri))
 }
 
+/// The same on Windows, which lists only the certificates whose card is there. `before` are the stored certificate and
+/// the last pick. While the card of the first of them is out nothing is chosen: another card would get its PIN. One of
+/// Linux does not count, since Windows never lists it.
+fn preselect_present(before: [Option<String>; 2], listed: &[String]) -> Option<String> {
+  let before = before.into_iter().flatten().find(|uri| !uri.starts_with("pkcs11:"));
+  match before {
+    Some(before) => Some(before).filter(|uri| listed.contains(uri)),
+    None => listed.first().cloned(),
+  }
+}
+
 fn last_cert(uri: &str, certs: &[CertInfo]) -> LastCert {
   certs.iter().find(|c| c.uri() == uri).map_or_else(
     || LastCert {
@@ -934,6 +948,33 @@ mod tests {
     };
     assert_eq!(preselect(None, Some(&gone), &certs), Some(certs[0].uri()));
     assert_eq!(preselect(None, None, &[]), None);
+  }
+
+  #[test]
+  fn on_windows_no_other_certificate_takes_the_place_of_one_whose_card_is_out() {
+    let linux = "pkcs11:manufacturer=piv_II;id=%01;type=cert";
+    for (stored, last, listed, chosen) in [
+      ("one", "", ["other", "one"].as_slice(), "one"),
+      ("one", "", &["other"], ""),
+      ("one", "other", &["other"], ""),
+      ("one", "", &[], ""),
+      ("", "one", &["other", "one"], "one"),
+      ("", "one", &["other"], ""),
+      (linux, "", &["other", "one"], "other"),
+      (linux, linux, &["other", "one"], "other"),
+      (linux, "one", &["other", "one"], "one"),
+      (linux, "one", &["other"], ""),
+      ("", "", &["other", "one"], "other"),
+      ("", "", &[], ""),
+    ] {
+      let some = |uri: &str| (!uri.is_empty()).then(|| uri.to_owned());
+      let listed: Vec<_> = listed.iter().map(|&uri| uri.to_owned()).collect();
+      assert_eq!(
+        preselect_present([some(stored), some(last)], &listed),
+        some(chosen),
+        "stored: {stored:?}, last: {last:?}, listed: {listed:?}"
+      );
+    }
   }
 
   #[test]

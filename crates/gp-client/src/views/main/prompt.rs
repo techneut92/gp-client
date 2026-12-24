@@ -38,9 +38,12 @@ impl MainView {
         card,
         module,
         certs,
-        preselect,
         missing,
-      } => self.pin_card(card, module, certs, preselect.as_deref(), *missing, cx),
+        ..
+      } => {
+        let chosen = self.store.read(cx).ui.prompt.chosen_cert(conn.challenge.as_ref());
+        self.pin_card(card, module, certs, chosen.as_deref(), *missing, cx)
+      }
       Challenge::Mfa { message, .. } => self.mfa_card(message, cx),
       Challenge::Gateway {
         prompt_id,
@@ -54,22 +57,12 @@ impl MainView {
     Some(card)
   }
 
-  /// The certificate the PIN answer carries: the user's pick, else the prompt's, else the first.
-  fn chosen_cert(&self, certs: &[CertInfo], preselect: Option<&str>, cx: &Context<Self>) -> Option<String> {
-    let picked = self.store.read(cx).ui.prompt.certificate.clone();
-    let listed = |uri: &str| certs.iter().any(|c| c.uri() == uri);
-    picked
-      .filter(|uri| listed(uri))
-      .or_else(|| preselect.filter(|uri| listed(uri)).map(str::to_owned))
-      .or_else(|| certs.first().map(CertInfo::uri))
-  }
-
   fn pin_card(
     &mut self,
     card: &str,
     module: &str,
     certs: &[CertInfo],
-    preselect: Option<&str>,
+    chosen: Option<&str>,
     missing: bool,
     cx: &mut Context<Self>,
   ) -> AnyElement {
@@ -81,13 +74,12 @@ impl MainView {
           .icon(Icon::SmartCard)
       })
       .collect();
-    let chosen = self.chosen_cert(certs, preselect, cx);
     self.certificate.update(cx, |state, cx| {
       if state.choices() != choices.as_slice() {
         state.set_choices(choices, cx);
       }
-      if state.selected_value().as_deref() != chosen.as_deref() {
-        state.select(chosen.as_deref(), cx);
+      if state.selected_value().as_deref() != chosen {
+        state.select(chosen, cx);
       }
     });
     let sub = if cfg!(windows) && certs.is_empty() {
@@ -104,7 +96,9 @@ impl MainView {
       _ => i18n::pin_card_generic().to_owned(),
     };
     let module = module.rsplit('/').next().unwrap_or_default();
-    let module = if cfg!(windows) {
+    let module = if !certs.is_empty() {
+      i18n::common_select()
+    } else if cfg!(windows) {
       i18n::manager_no_certs()
     } else if module.is_empty() {
       i18n::pin_card_token()
@@ -137,7 +131,7 @@ impl MainView {
         div().mt(px(16.)).child(
           Button::new("pin-unlock", Kind::Challenge)
             .label(i18n::pin_unlock())
-            .disabled(empty || unchosen(certs, chosen.as_deref()))
+            .disabled(empty || unchosen(certs, chosen))
             .on_click(move |window, cx| submit(window, cx)),
         ),
       )
@@ -145,12 +139,15 @@ impl MainView {
   }
 
   pub(super) fn submit_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    let Some(Challenge::Pin { certs, preselect, .. }) = self.store.read(cx).conn.challenge.clone() else {
+    let store = self.store.read(cx);
+    let challenge = store.conn.challenge.as_ref();
+    let Some(Challenge::Pin { certs, .. }) = challenge else {
       return;
     };
-    let chosen = self.chosen_cert(&certs, preselect.as_deref(), cx);
+    let chosen = store.ui.prompt.chosen_cert(challenge);
+    let unchosen = unchosen(certs, chosen.as_deref());
     let pin = self.secret(Secret::Pin, cx);
-    if unchosen(&certs, chosen.as_deref()) {
+    if unchosen {
       self.local.pin_error = Some(PinError::PickCert);
     } else if pin.is_empty() {
       self.local.pin_error = Some(PinError::Enter);

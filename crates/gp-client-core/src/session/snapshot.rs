@@ -85,6 +85,7 @@ pub enum Challenge {
     card: String,
     module: String,
     certs: Vec<CertInfo>,
+    /// Nothing is chosen without one. One that is not in the list stands for the first of the list.
     preselect: Option<String>,
     /// The certificate of the identity is not in the list, and that is why this is asked. Only on Windows.
     missing: bool,

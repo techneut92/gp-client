@@ -424,8 +424,8 @@ fn the_explanation_on_a_card_fits_in_the_two_lines_of_the_compact_design() {
   let pin = Challenge::Pin {
     card: "YubiKey 5".into(),
     module: String::new(),
+    preselect: usual_certs().first().map(CertInfo::uri),
     certs: usual_certs(),
-    preselect: None,
     missing: false,
   };
   let gateway = Challenge::Gateway {
@@ -698,8 +698,8 @@ fn the_pin_card_asks_for_a_pin_before_it_answers(cx: &mut TestAppContext) {
   let pin = challenge(Challenge::Pin {
     card: "piv_II".into(),
     module: "/usr/lib64/opensc-pkcs11.so".into(),
+    preselect: usual_certs().first().map(CertInfo::uri),
     certs: usual_certs(),
-    preselect: None,
     missing: false,
   });
   let (mut core, mut vcx) = open(pin, unlocked(), cx);
@@ -713,6 +713,37 @@ fn the_pin_card_asks_for_a_pin_before_it_answers(cx: &mut TestAppContext) {
   let error = view(&mut vcx).read_with(&vcx, |view, _| view.local.pin_error);
   assert_eq!(error, None, "typing cleared the error");
   assert_eq!(text(&mut vcx, Secret::Pin), (String::new(), String::new()));
+}
+
+#[gpui_kit::test]
+fn a_pin_does_not_go_to_a_certificate_that_nobody_chose(cx: &mut TestAppContext) {
+  let pin = |ids: &[&str], preselect: Option<&str>| {
+    challenge(Challenge::Pin {
+      card: String::new(),
+      module: String::new(),
+      certs: ids.iter().map(|id| windows_cert(id)).collect(),
+      preselect: preselect.map(|id| windows_cert(id).uri()),
+      missing: preselect.is_none(),
+    })
+  };
+  let (mut core, mut vcx) = open(pin(&["one", "other"], Some("one")), unlocked(), cx);
+  sent(&mut core.sent);
+  click(&mut vcx, "pin-field");
+  vcx.simulate_input("1234");
+  core.conn.send_replace(pin(&["other"], None));
+  draw(&mut vcx);
+  let nothing = (String::new(), String::new());
+  assert_eq!(text(&mut vcx, Secret::Pin), nothing, "the card of this PIN is out");
+  type_and_enter(&mut vcx, "pin-field", "1234");
+  let error = view(&mut vcx).read_with(&vcx, |view, _| view.local.pin_error);
+  assert_eq!(error, Some(PinError::PickCert));
+  click(&mut vcx, "button-pin-unlock");
+  assert!(sent(&mut core.sent).is_empty(), "the other card gets no PIN");
+
+  click(&mut vcx, "dropdown-pin-cert");
+  click(&mut vcx, "pin-cert-option-0");
+  click(&mut vcx, "button-pin-unlock");
+  assert_eq!(sent(&mut core.sent), ["answer"], "the user chose it");
 }
 
 #[cfg(windows)]

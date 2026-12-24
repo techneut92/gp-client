@@ -387,16 +387,19 @@ fn main_conn(name: &str) -> Result<ConnSnapshot> {
       preselect: None,
       missing: false,
     }),
-    "pin-certs" => busy(Challenge::Pin {
-      card: on_linux("piv_II"),
-      module: on_linux("/usr/lib64/opensc-pkcs11.so"),
-      certs: vec![
+    "pin-certs" => {
+      let certs = vec![
         cert("01", "PIV Authentication", "2027-06-30"),
         cert("03", "Key Management", "2027-06-30"),
-      ],
-      preselect: None,
-      missing: false,
-    }),
+      ];
+      busy(Challenge::Pin {
+        card: on_linux("piv_II"),
+        module: on_linux("/usr/lib64/opensc-pkcs11.so"),
+        preselect: Some(certs[0].uri()),
+        certs,
+        missing: false,
+      })
+    }
     "mfa" => busy(Challenge::Mfa {
       prompt_id: 1,
       message: "Enter the code from your authenticator app".into(),

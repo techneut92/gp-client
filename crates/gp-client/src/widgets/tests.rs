@@ -505,7 +505,13 @@ fn a_scroll_in_the_list_keeps_the_menu_open_and_any_other_scroll_closes_it(cx: &
 #[gpui_kit::test]
 fn the_certificate_picker_opens_only_with_a_choice_to_make(cx: &mut TestAppContext) {
   let one = vec![Choice::new("piv", "PIV Authentication")];
-  let (host, mut vcx) = dropdown_at(cx, 400., 20., Look::Certificate, one, Some("piv"));
+  let (host, mut vcx) = dropdown_at(cx, 400., 20., Look::Certificate, one.clone(), Some("piv"));
+  click(&mut vcx, "dropdown-pick");
+  assert!(!open(&host, &mut vcx));
+  let (host, mut vcx) = dropdown_at(cx, 400., 20., Look::Certificate, one, None);
+  click(&mut vcx, "dropdown-pick");
+  assert!(open(&host, &mut vcx), "nothing is chosen yet");
+  let (host, mut vcx) = dropdown_at(cx, 400., 20., Look::Certificate, Vec::new(), None);
   click(&mut vcx, "dropdown-pick");
   assert!(!open(&host, &mut vcx));
 
