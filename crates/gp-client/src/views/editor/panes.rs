@@ -31,7 +31,7 @@ use crate::windows::{self, Surface};
 /// Where "Learn more" under the DNS domains leads (ui-manager 9.1).
 const SCOPED_DNS_DOC: &str = "https://github.com/techneut92/gp-client/blob/main/docs/scoped-dns.md#google-chrome-disable-the-built-in-async-dns-resolver";
 /// The VPNC script field's placeholder, a path rather than a message.
-const VPNC_SCRIPT_PLACEHOLDER: &str = "/usr/libexec/openconnect/vpnc-script";
+const VPNC_SCRIPT_PLACEHOLDER: &str = "/usr/libexec/gpclient/vpnc-script";
 const PROXY_PLACEHOLDER: &str = "http://host:port";
 
 /// One render's copy of the editor state.
