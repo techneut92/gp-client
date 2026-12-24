@@ -3,7 +3,7 @@
 
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::protocol::{
-  ConnectedInfo, DisconnectReason, Extension, FailureKind, SkipReason, SkippedGateway, TunnelAddress,
+  ConnectedInfo, DisconnectReason, Extension, Failure, FailureKind, SkipReason, SkippedGateway, TunnelAddress,
   TunnelConfiguration, TunnelStatistics, TunnelTransport,
 };
 use gp_client_core::session::snapshot::{AppSnapshot, ConnSnapshot, IdentitySummary, Phase};
@@ -387,8 +387,8 @@ impl MainView {
       .children(action)
   }
 
-  /// The log line: the step while connecting, the failure's detail unless it only repeats the hero (a
-  /// refused proxy), the gateway's message when it ended the session, the card-removed notice (1.18, Q5).
+  /// The log line: the step while connecting, the failure's detail without what the hero says already, the
+  /// gateway's message when it ended the session, the card-removed notice (1.18, Q5).
   pub(super) fn footer_log(&self, conn: &ConnSnapshot) -> (SharedString, bool) {
     if self.local.no_identity {
       return (i18n::main_add_identity_first().into(), true);
@@ -396,11 +396,8 @@ impl MainView {
     match (conn.kind(), &conn.ended) {
       (3, _) if conn.proxy_refused.is_some() => (SharedString::default(), false),
       (1, _) => (conn.step.as_ref().map(i18n::progress).unwrap_or_default(), false),
-      (3, Some(DisconnectReason::Failed { failure })) => (failure.detail.clone().into(), true),
-      (3, Some(DisconnectReason::Dropped { failure, .. })) => (
-        failure.as_ref().map(|f| f.detail.clone()).unwrap_or_default().into(),
-        true,
-      ),
+      (3, Some(DisconnectReason::Failed { failure })) => (detail(failure), true),
+      (3, Some(DisconnectReason::Dropped { failure, .. })) => (failure.as_ref().map(detail).unwrap_or_default(), true),
       (0, Some(DisconnectReason::SessionEnded { message })) => (
         message.as_deref().map(str::trim).unwrap_or_default().to_owned().into(),
         false,
@@ -424,6 +421,17 @@ impl MainView {
       None => self.local.no_identity = true,
     }
     cx.notify();
+  }
+}
+
+/// The detail of a failure. For a gateway the engine cannot serve, only what comes after the reason: the hero
+/// gives that one.
+fn detail(failure: &Failure) -> SharedString {
+  let reason = failure.unsupported.as_deref().filter(|reason| !reason.is_empty());
+  let after = reason.and_then(|reason| failure.detail.split_once(reason));
+  match after.map(|(_, after)| after.trim_start_matches(['.', ' '])) {
+    Some(advice) if !advice.is_empty() => advice.to_owned().into(),
+    _ => failure.detail.clone().into(),
   }
 }
 

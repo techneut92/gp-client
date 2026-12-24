@@ -256,15 +256,15 @@ fn a_gateway_the_engine_cannot_serve_is_noticed_once_per_connection(cx: &mut Tes
   assert!(vcx.debug_bounds(NOTICE).is_some());
 }
 
-/// Also for a gateway the engine cannot serve: only the detail says what to do about it.
+/// For a gateway the engine cannot serve the hero gives the reason, and the footer what to do about it.
 #[gpui_kit::test]
 fn the_footer_gives_the_detail_of_a_failure(cx: &mut TestAppContext) {
   let (_core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
   let view = view(&mut vcx);
-  let log = |unsupported: Option<&str>, dropped: bool| {
+  let log = |detail: &str, unsupported: Option<&str>, dropped: bool| {
     let failure = Failure {
       kind: FailureKind::TunnelFailed,
-      detail: "the detail".into(),
+      detail: detail.into(),
       server: None,
       unsupported: unsupported.map(str::to_owned),
     };
@@ -282,10 +282,27 @@ fn the_footer_gives_the_detail_of_a_failure(cx: &mut TestAppContext) {
     };
     view.read_with(&vcx, |view, _| view.footer_log(&conn))
   };
+  let reason = Some("no TLS 1.2");
+  let cases = [
+    ("the detail", None, "the detail"),
+    (
+      "It cannot serve it: no TLS 1.2. Report it",
+      None,
+      "It cannot serve it: no TLS 1.2. Report it",
+    ),
+    ("It cannot serve it: no TLS 1.2. Report it", reason, "Report it"),
+    (
+      "It cannot serve it: no TLS 1.2",
+      reason,
+      "It cannot serve it: no TLS 1.2",
+    ),
+    ("the detail", reason, "the detail"),
+    ("the detail", Some(""), "the detail"),
+  ];
   for dropped in [false, true] {
-    for unsupported in [None, Some("no common TLS version")] {
-      let shown = log(unsupported, dropped);
-      assert_eq!(shown, ("the detail".into(), true), "{unsupported:?} {dropped}");
+    for (detail, unsupported, expected) in cases {
+      let shown = log(detail, unsupported, dropped);
+      assert_eq!(shown, (expected.into(), true), "{detail:?} {unsupported:?} {dropped}");
     }
   }
 }
