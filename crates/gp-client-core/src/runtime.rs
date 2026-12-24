@@ -158,6 +158,11 @@ impl Env {
   }
 }
 
+/// The identity provider's session cookies for one identity. A sign-in holds on to those that were there at its start,
+/// so what it brings stays with an identity that got another name, and goes nowhere when the identity was deleted or
+/// has another sign-in by then.
+pub(crate) type SessionCookies = Arc<Mutex<Vec<SessionCookie>>>;
+
 pub(crate) struct CoreState {
   #[allow(dead_code, reason = "read by the session actor")]
   pub options: CoreOptions,
@@ -171,13 +176,13 @@ pub(crate) struct CoreState {
   config: Mutex<ConfigStore>,
   /// The backend's `VpncScripts()` list, once known; `None` flags no script.
   allowed_vpnc_scripts: Mutex<Option<Vec<String>>>,
-  /// The identity provider's session cookies per identity, kept while the app runs and never written to disk: the
-  /// sign-in helper ends after each sign-in, and its cookie file only keeps cookies with an expiry date.
-  session_cookies: Mutex<HashMap<String, Vec<SessionCookie>>>,
+  /// Per identity, kept while the app runs and never written to disk: the sign-in helper ends after each sign-in, and
+  /// its cookie file only keeps cookies with an expiry date.
+  session_cookies: Mutex<HashMap<String, SessionCookies>>,
   card_pins: Mutex<CardPins>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -248,16 +253,22 @@ impl CoreState {
     }
   }
 
-  pub(crate) fn session_cookies(&self, identity: &str) -> Vec<SessionCookie> {
-    lock(&self.session_cookies).get(identity).cloned().unwrap_or_default()
+  pub(crate) fn session_cookies(&self, identity: &str) -> SessionCookies {
+    let mut all = lock(&self.session_cookies);
+    Arc::clone(all.entry(identity.to_owned()).or_default())
   }
 
-  pub(crate) fn keep_session_cookies(&self, identity: &str, cookies: Vec<SessionCookie>) {
-    lock(&self.session_cookies).insert(identity.to_owned(), cookies);
+  fn rename_session_cookies(&self, before: &str, after: String) {
+    let mut all = lock(&self.session_cookies);
+    if let Some(cookies) = all.remove(before) {
+      all.insert(after, cookies);
+    }
   }
 
-  pub(crate) fn drop_session_cookies(&self, identity: &str) {
-    lock(&self.session_cookies).remove(identity);
+  fn drop_session_cookies(&self, identity: &str) {
+    if let Some(cookies) = lock(&self.session_cookies).remove(identity) {
+      lock(&cookies).clear();
+    }
   }
 
   pub(crate) fn config(&self) -> Config {
@@ -519,7 +530,9 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
         let result = state
           .vault_op(|vault, state| {
             vault.reset()?;
-            lock(&state.session_cookies).clear();
+            for (_, cookies) in lock(&state.session_cookies).drain() {
+              lock(&cookies).clear();
+            }
             state.env.pins.clear();
             state.update_selection(|selected| *selected = None);
             probe_keyring(state);
@@ -549,10 +562,10 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
               .identity(before)
               .is_ok_and(|before| before.signs_in_like(&identity));
             vault.save_identity(previous_name.as_deref(), *identity)?;
-            let cookies = state.session_cookies(before);
-            state.drop_session_cookies(before);
             if same {
-              state.keep_session_cookies(&name, cookies);
+              state.rename_session_cookies(before, name.clone());
+            } else {
+              state.drop_session_cookies(before);
             }
             if let Some(previous) = previous_name {
               follow_selection(state, &previous, Some(name));

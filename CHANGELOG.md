@@ -126,7 +126,8 @@ versions **independently** of the backend (which the GUI updates from
 - **An edit of an identity no longer ends its single sign-on session.** Every save
   dropped the session of the identity provider, so the next connection asked for
   the whole sign-in again. It now goes only when the portal, the user, the method
-  or the certificate changes.
+  or the certificate changes, also when you edit the identity while its sign-in
+  window is open.
 - **The close button stays in the main window.** In Dutch and Frisian the text
   "Disconnecting" in the header is so long that it pushed the button out. The
   header has a word of its own now ("Verbreken", "Ferbrekke"), and any text that

@@ -22,7 +22,7 @@ use crate::protocol::{
   AuthCredential, AuthPrompt, AuthPromptKind, ClientCertificate, ConnectedInfo, DisconnectReason, Extension, Failure,
   FailureKind, Gateway, ProbeReply, ProbeRequest, PromptAnswer, Secret, ServiceState, TunnelStatistics, VpnState,
 };
-use crate::runtime::CoreState;
+use crate::runtime::{CoreState, SessionCookies};
 use crate::sso::helper::OneHelper;
 use crate::sso::{Prompt, Tries};
 use crate::system::BackendGate;
@@ -75,6 +75,7 @@ type Shown = (Phase, Option<Step>, Option<Challenge>);
 struct Attempt {
   /// The copy taken at connect; `None` for an attempt found running at the backend.
   identity: Option<Identity>,
+  cookies: SessionCookies,
   /// The backend's attempt id, once `ConnectAuth` answered.
   id: Option<u64>,
   /// The backend's unique name then.
@@ -97,6 +98,7 @@ impl Attempt {
   fn new(identity: Option<Identity>) -> Self {
     Self {
       identity,
+      cookies: SessionCookies::default(),
       id: None,
       owner: String::new(),
       state: None,
@@ -603,6 +605,8 @@ impl Actor {
     if self.gate != Some(BackendGate::Ok) {
       self.read_gate(Activation::Allowed).await;
     }
+    // Before the identity: an edit in between costs a sign-in then, and gives no session to another user.
+    let cookies = self.core.session_cookies(&name);
     let identity = self.core.identity(&name).await;
     self.seq += 1;
     self.identity_name = Some(name);
@@ -616,7 +620,10 @@ impl Actor {
     };
     match refused {
       Ok(identity) => {
-        self.attempt = Some(Attempt::new(Some(identity.clone())));
+        self.attempt = Some(Attempt {
+          cookies,
+          ..Attempt::new(Some(identity.clone()))
+        });
         self.start_prepare(identity);
         self.publish();
       }
@@ -630,6 +637,7 @@ impl Actor {
   /// One job at a time: a new one stops the one before (2.1).
   fn spawn_job(&mut self, kind: JobKind) -> Option<JobCtx> {
     let backend = self.backend.clone()?;
+    let cookies = Arc::clone(&self.attempt.as_ref()?.cookies);
     self.discard_job();
     self.generation += 1;
     let (inputs, inputs_rx) = mpsc::unbounded_channel();
@@ -648,6 +656,7 @@ impl Actor {
       inputs: inputs_rx,
       cancel,
       one_helper: Arc::clone(&self.one_helper),
+      cookies,
     })
   }
 

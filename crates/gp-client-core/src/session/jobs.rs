@@ -24,7 +24,7 @@ use crate::protocol::{
   AuthCredential, AuthPrompt, ClientCertificate, ConnectAuthRequest, DisconnectReason, Failure, FailureKind, FileField,
   Gateway, ProbeReply, ProbeRequest, PromptAnswer, Secret, SecretBytes, SsoMode, Target,
 };
-use crate::runtime::CoreState;
+use crate::runtime::{CoreState, SessionCookies, lock};
 use crate::sso::browser::{self, Loopback, Page};
 use crate::sso::handler::{self, HandlerEnv};
 use crate::sso::helper::{self, Ended, OneHelper};
@@ -112,6 +112,7 @@ pub(super) struct JobCtx {
   pub inputs: mpsc::UnboundedReceiver<Input>,
   pub cancel: CancellationToken,
   pub one_helper: Arc<OneHelper>,
+  pub cookies: SessionCookies,
 }
 
 enum Run {
@@ -499,12 +500,12 @@ impl JobCtx {
       forget.extend(identity.sso_origins.iter().cloned());
     }
     if !forget.is_empty() {
-      self.core.drop_session_cookies(&identity.name);
+      lock(&self.cookies).clear();
     }
     // A sign-in that ignores certificate errors keeps nothing and gets nothing of one that checks them.
     let keeps_cookies = !identity.ignore_tls_errors;
     let session_cookies = if keeps_cookies {
-      self.core.session_cookies(&identity.name)
+      lock(&self.cookies).clone()
     } else {
       Vec::new()
     };
@@ -542,12 +543,10 @@ impl JobCtx {
         self.forgotten(identity, &result, tries).await;
         match &mut result {
           SsoResult::Success { session_cookies, .. } if keeps_cookies => {
-            self
-              .core
-              .keep_session_cookies(&identity.name, std::mem::take(session_cookies));
+            *lock(&self.cookies) = std::mem::take(session_cookies);
           }
           // The next sign-in must be able to use another account.
-          SsoResult::Rejected { .. } => self.core.drop_session_cookies(&identity.name),
+          SsoResult::Rejected { .. } => lock(&self.cookies).clear(),
           _ => {}
         }
         Run::Result(result, stderr)

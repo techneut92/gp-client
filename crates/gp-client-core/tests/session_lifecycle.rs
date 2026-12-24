@@ -1939,14 +1939,36 @@ fn s12c_forget_survives_a_crashed_launch() {
   );
 }
 
+const COOKIE: &str = r#"{"name":"idp_session","value":"session-SENTINEL","domain":"idp.example.com","path":"/","secure":true,"httpOnly":true,"sameSite":"none"}"#;
+
+/// A launch of the sign-in window that is open for a while, then signs in and leaves [`COOKIE`].
+fn signed_in_after(ms: u64) -> String {
+  format!(
+    r#"[{{"sleepMs":{ms}}},{{"result":{{"result":"success","data":{{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"}},"origins":["https://idp.example.com"],"sessionCookies":[{COOKIE}]}}}}]"#
+  )
+}
+
+/// How many session cookies each launch of the sign-in window got.
+fn cookies_handed_over() -> Vec<usize> {
+  sso_starts()
+    .iter()
+    .map(|launch| match launch {
+      SsoRecord::Start {
+        request: Some(request), ..
+      } => request
+        .get("sessionCookies")
+        .and_then(|cookies| cookies.as_array())
+        .map_or(0, Vec::len),
+      other => panic!("{other:?}"),
+    })
+    .collect()
+}
+
 /// Disconnect and connect again needs no new sign-in: the identity provider's session cookies go to the next sign-in
 /// of the same identity, and only from memory. Forget sign-in and a rejected sign-in end that.
 #[test]
 fn s12h_session_cookies_reach_the_next_sign_in() {
-  const COOKIE: &str = r#"{"name":"idp_session","value":"session-SENTINEL","domain":"idp.example.com","path":"/","secure":true,"httpOnly":true,"sameSite":"none"}"#;
-  let signed_in = format!(
-    r#"[{{"result":{{"result":"success","data":{{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"}},"origins":["https://idp.example.com"],"sessionCookies":[{COOKIE}]}}}}]"#
-  );
+  let signed_in = signed_in_after(0);
   let rejected = r#"[{"result":{"result":"rejected","status":"-1","origins":["https://idp.example.com"]}}]"#;
   let script = [&signed_in, &signed_in, &signed_in, &signed_in, rejected, &signed_in].join("\n") + "\n";
   isolated_with(
@@ -2016,10 +2038,7 @@ fn s12h_session_cookies_reach_the_next_sign_in() {
 /// another user does not.
 #[test]
 fn an_edit_keeps_the_session_cookies_while_the_sign_in_stays_the_same() {
-  const COOKIE: &str = r#"{"name":"idp_session","value":"session-SENTINEL","domain":"idp.example.com","path":"/","secure":true,"httpOnly":true,"sameSite":"none"}"#;
-  let signed_in = format!(
-    r#"[{{"result":{{"result":"success","data":{{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"}},"origins":["https://idp.example.com"],"sessionCookies":[{COOKIE}]}}}}]"#
-  );
+  let signed_in = signed_in_after(0);
   let script = [signed_in.as_str(); 3].join("\n") + "\n";
   isolated_with(
     "an_edit_keeps_the_session_cookies_while_the_sign_in_stays_the_same",
@@ -2066,19 +2085,83 @@ fn an_edit_keeps_the_session_cookies_while_the_sign_in_stays_the_same() {
         s.connected().await;
         s.disconnect_and_wait().await;
       }
-      let handed_over: Vec<_> = sso_starts()
-        .iter()
-        .map(|launch| match launch {
-          SsoRecord::Start {
-            request: Some(request), ..
-          } => request
-            .get("sessionCookies")
-            .and_then(|cookies| cookies.as_array())
-            .map_or(0, Vec::len),
-          other => panic!("{other:?}"),
+      assert_eq!(
+        cookies_handed_over(),
+        [0, 1, 0],
+        "first, after a harmless edit, for another user"
+      );
+      s.finish().await;
+    },
+  );
+}
+
+/// The identity is edited while its sign-in window is open. What the sign-in brings stays with an identity that signs in
+/// as before, also under a new name, and with no other.
+#[test]
+fn an_edit_during_a_sign_in_keeps_its_cookies_only_for_the_same_sign_in() {
+  let script = [1_500, 1_500, 1_500, 0].map(signed_in_after).join("\n") + "\n";
+  isolated_with(
+    "an_edit_during_a_sign_in_keeps_its_cookies_only_for_the_same_sign_in",
+    Setup {
+      sso_script: Some(&script),
+      ..Setup::default()
+    },
+    || async {
+      let mut scenario = Vec::new();
+      for n in 1..=4 {
+        scenario.extend([
+          expect("Probe"),
+          saml_prompt("saml-request-SENTINEL"),
+          expect("ConnectAuth"),
+          reply(json!(n), 0),
+          emit(n, connected_state(session_info(), "interactive")),
+          user_disconnect(n),
+        ]);
+      }
+      let mut s = Session::start_text(&scenario.join("\n")).await;
+      let first = identity(AuthMethod::Saml);
+      s.save(first.clone()).await;
+      let elsewhere = Identity {
+        portal: "other.example.com".into(),
+        ..first.clone()
+      };
+      let renamed = Identity {
+        name: "Renamed".into(),
+        hip: !first.hip,
+        ..elsewhere.clone()
+      };
+      let edits = [
+        (NAME, elsewhere.clone()),
+        (NAME, renamed.clone()),
+        (
+          "Renamed",
+          Identity {
+            hip: first.hip,
+            portal: first.portal.clone(),
+            ..renamed
+          },
+        ),
+      ];
+      for (launch, (name, edited)) in edits.into_iter().enumerate() {
+        s.core.connect(name);
+        until_sso("the sign-in window", |records| {
+          let starts = records.iter().filter(|r| matches!(r, SsoRecord::Start { .. }));
+          starts.count() > launch
         })
-        .collect();
-      assert_eq!(handed_over, [0, 1, 0], "first, after a harmless edit, for another user");
+        .await;
+        s.core.save_identity(Some(name.into()), edited).await.unwrap().unwrap();
+        assert_eq!(s.conn.borrow().step, Some(Step::SigningIn), "the window is still open");
+        s.connected().await;
+        s.disconnect_and_wait().await;
+      }
+      s.core.connect("Renamed");
+      s.connected().await;
+      s.disconnect_and_wait().await;
+      assert_eq!(
+        cookies_handed_over(),
+        [0, 0, 1, 0],
+        "first, after another portal, after a new name, after another portal again"
+      );
       s.finish().await;
     },
   );
