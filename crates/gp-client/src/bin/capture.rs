@@ -382,8 +382,7 @@ mod fixtures {
   use gp_client_core::identity::AuthMethod;
   use gp_client_core::protocol::{
     ConnectedInfo, DisconnectReason, Extension, Failure, FailureKind, Gateway, SessionInfo, SessionWarning, SignInUse,
-    SkipReason, SkippedGateway, TunnelAddress, TunnelConfiguration, TunnelEngine, TunnelStatistics, TunnelTransport,
-    features,
+    SkipReason, SkippedGateway, TunnelAddress, TunnelConfiguration, TunnelStatistics, TunnelTransport, features,
   };
   use gp_client_core::session::ProxyRefusal;
   use gp_client_core::session::snapshot::{
@@ -698,20 +697,9 @@ mod fixtures {
         }
         up(Phase::Connected, info)
       }
-      "engine-advice" => {
-        let mut info = connected_info();
-        info.engine = Some(TunnelEngine::Openconnect);
-        info.advised_engine = Some(TunnelEngine::Native);
-        up(Phase::Connected, info)
-      }
-      "engine" | "engine-both" => {
+      "engine" => {
         let mut info = connected_info();
         info.gateway = gateway("AP-South", "gw3.example.com");
-        info.engine = Some(TunnelEngine::Native);
-        if name == "engine-both" {
-          info.engine = Some(TunnelEngine::Openconnect);
-          info.advised_engine = Some(TunnelEngine::Native);
-        }
         info.skipped = vec![
           SkippedGateway {
             gateway: gateway("EU-West", "gw1.example.com"),

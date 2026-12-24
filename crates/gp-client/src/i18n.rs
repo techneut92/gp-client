@@ -6,9 +6,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use gp_client_core::ImportError;
 use gp_client_core::config::{ConfigError, LocaleChoice};
 use gp_client_core::notify::Text;
-use gp_client_core::protocol::{
-  CertificateReason, DisconnectReason, Failure, FailureKind, FileField, RejectedField, TunnelEngine,
-};
+use gp_client_core::protocol::{CertificateReason, DisconnectReason, Failure, FailureKind, FileField, RejectedField};
 use gp_client_core::session::snapshot::{ConnSnapshot, Phase, Step};
 use gp_client_core::session::{Notice, ProxyRefusal};
 use gp_client_core::system::{InstallKind, InstallOutcome, SelfUpdateOutcome, StepAction, UpdateCheckError};
@@ -264,14 +262,6 @@ pub(crate) fn proxy_error(error: ProxyError) -> &'static str {
     ProxyError::NoUsername => manager_err_proxy_no_username(),
     ProxyError::Login(ProxyKind::Http) => manager_err_proxy_login_http(),
     ProxyError::Login(ProxyKind::Socks5) => manager_err_proxy_login_socks5(),
-  }
-}
-
-/// The engines' names, the same in every language.
-pub(crate) fn engine(engine: TunnelEngine) -> &'static str {
-  match engine {
-    TunnelEngine::Native => "Native",
-    TunnelEngine::Openconnect => "openconnect",
   }
 }
 

@@ -520,6 +520,7 @@ window = "main"
 conn = "engine"
 app = "reshoot"
 ui = "details"
+pending_review = true
 
 [[case.clip]]
 rect = [18, 360, 424, 347]
@@ -532,22 +533,8 @@ conn = "engine"
 app = "reshoot"
 ui = "details"
 stage = ["scroll:details-view-list"]
+pending_review = true
 
 [[case.clip]]
 rect = [18, 360, 424, 347]
 reason = "the details list scrolls; its first rows end above the fold"
-
-# openconnect carries the tunnel and the backend advises the native engine: alone, and after a gateway that
-# the native engine cannot serve.
-
-[[case]]
-name = "engine-advice"
-window = "main"
-conn = "engine-advice"
-app = "reshoot"
-
-[[case]]
-name = "engine-both"
-window = "main"
-conn = "engine-both"
-app = "reshoot"
