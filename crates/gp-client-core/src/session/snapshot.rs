@@ -89,6 +89,8 @@ pub enum Challenge {
     module: String,
     certs: Vec<CertInfo>,
     preselect: Option<String>,
+    /// The certificate of the identity is not in the list, and that is why this is asked. Only on Windows.
+    missing: bool,
   },
   Mfa {
     prompt_id: u64,

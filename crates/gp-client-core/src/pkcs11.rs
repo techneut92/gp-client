@@ -14,6 +14,11 @@ pub struct CertInfo {
   pub label: String,
   /// Subject DN in RFC 2253 form.
   pub subject: String,
+  /// The holder and the issuer by name. Only Windows gives them.
+  pub name: String,
+  pub issuer: String,
+  /// The serial number, only where two certificates are else the same to a reader.
+  pub serial: String,
   /// Token label, for a PIV card the cardholder.
   pub token: String,
   /// Device model from the slot description, e.g. `YubiKey`.
@@ -25,8 +30,11 @@ pub struct CertInfo {
 }
 
 impl CertInfo {
-  /// The common name from the subject, else the whole subject.
+  /// The common name, taken from the subject when the listing has no name, else the whole subject.
   pub fn cn(&self) -> &str {
+    if !self.name.is_empty() {
+      return &self.name;
+    }
     self
       .subject
       .split(',')

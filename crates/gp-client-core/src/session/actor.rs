@@ -1656,6 +1656,7 @@ mod tests {
       message: "code".into(),
     };
     let pin = Challenge::Pin {
+      missing: false,
       card: "piv_II".into(),
       module: String::new(),
       certs: Vec::new(),

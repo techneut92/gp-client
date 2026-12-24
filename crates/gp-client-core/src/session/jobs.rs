@@ -294,6 +294,7 @@ impl JobCtx {
       module: module.clone(),
       certs: certs.to_vec(),
       preselect: preselect(stored.as_deref(), identity.last_cert.as_ref(), certs),
+      missing: false,
     };
     self.local(None, Some(show(&certs)));
     loop {

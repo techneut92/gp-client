@@ -98,6 +98,7 @@ fn certs() -> Vec<CertInfo> {
     model: "YubiKey 5".to_owned(),
     slot: slot.to_owned(),
     expiry: expiry.to_owned(),
+    ..CertInfo::default()
   };
   vec![
     cert("01", "PIV Authentication", "2099-06-30"),

@@ -37,6 +37,7 @@ impl MainView {
         module,
         certs,
         preselect,
+        ..
       } => self.pin_card(card, module, certs, preselect.as_deref(), cx),
       Challenge::Mfa { message, .. } => self.mfa_card(message, cx),
       Challenge::Gateway {

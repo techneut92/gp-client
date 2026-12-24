@@ -88,6 +88,7 @@ fn cert(id: &str, slot: &str, expiry: &str) -> CertInfo {
     model: "YubiKey".into(),
     slot: slot.into(),
     expiry: expiry.into(),
+    ..CertInfo::default()
   }
 }
 
@@ -386,6 +387,7 @@ fn main_conn(name: &str) -> Result<ConnSnapshot> {
       module: "/usr/lib64/opensc-pkcs11.so".into(),
       certs: Vec::new(),
       preselect: None,
+      missing: false,
     }),
     "pin-certs" => busy(Challenge::Pin {
       card: "piv_II".into(),
@@ -395,6 +397,7 @@ fn main_conn(name: &str) -> Result<ConnSnapshot> {
         cert("03", "Key Management", "2027-06-30"),
       ],
       preselect: None,
+      missing: false,
     }),
     "mfa" => busy(Challenge::Mfa {
       prompt_id: 1,

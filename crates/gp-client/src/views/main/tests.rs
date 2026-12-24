@@ -469,6 +469,7 @@ fn the_explanation_on_a_card_fits_in_the_two_lines_of_the_compact_design() {
     module: String::new(),
     certs: Vec::new(),
     preselect: None,
+    missing: false,
   };
   let gateway = Challenge::Gateway {
     prompt_id: 1,
@@ -696,6 +697,7 @@ fn the_pin_card_asks_for_a_pin_before_it_answers(cx: &mut TestAppContext) {
     module: "/usr/lib64/opensc-pkcs11.so".into(),
     certs: Vec::new(),
     preselect: None,
+    missing: false,
   });
   let (mut core, mut vcx) = open(pin, unlocked(), cx);
   sent(&mut core.sent);
