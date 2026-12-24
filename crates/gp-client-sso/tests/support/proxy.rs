@@ -30,7 +30,7 @@ pub enum Policy {
 pub struct Seen {
   /// The `host:port` of every load let through.
   pub targets: Vec<String>,
-  /// The logins that came, as `user:password`.
+  /// The logins that came: `user:password`, or the name of another kind than Basic.
   pub logins: Vec<String>,
 }
 
@@ -111,10 +111,12 @@ async fn http(mut client: TcpStream, policy: Policy, server: &str, seen: &Mutex<
     let headers: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
     let login = headers.iter().find_map(|line| {
       let (name, value) = line.split_once(": ")?;
-      let encoded = value.strip_prefix("Basic ")?;
       name
         .eq_ignore_ascii_case("proxy-authorization")
-        .then(|| String::from_utf8(STANDARD.decode(encoded).unwrap()).unwrap())
+        .then(|| match value.split_once(' ') {
+          Some(("Basic", encoded)) => String::from_utf8(STANDARD.decode(encoded).unwrap()).unwrap(),
+          other => other.map_or(value, |(kind, _)| kind).to_owned(),
+        })
     });
     seen.lock().unwrap().logins.extend(login.clone());
     let refusal = match policy {
