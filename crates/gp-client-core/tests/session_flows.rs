@@ -1089,7 +1089,7 @@ async fn proxy_refused(s: &mut Session, refusal: ProxyRefusal, count: usize) {
     })
     .await;
   assert!(ended.ended.as_ref().is_some_and(failed(FailureKind::Internal)));
-  assert_eq!((ended.kind(), ended.has_proxy), (3, true));
+  assert_eq!(ended.kind(), 3);
   let notices = s.notices_until(count, |n| matches!(n, Notice::ProxyRefused(_))).await;
   assert_eq!(notices.len(), count, "{notices:?}");
   assert_eq!(notices.last(), Some(&Notice::ProxyRefused(refusal)));
@@ -1149,7 +1149,7 @@ fn an_identity_with_a_proxy_never_connects_past_it() {
 
     s.save(identity(AuthMethod::Password)).await;
     let connected = s.connect_and_wait().await;
-    assert_eq!((connected.has_proxy, connected.proxy_refused), (false, None));
+    assert_eq!(connected.proxy_refused, None);
     s.disconnect_and_wait().await;
     s.finish().await;
   });
@@ -1211,7 +1211,7 @@ fn an_identity_that_chose_openconnect_leaves_the_engine_to_the_backend() {
         let outcome = s.core.probe(ProbeForm { draft: stored }).await.unwrap();
         assert!(matches!(outcome, ProbeOutcome::Password { .. }), "{outcome:?}");
         let connected = s.connect_and_wait().await;
-        assert_eq!((connected.has_proxy, connected.proxy_refused), (has_proxy, None));
+        assert_eq!(connected.proxy_refused, None);
         s.disconnect_and_wait().await;
       }
       s.finish().await;

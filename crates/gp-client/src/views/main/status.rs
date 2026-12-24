@@ -223,7 +223,7 @@ impl MainView {
     card
   }
 
-  /// The gateways automatic mode skipped because the native engine cannot serve them, until the user
+  /// The gateways automatic mode skipped because the engine cannot serve them, until the user
   /// closes it for this connection. The details give the reasons.
   fn skipped_notice(&self, info: Option<&ConnectedInfo>, cx: &mut Context<Self>) -> Option<Div> {
     if self.store.read(cx).ui.skipped_closed {
@@ -404,7 +404,7 @@ impl MainView {
             failure: Some(failure), ..
           },
         ),
-      ) if i18n::unsupported(failure, conn.has_proxy).is_some() => (SharedString::default(), false),
+      ) if i18n::unsupported(failure).is_some() => (SharedString::default(), false),
       (3, Some(DisconnectReason::Failed { failure })) => (failure.detail.clone().into(), true),
       (3, Some(DisconnectReason::Dropped { failure, .. })) => (
         failure.as_ref().map(|f| f.detail.clone()).unwrap_or_default().into(),
@@ -466,7 +466,7 @@ fn hero(conn: &ConnSnapshot, app: &AppSnapshot, compact: bool) -> Hero {
     (4, _, _) => (i18n::status_reconnecting().into(), None),
     (3, _, Some(DisconnectReason::Dropped { retries, failure })) => (
       i18n::main_status_dropped().into(),
-      i18n::dropped_sub(*retries, failure.as_ref(), conn.has_proxy),
+      i18n::dropped_sub(*retries, failure.as_ref()),
     ),
     (3, _, _) if restart_helps(conn, app) => (
       i18n::main_status_failed().into(),
@@ -476,10 +476,9 @@ fn hero(conn: &ConnSnapshot, app: &AppSnapshot, compact: bool) -> Hero {
       i18n::main_status_failed().into(),
       Some(i18n::proxy_refused(refusal).into()),
     ),
-    (3, _, Some(DisconnectReason::Failed { failure })) => (
-      i18n::main_status_failed().into(),
-      Some(i18n::failed(failure, conn.has_proxy)),
-    ),
+    (3, _, Some(DisconnectReason::Failed { failure })) => {
+      (i18n::main_status_failed().into(), Some(i18n::failed(failure)))
+    }
     (_, _, Some(DisconnectReason::SessionEnded { .. })) => (
       i18n::main_status_session_ended().into(),
       Some(i18n::main_sub_session_ended().into()),
@@ -705,12 +704,12 @@ fn skipped_name(skipped: &SkippedGateway) -> String {
   }
 }
 
-/// Why the native engine cannot serve the skipped gateway; `None` when it was skipped for another reason.
+/// Why the engine cannot serve the skipped gateway; `None` when it was skipped for another reason.
 fn unsupported(skipped: &SkippedGateway) -> Option<String> {
   skipped.unsupported.as_deref().and_then(i18n::reason)
 }
 
-/// The skipped gateways the native engine cannot serve, as the notice names them.
+/// The skipped gateways the engine cannot serve, as the notice names them.
 fn unsupported_names(info: &ConnectedInfo) -> Option<String> {
   let names: Vec<String> = info
     .skipped
@@ -721,7 +720,7 @@ fn unsupported_names(info: &ConnectedInfo) -> Option<String> {
   i18n::reason(&names.join(", "))
 }
 
-/// Why the gateway was skipped: the backend's reason when the native engine cannot serve it.
+/// Why the gateway was skipped: the backend's reason when the engine cannot serve it.
 fn skipped_reason(skipped: &SkippedGateway) -> SharedString {
   if let Some(reason) = unsupported(skipped) {
     return reason.into();
@@ -882,7 +881,7 @@ mod tests {
   }
 
   #[test]
-  fn the_notice_names_only_the_gateways_the_native_engine_cannot_serve() {
+  fn the_notice_names_only_the_gateways_the_engine_cannot_serve() {
     let reason = Some("no common TLS version");
     let others = [
       skipped("AP-South", SkipReason::Unreachable, None),
@@ -896,15 +895,15 @@ mod tests {
     for (locale, text) in [
       (
         i18n::Locale::En,
-        "Skipped: the native tunnel engine cannot serve US-East, gw2.example.com.",
+        "Skipped: the tunnel engine cannot serve US-East, gw2.example.com.",
       ),
       (
         i18n::Locale::Nl,
-        "Overgeslagen: de native tunnelengine kan US-East, gw2.example.com niet bedienen.",
+        "Overgeslagen: de tunnelengine kan US-East, gw2.example.com niet bedienen.",
       ),
       (
         i18n::Locale::Fy,
-        "Oerslein: de native tunnelengine kin US-East, gw2.example.com net betsjinje.",
+        "Oerslein: de tunnelengine kin US-East, gw2.example.com net betsjinje.",
       ),
     ] {
       let shown = i18n::with_locale(locale, || i18n::main_engine_skipped(&names));

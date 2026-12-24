@@ -19,8 +19,6 @@ pub struct ConnSnapshot {
   pub seq: u64,
   /// The identity of the current or last attempt (Q8).
   pub identity: Option<String>,
-  /// Whether that identity had a proxy when the attempt began.
-  pub has_proxy: bool,
   pub phase: Phase,
   /// The source of the footer progress line.
   pub step: Option<Step>,

@@ -229,21 +229,15 @@ pub(crate) fn reason(text: &str) -> Option<String> {
   Some(cut.trim_end().to_owned() + "...")
 }
 
-/// The text for a gateway the native engine cannot serve; `None` for every other failure. It advises
-/// openconnect, unless the identity has a proxy, which openconnect cannot use.
-pub(crate) fn unsupported(failure: &Failure, has_proxy: bool) -> Option<SharedString> {
+/// The text for a gateway the engine cannot serve; `None` for every other failure.
+pub(crate) fn unsupported(failure: &Failure) -> Option<SharedString> {
   let reason = reason(failure.unsupported.as_deref()?)?;
-  let text = if has_proxy {
-    err_engine_unsupported_proxy(reason)
-  } else {
-    err_engine_unsupported(reason)
-  };
-  Some(text.into())
+  Some(err_engine_unsupported(reason).into())
 }
 
 /// The text of the failure that ended an attempt.
-pub(crate) fn failed(f: &Failure, has_proxy: bool) -> SharedString {
-  unsupported(f, has_proxy).unwrap_or_else(|| failure(&f.kind))
+pub(crate) fn failed(f: &Failure) -> SharedString {
+  unsupported(f).unwrap_or_else(|| failure(&f.kind))
 }
 
 /// The text of an attempt that ended because it would have gone past the identity's proxy.
@@ -310,17 +304,17 @@ pub(crate) fn failure(kind: &FailureKind) -> SharedString {
   }
 }
 
-/// The sub-line of a dropped connection: a gateway the native engine cannot serve, else the attempts when
-/// it retried, else the failure, else none.
-pub(crate) fn dropped_sub(retries: u32, f: Option<&Failure>, has_proxy: bool) -> Option<SharedString> {
-  f.and_then(|f| unsupported(f, has_proxy))
+/// The sub-line of a dropped connection: a gateway the engine cannot serve, else the attempts when it
+/// retried, else the failure, else none.
+pub(crate) fn dropped_sub(retries: u32, f: Option<&Failure>) -> Option<SharedString> {
+  f.and_then(unsupported)
     .or_else(|| (retries > 0).then(|| main_sub_dropped(retries).into()))
     .or_else(|| f.map(|f| failure(&f.kind)))
 }
 
 /// The desktop notification of a notice (1.14). `now` is in Unix seconds, for the time the expiry
-/// warning gives; `has_proxy` is that of the attempt's identity.
-pub(crate) fn notice(notice: &Notice, now: u64, has_proxy: bool) -> Text {
+/// warning gives.
+pub(crate) fn notice(notice: &Notice, now: u64) -> Text {
   let text = |summary: &str, body: String| Text {
     summary: summary.to_owned(),
     body,
@@ -329,7 +323,7 @@ pub(crate) fn notice(notice: &Notice, now: u64, has_proxy: bool) -> Text {
   match notice {
     Notice::Connected { portal } => text(notify_connected_title(), notify_connected_body(portal)),
     Notice::Ended(reason) => {
-      let (summary, body) = ended(reason, has_proxy);
+      let (summary, body) = ended(reason);
       text(summary, body)
     }
     Notice::ProxyRefused(refusal) => text(notify_error_title(), proxy_refused(refusal).to_owned()),
@@ -356,11 +350,11 @@ pub(crate) fn notice(notice: &Notice, now: u64, has_proxy: bool) -> Text {
 }
 
 /// The summary and body of an ended attempt; core never sends `User` or `Idle` (D10).
-fn ended(reason: &DisconnectReason, has_proxy: bool) -> (&'static str, String) {
+fn ended(reason: &DisconnectReason) -> (&'static str, String) {
   let disconnected = notify_disconnected_title();
   match reason {
-    DisconnectReason::Failed { failure: f } => (notify_error_title(), failed(f, has_proxy).to_string()),
-    DisconnectReason::Dropped { failure: Some(f), .. } if let Some(text) = unsupported(f, has_proxy) => {
+    DisconnectReason::Failed { failure: f } => (notify_error_title(), failed(f).to_string()),
+    DisconnectReason::Dropped { failure: Some(f), .. } if let Some(text) = unsupported(f) => {
       (disconnected, text.to_string())
     }
     DisconnectReason::Dropped { retries, .. } if *retries > 0 => (disconnected, notify_dropped().to_owned()),
@@ -760,7 +754,7 @@ mod tests {
     for locale in Locale::ALL {
       with_locale(locale, || {
         for n in all_notices() {
-          let text = notice(&n, 1_000, false);
+          let text = notice(&n, 1_000);
           assert!(!text.summary.is_empty(), "{locale:?} {n:?}");
           assert!(
             !text.body.is_empty() || n == Notice::SessionExtended,
@@ -776,7 +770,7 @@ mod tests {
     with_locale(Locale::En, || {
       let texts: Vec<(String, String, Option<String>)> = all_notices()
         .iter()
-        .map(|n| notice(n, 1_000, false))
+        .map(|n| notice(n, 1_000))
         .map(|t| (t.summary, t.body, t.extend))
         .collect();
       let text = |summary: &str, body: &str| (summary.to_owned(), body.to_owned(), None);
@@ -857,36 +851,27 @@ mod tests {
     let expected = [
       (
         Locale::En,
-        "The native tunnel engine cannot serve this gateway: no common TLS version.",
-        " Choose the openconnect engine in the settings to connect.",
+        "The tunnel engine cannot serve this gateway: no common TLS version.",
       ),
       (
         Locale::Nl,
-        "De native tunnelengine kan deze gateway niet bedienen: no common TLS version.",
-        " Kies in de instellingen de engine openconnect om verbinding te maken.",
+        "De tunnelengine kan deze gateway niet bedienen: no common TLS version.",
       ),
       (
         Locale::Fy,
-        "De native tunnelengine kin dizze gateway net betsjinje: no common TLS version.",
-        " Kies yn de ynstellingen de engine openconnect om ferbining te meitsjen.",
+        "De tunnelengine kin dizze gateway net betsjinje: no common TLS version.",
       ),
     ];
     assert_eq!(expected.len(), Locale::ALL.len());
-    let cases = expected.into_iter().flat_map(|(locale, why, advice)| {
-      [
-        (locale, false, format!("{why}{advice}")),
-        (locale, true, why.to_owned()),
-      ]
-    });
-    for (locale, has_proxy, text) in cases {
-      let body = |reason| notice(&Notice::Ended(reason), 0, has_proxy).body;
+    let body = |reason| notice(&Notice::Ended(reason), 0).body;
+    for (locale, text) in expected {
       with_locale(locale, || {
         for kind in [FailureKind::TunnelFailed, FailureKind::AllGatewaysFailed { count: 2 }] {
           let failure = Failure {
             unsupported: Some("no common\nTLS version".into()),
             ..a_failure(kind)
           };
-          assert_eq!(failed(&failure, has_proxy), text, "{locale:?}");
+          assert_eq!(failed(&failure), text, "{locale:?}");
           assert_eq!(
             body(DisconnectReason::Failed {
               failure: failure.clone()
@@ -894,8 +879,7 @@ mod tests {
             text
           );
           for retries in [0, 3] {
-            let sub = dropped_sub(retries, Some(&failure), has_proxy);
-            assert_eq!(sub.as_deref(), Some(text.as_str()));
+            assert_eq!(dropped_sub(retries, Some(&failure)).as_deref(), Some(text));
             let failure = Some(failure.clone());
             assert_eq!(body(DisconnectReason::Dropped { retries, failure }), text);
           }
@@ -932,37 +916,27 @@ mod tests {
           (ProxyRefusal::Backend, backend),
           (ProxyRefusal::Stored(ProxyError::LoginInAddress), stored),
         ] {
-          assert_eq!(notice(&Notice::ProxyRefused(refusal), 0, true).body, text);
+          assert_eq!(notice(&Notice::ProxyRefused(refusal), 0).body, text);
         }
       });
     }
   }
 
   #[test]
-  fn no_other_failure_gives_the_advice() {
+  fn a_failure_without_a_reason_keeps_its_own_text() {
     for locale in Locale::ALL {
       with_locale(locale, || {
         for kind in all_failure_kinds() {
           let expected = failure(&kind);
-          assert!(!expected.contains("openconnect"), "{locale:?} {expected}");
           for unsupported in [None, Some(" ".to_owned())] {
             let failure = Failure {
               unsupported,
               ..a_failure(kind.clone())
             };
-            for has_proxy in [false, true] {
-              assert_eq!(failed(&failure, has_proxy), expected, "{locale:?}");
-              assert_eq!(dropped_sub(0, Some(&failure), has_proxy), Some(expected.clone()));
-              let retried = dropped_sub(2, Some(&failure), has_proxy);
-              assert_eq!(retried.unwrap(), main_sub_dropped(2));
-            }
+            assert_eq!(failed(&failure), expected, "{locale:?}");
+            assert_eq!(dropped_sub(0, Some(&failure)), Some(expected.clone()));
+            assert_eq!(dropped_sub(2, Some(&failure)).unwrap(), main_sub_dropped(2));
           }
-        }
-        for n in all_notices() {
-          assert!(
-            !notice(&n, 1_000, false).body.contains("openconnect"),
-            "{locale:?} {n:?}"
-          );
         }
       });
     }
@@ -1011,14 +985,14 @@ mod tests {
         "Trying Amsterdam (2 of 3)"
       );
       assert_eq!(
-        dropped_sub(4, None, false).as_deref(),
+        dropped_sub(4, None).as_deref(),
         Some("Reconnecting failed after 4 attempts")
       );
       assert_eq!(
-        dropped_sub(0, Some(&a_failure(FailureKind::BackendStopped)), false).as_deref(),
+        dropped_sub(0, Some(&a_failure(FailureKind::BackendStopped))).as_deref(),
         Some("The VPN service stopped")
       );
-      assert_eq!(dropped_sub(0, None, false), None);
+      assert_eq!(dropped_sub(0, None), None);
     });
     with_locale(Locale::Nl, || {
       assert_eq!(status(&conn(Phase::Idle, None)), status_disconnected())

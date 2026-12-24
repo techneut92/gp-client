@@ -333,7 +333,7 @@ pub(crate) struct UiState {
   /// The session row's inline result of an extension, for [`EXTENSION_RESULT_VISIBLE`]: `true`
   /// extended, `false` failed (1.18).
   pub extension_result: Option<bool>,
-  /// The user closed the notice about gateways the native engine cannot serve, for this connection.
+  /// The user closed the notice about gateways the engine cannot serve, for this connection.
   pub skipped_closed: bool,
   pub vault: VaultUi,
   pub import: ImportUi,
@@ -683,7 +683,7 @@ impl Store {
       // Core sends each notice once per backend owner and attempt (1.14); the store adds none.
       CoreEvent::Notify(notice) => {
         if let Some(notifier) = &self.notifier {
-          notifier.show(&notice, i18n::notice(&notice, unix_now(), self.conn.has_proxy));
+          notifier.show(&notice, i18n::notice(&notice, unix_now()));
         }
       }
       CoreEvent::OpenUrl(url) => platform::open_url(&url, cx),

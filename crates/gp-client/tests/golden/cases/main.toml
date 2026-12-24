@@ -493,26 +493,22 @@ window = "main"
 conn = "proxy-stored"
 app = "reshoot"
 
-# A gateway the native engine cannot serve: the attempt that failed on it, without and with a proxy, and
-# the connection that skipped it with its notice and its details.
+# A gateway the tunnel engine cannot serve: the attempt that failed on it, and the connection that skipped it
+# with its notice and its details.
 
 [[case]]
 name = "engine-unsupported"
 window = "main"
 conn = "unsupported"
 app = "reshoot"
-
-[[case]]
-name = "engine-unsupported-proxy"
-window = "main"
-conn = "unsupported-proxy"
-app = "reshoot"
+pending_review = true
 
 [[case]]
 name = "engine-skipped"
 window = "main"
 conn = "engine"
 app = "reshoot"
+pending_review = true
 
 [[case]]
 name = "details-engine"

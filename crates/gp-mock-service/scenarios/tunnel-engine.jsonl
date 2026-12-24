@@ -35,4 +35,4 @@
 {"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"},"tunnel":{"engine":null,"rekey":"lifetime"}}}}
 {"reply":{"ok":4}}
 {"emit":{"attempt":4,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
-{"emit":{"attempt":4,"state":{"kind":"disconnected","reason":{"kind":"failed","failure":{"kind":{"code":"tunnelFailed"},"detail":"The native tunnel engine cannot serve this gateway: no common TLS version. To connect, choose the openconnect engine (engine = openconnect in /etc/gpservice/tunnel.conf)","server":"gw1.example.com","unsupported":"no common TLS version"}}}},"afterMs":50}
+{"emit":{"attempt":4,"state":{"kind":"disconnected","reason":{"kind":"failed","failure":{"kind":{"code":"tunnelFailed"},"detail":"The tunnel engine cannot serve this gateway: no common TLS version","server":"gw1.example.com","unsupported":"no common TLS version"}}}},"afterMs":50}

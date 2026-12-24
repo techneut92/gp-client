@@ -276,18 +276,15 @@ fn the_footer_leaves_an_unsupported_gateway_to_the_hero(cx: &mut TestAppContext)
     } else {
       DisconnectReason::Failed { failure }
     };
-    [false, true].map(|has_proxy| {
-      let conn = ConnSnapshot {
-        has_proxy,
-        ended: Some(ended.clone()),
-        ..ConnSnapshot::default()
-      };
-      view.read_with(&vcx, |view, _| view.footer_log(&conn).0.to_string())
-    })
+    let conn = ConnSnapshot {
+      ended: Some(ended),
+      ..ConnSnapshot::default()
+    };
+    view.read_with(&vcx, |view, _| view.footer_log(&conn).0.to_string())
   };
   for dropped in [false, true] {
-    assert_eq!(log(None, dropped), ["the detail"; 2]);
-    assert_eq!(log(Some("no common TLS version"), dropped), [""; 2]);
+    assert_eq!(log(None, dropped), "the detail");
+    assert_eq!(log(Some("no common TLS version"), dropped), "");
   }
 }
 
