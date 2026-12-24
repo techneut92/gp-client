@@ -5,6 +5,9 @@ pub(crate) mod browser;
 #[cfg_attr(windows, path = "../windows/handler.rs")]
 pub(crate) mod handler;
 pub(crate) mod helper;
+#[cfg(windows)]
+#[path = "../windows/job.rs"]
+mod job;
 
 use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock};
