@@ -13,28 +13,26 @@ versions **independently** of the backend (which the GUI updates from
 ## [Unreleased]
 
 ### Added
-- **GP Client builds and opens on Windows 11.** The program carries the C runtime
-  with it. The window opens with the bundled fonts and says that the backend
-  service is missing. Not there yet on Windows: the service. The tray and the
-  notifications are those of Windows. A second start shows the window of the
-  first, the remembered PIN is kept in the Credential Manager, and GP Client
-  starts at sign-in through the `Run` key of the user. Every identity reports this Windows and its version to the gateway,
-  also one that was made on Linux, and the diagnostics leave out what only Linux
-  has. The editor does not show the reported system and its version, the VPNC
-  script and the advice about the DNS of Chrome.
+- **GP Client runs on Windows 11.** The program carries the C runtime with it, and
+  the tunnel runs in a service of Windows. The tray and the notifications are
+  those of Windows. A second start shows the window of the first, the remembered
+  PIN is kept in the Credential Manager, and GP Client starts at sign-in through
+  the `Run` key of the user. Every identity reports this Windows and its version
+  to the gateway, also one that was made on Linux, and the diagnostics leave out
+  what only Linux has. The editor does not show the reported system and its
+  version, the VPNC script and the advice about the DNS of Chrome.
   One installer brings the app and the service. When the service is missing or too
   old the window says to run it, and gets it or opens the page with the releases. For a
   look at every screen without a service there is a program with false data,
   `demo`, for developers. A release build has no console window and writes its
   log to `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`.
-  The app can talk to a backend over a named pipe and finds it again when it
+  The app talks to the service over a named pipe and finds it again when it
   comes back. One that leaves right after each connection counts as missing.
   Before it sends anything, it checks that the system or the administrators own
   the pipe and that Windows runs what serves it as the service of GP Client. When
   something else has that name, the window says so and what to do, and nothing is
-  sent. There is no service to install yet. A development build takes
-  `--pipe <name>` to talk to a service that an administrator runs in a console; a
-  release build does not have that option.
+  sent. A development build takes `--pipe <name>` to talk to a service that an
+  administrator runs in a console; a release build does not have that option.
   A sign-in with the default browser opens GP Client again at its end: Windows
   gives it the `globalprotectcallback:` links while such a sign-in waits, and not
   longer. When another program has them, such as the official GlobalProtect

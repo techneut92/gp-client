@@ -6,9 +6,9 @@
 [![Downloads](https://img.shields.io/github/downloads/techneut92/gp-client/total?label=downloads&color=blue&cacheSeconds=300)](https://github.com/techneut92/gp-client/releases)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/techneut92)
 
-A GlobalProtect-compatible VPN client for Linux. Sign in with a **smart card**
-(PKCS#11, such as a YubiKey PIV), **single sign-on** (SAML, in a sign-in window
-or your browser), a **certificate file** or a **password**; keep your
+A GlobalProtect-compatible VPN client for Linux and Windows 11. Sign in with a
+**smart card** (such as a YubiKey PIV), **single sign-on** (SAML, in a sign-in
+window or your browser), a **certificate file** or a **password**; keep your
 connections in an encrypted vault; and run the tunnel from the tray.
 
 GP Client 2.0 is a native Rust app drawn with [GPUI](https://www.gpui.rs/). It
@@ -41,15 +41,16 @@ identity. The tunnel itself runs in the separate `gpservice` backend of
 - **Identities in an encrypted vault.** Every saved connection, its secrets
   included, lives in a ChaCha20-Poly1305 encrypted file under a key derived
   from your master PIN (Argon2id). The PIN can be remembered in the desktop
-  keyring, so the app unlocks on its own.
+  keyring, or the Credential Manager of Windows, so the app unlocks on its own.
 - **Smart card and PKCS#11.** Client-certificate sign-in with OpenSC, YubiKey
   ykcs11, SoftHSM or p11-kit modules, with the certificates on the card listed
   live, their slot and expiry shown, and a PIN that is stored encrypted or
-  asked for at each connect.
+  asked for at each connect. On Windows the certificates are those that Windows
+  lists, without a module.
 - **Single sign-on.** A sign-in window that completes on its own while your
   identity provider session is valid, or your browser for identity providers
-  that block embedded views. A sign-in can be remembered and reused for the
-  next connect.
+  that block embedded views. GP Client keeps that session while it runs, so the
+  next connect usually has no page to fill in.
 - **Certificate file or password**, stored encrypted, and **Detect**, which
   asks the portal which method it wants.
 - **Portals and gateways.** MFA prompts, a gateway list with response times,
@@ -64,6 +65,7 @@ identity. The tunnel itself runs in the separate `gpservice` backend of
   Pop Shell and COSMIC. Works on Wayland and X11.
 - **Backend install and updates** from inside the app, for dnf, rpm-ostree,
   apt, pacman, zypper and apk systems, and update checks for GP Client itself.
+  On Windows one installer brings and updates both.
 - **English, Dutch and Frisian.**
 
 ## How it fits together
@@ -86,6 +88,8 @@ gp-client-sso
 - **`gpservice`** owns the tunnel. It is a separate host package because a VPN
   tunnel cannot run in a sandbox, and GP Client reaches it over
   [`gp-protocol`](https://github.com/techneut92/gp-protocol) on the system bus.
+  On Windows it is a service that the installer brings, reached over a named
+  pipe.
 
 ## Install
 
@@ -220,8 +224,11 @@ sudo dnf copr enable techneut92/globalprotect-openconnect-dw
 sudo dnf install globalprotect-openconnect-dw
 ```
 
-Elsewhere, install the package for your distribution from the
+On another distribution, install its package from the
 [backend releases](https://github.com/techneut92/GlobalProtect-Service/releases).
+
+On Windows the installer of GP Client brings the backend as a service, and the
+backend screen leads to that installer.
 
 ## The sign-in window
 
@@ -369,7 +376,7 @@ copyright holder, the author may also make the software available under other
 terms.
 
 The app links no GPL-licensed code; the copyleft backend (`gpservice`) is a
-separate program, reached only over the `gp-protocol` D-Bus contract, and is
+separate program, reached only over the `gp-protocol` contract, and is
 distributed under its own license.
 
 The app embeds the Adwaita Sans and Adwaita Mono fonts, which are under the
