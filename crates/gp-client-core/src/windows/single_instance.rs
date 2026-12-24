@@ -44,7 +44,6 @@ use crate::{APP_ID, CoreHandle};
 
 const SHOW: &str = "show";
 const CALLBACK_PREFIX: &str = "cb:";
-const CALLBACK_SCHEME: &str = "globalprotectcallback:";
 const MAX_MESSAGE: usize = 1 << 20;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_millis(50);
@@ -84,7 +83,7 @@ impl Message {
   fn from_args(args: impl IntoIterator<Item = String>) -> Self {
     args
       .into_iter()
-      .find(|a| a.starts_with(CALLBACK_SCHEME))
+      .find(|a| gp_sso::is_callback_uri(a))
       .map_or(Self::Show, Self::Callback)
   }
 
@@ -532,9 +531,7 @@ fn parse(bytes: &[u8]) -> Option<Message> {
     return Some(Message::Show);
   }
   let url = text.strip_prefix(CALLBACK_PREFIX)?;
-  url
-    .starts_with(CALLBACK_SCHEME)
-    .then(|| Message::Callback(url.to_owned()))
+  gp_sso::is_callback_uri(url).then(|| Message::Callback(url.to_owned()))
 }
 
 #[cfg(test)]
@@ -645,15 +642,24 @@ mod tests {
     let name = unique_name();
     let user = own_user().unwrap();
     let mut received = primary(&name, READ_TIMEOUT);
-    for (argument, message) in [
-      ("--hidden", Message::Show),
+    let callback = |url: &str| Message::Callback(url.to_owned());
+    for (arguments, message) in [
+      (&["--hidden"][..], Message::Show),
       (
-        "globalprotectcallback:cas-token",
-        Message::Callback("globalprotectcallback:cas-token".into()),
+        &["globalprotectcallback:cas-token"],
+        callback("globalprotectcallback:cas-token"),
+      ),
+      // A quotation mark in a link ends its argument.
+      (
+        &["GlobalProtectCallback:cas-token", "--hidden"],
+        callback("GlobalProtectCallback:cas-token"),
       ),
     ] {
-      let instance = forward_from(&name, &user, &["gp-client.exe", argument], READ_TIMEOUT).await;
-      assert!(matches!(instance, Instance::Forwarded { accepted: true }), "{argument}");
+      let instance = forward_from(&name, &user, arguments, READ_TIMEOUT).await;
+      assert!(
+        matches!(instance, Instance::Forwarded { accepted: true }),
+        "{arguments:?}"
+      );
       assert_eq!(received.recv().await, Some(message));
     }
   }
