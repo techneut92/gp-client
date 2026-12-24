@@ -256,9 +256,9 @@ fn a_gateway_the_engine_cannot_serve_is_noticed_once_per_connection(cx: &mut Tes
   assert!(vcx.debug_bounds(NOTICE).is_some());
 }
 
-/// The hero gives the reason, so the footer does not repeat it.
+/// Also for a gateway the engine cannot serve: only the detail says what to do about it.
 #[gpui_kit::test]
-fn the_footer_leaves_an_unsupported_gateway_to_the_hero(cx: &mut TestAppContext) {
+fn the_footer_gives_the_detail_of_a_failure(cx: &mut TestAppContext) {
   let (_core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
   let view = view(&mut vcx);
   let log = |unsupported: Option<&str>, dropped: bool| {
@@ -280,11 +280,13 @@ fn the_footer_leaves_an_unsupported_gateway_to_the_hero(cx: &mut TestAppContext)
       ended: Some(ended),
       ..ConnSnapshot::default()
     };
-    view.read_with(&vcx, |view, _| view.footer_log(&conn).0.to_string())
+    view.read_with(&vcx, |view, _| view.footer_log(&conn))
   };
   for dropped in [false, true] {
-    assert_eq!(log(None, dropped), "the detail");
-    assert_eq!(log(Some("no common TLS version"), dropped), "");
+    for unsupported in [None, Some("no common TLS version")] {
+      let shown = log(unsupported, dropped);
+      assert_eq!(shown, ("the detail".into(), true), "{unsupported:?} {dropped}");
+    }
   }
 }
 

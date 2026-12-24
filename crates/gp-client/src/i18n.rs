@@ -230,7 +230,7 @@ pub(crate) fn reason(text: &str) -> Option<String> {
 }
 
 /// The text for a gateway the engine cannot serve; `None` for every other failure.
-pub(crate) fn unsupported(failure: &Failure) -> Option<SharedString> {
+fn unsupported(failure: &Failure) -> Option<SharedString> {
   let reason = reason(failure.unsupported.as_deref()?)?;
   Some(err_engine_unsupported(reason).into())
 }

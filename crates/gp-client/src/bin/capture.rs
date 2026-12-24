@@ -625,7 +625,11 @@ mod fixtures {
       "unsupported" => ended(DisconnectReason::Failed {
         failure: Failure {
           kind: FailureKind::TunnelFailed,
-          detail: "The tunnel engine cannot serve this gateway: client key: no signature scheme the gateway accepts"
+          // As backend 1.8 words it, with what to do about it.
+          detail: "The native tunnel engine cannot serve this gateway: client key: no signature scheme the gateway \
+                   accepts. To connect, choose the openconnect engine in the app. If the app makes no choice, set \
+                   engine = openconnect in /etc/gpservice/tunnel.conf, with this gateway in its gateways line if \
+                   there is one"
             .into(),
           server: Some("gw1.example.com".into()),
           unsupported: Some("client key: no signature scheme the gateway accepts".into()),

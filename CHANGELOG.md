@@ -29,7 +29,8 @@ versions **independently** of the backend (which the GUI updates from
 
 ### Changed
 - **One message for a gateway that the tunnel engine cannot serve.** It gives
-  the reason and no longer advises the openconnect engine
+  the reason and no longer advises the openconnect engine. The line above the
+  button now shows what the backend says about it, with what to do next
   ([#51](https://github.com/techneut92/gp-client/issues/51)).
 - **The example in the VPNC script field** is the path of the script that comes
   with the backend, `/usr/libexec/gpclient/vpnc-script`

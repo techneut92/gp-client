@@ -1,6 +1,7 @@
 // ConnectAuth carries tunnel.rekey and leaves tunnel.engine to the backend. The backend names the engine that
 // runs: native, then openconnect with the advice to choose native, as 1.8 does when its own settings file asks
-// for openconnect. It says why the engine cannot serve a gateway: a skipped one, then the only one.
+// for openconnect. It says why the engine cannot serve a gateway: a skipped one, then the only one, where the
+// detail of the failure also says what to do about it.
 {"property":"Version","value":"1.8.0 (mock)"}
 {"property":"Features","value":["tunnelEngine"]}
 {"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com"}}}}
@@ -35,4 +36,4 @@
 {"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"},"tunnel":{"engine":null,"rekey":"lifetime"}}}}
 {"reply":{"ok":4}}
 {"emit":{"attempt":4,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
-{"emit":{"attempt":4,"state":{"kind":"disconnected","reason":{"kind":"failed","failure":{"kind":{"code":"tunnelFailed"},"detail":"The tunnel engine cannot serve this gateway: no common TLS version","server":"gw1.example.com","unsupported":"no common TLS version"}}}},"afterMs":50}
+{"emit":{"attempt":4,"state":{"kind":"disconnected","reason":{"kind":"failed","failure":{"kind":{"code":"tunnelFailed"},"detail":"The native tunnel engine cannot serve this gateway: no common TLS version. To connect, choose the openconnect engine in the app. If the app makes no choice, set engine = openconnect in /etc/gpservice/tunnel.conf, with this gateway in its gateways line if there is one","server":"gw1.example.com","unsupported":"no common TLS version"}}}},"afterMs":50}

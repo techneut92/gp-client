@@ -387,8 +387,8 @@ impl MainView {
       .children(action)
   }
 
-  /// The log line: the step while connecting, the failure's detail unless the hero already gives its
-  /// reason, the gateway's message when it ended the session, the card-removed notice (1.18, Q5).
+  /// The log line: the step while connecting, the failure's detail unless it only repeats the hero (a
+  /// refused proxy), the gateway's message when it ended the session, the card-removed notice (1.18, Q5).
   pub(super) fn footer_log(&self, conn: &ConnSnapshot) -> (SharedString, bool) {
     if self.local.no_identity {
       return (i18n::main_add_identity_first().into(), true);
@@ -396,15 +396,6 @@ impl MainView {
     match (conn.kind(), &conn.ended) {
       (3, _) if conn.proxy_refused.is_some() => (SharedString::default(), false),
       (1, _) => (conn.step.as_ref().map(i18n::progress).unwrap_or_default(), false),
-      (
-        3,
-        Some(
-          DisconnectReason::Failed { failure }
-          | DisconnectReason::Dropped {
-            failure: Some(failure), ..
-          },
-        ),
-      ) if i18n::unsupported(failure).is_some() => (SharedString::default(), false),
       (3, Some(DisconnectReason::Failed { failure })) => (failure.detail.clone().into(), true),
       (3, Some(DisconnectReason::Dropped { failure, .. })) => (
         failure.as_ref().map(|f| f.detail.clone()).unwrap_or_default().into(),
