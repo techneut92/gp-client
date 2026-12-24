@@ -1,0 +1,2 @@
+# The hashes of these texts are compared, so git changes no line end.
+*.txt -text

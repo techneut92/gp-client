@@ -1,0 +1,446 @@
+; The installer of GP Client for Windows. build.ps1 collects the files, checks them and compiles this script.
+; docs/packaging.md says what it does and why.
+;
+; There are two forms, and none is made by default. Release is the installer. Test is one that needs no rights: another
+; name, a folder below the temporary one, no service, no driver and no shortcut. Only Test may run where it was built.
+
+#if Defined(Release) == Defined(Test)
+  #error Say which form: /dRelease, or /dTest=<a folder below the temporary folder>
+#endif
+
+#define AppId "io.github.techneut92.GPClient"
+#define ServiceName "io.github.techneut92.GPService"
+
+#define WintunZip "wintun-0.14.1.zip"
+#define WintunUrl "https://www.wintun.net/builds/" + WintunZip
+#define WintunZipHash "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
+#define WintunDllHash "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
+; Of LICENSE.txt in the zip, and of wintun-LICENSE.txt here, which the wizard shows.
+#define WintunLicenseHash "183adac21e7d96c508c8fd34d394b7b6708bc81564ad1bad61ab66143a008cd2"
+#if GetSHA256OfFile(AddBackslash(SourcePath) + "wintun-LICENSE.txt") != WintunLicenseHash
+  #error wintun-LICENSE.txt is not the licence of this version of Wintun
+#endif
+
+#ifdef Test
+  #if Pos(LowerCase(AddBackslash(GetEnv("TEMP"))), LowerCase(Test)) != 1 || Pos("..", Test) != 0
+    #error The folder of the form for tests is not below the temporary folder
+  #endif
+  #define SetupId "GPClientInstallerTest"
+  #define Name "GP Client Installer Test"
+  #define Dir Test
+#else
+  #define SetupId AppId
+  #define Name "GP Client"
+  #define Dir "{autopf}\GP Client"
+#endif
+#define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\" + SetupId + "_is1"
+
+[Setup]
+AppId={#SetupId}
+AppName={#Name}
+AppVersion={#Version}
+AppPublisher=GP Client
+AppPublisherURL=https://github.com/techneut92/gp-client
+DefaultDirName={#Dir}
+; The service runs as SYSTEM, so only a folder where nobody else can write is safe. PrepareToInstall refuses /DIR.
+DisableDirPage=yes
+UsePreviousAppDir=no
+DisableProgramGroupPage=yes
+#ifdef Test
+PrivilegesRequired=lowest
+#else
+PrivilegesRequired=admin
+#endif
+MinVersion=10.0.22000
+SetupArchitecture=x64
+; Not x64compatible: on Arm the driver for x64 does not load.
+ArchitecturesAllowed=x64os
+LicenseFile=wintun-LICENSE.txt
+CloseApplications=force
+RestartApplications=no
+SetupMutex={#SetupId}.Setup,Global\{#SetupId}.Setup
+SetupLogging=yes
+UninstallLogging=yes
+WizardStyle=modern dynamic
+SetupIconFile=..\..\assets\icons\gp-client.ico
+WizardSmallImageFile=..\..\assets\icons\256x256\io.github.techneut92.GPClient.png
+UninstallDisplayIcon={app}\gp-client.exe
+VersionInfoVersion={#Version}
+Compression=lzma2/max
+SolidCompression=yes
+ShowLanguageDialog=auto
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl,en.isl"
+Name: "nl"; MessagesFile: "compiler:Languages\Dutch.isl,nl.isl"
+
+[InstallDelete]
+; The list of an older version can name what is no longer in it.
+Type: filesandordirs; Name: "{app}\licenses"
+
+[Files]
+Source: "{#Stage}\gp-client.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\gp-client-sso.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\gpservice.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "{tmp}\wintun\bin\amd64\wintun.dll"; DestDir: "{app}"; Hash: "{#WintunDllHash}"; Flags: external ignoreversion; Check: WintunNeeded
+Source: "{tmp}\wintun\LICENSE.txt"; DestDir: "{app}"; Hash: "{#WintunLicenseHash}"; Flags: external ignoreversion; Check: WintunNeeded
+#ifdef Test
+Source: "test\service.cmd"; DestDir: "{app}"; Flags: ignoreversion
+#endif
+
+#ifndef Test
+[Icons]
+; The id is the one that the app gives itself, so that its windows and notifications belong to this shortcut.
+Name: "{autoprograms}\GP Client"; Filename: "{app}\gp-client.exe"; AppUserModelID: "{#AppId}"
+#endif
+
+[Run]
+; Never elevated. Setup starts it as the user who started Setup, and when that was elevated already, Explorer does it.
+Filename: "{app}\gp-client.exe"; Description: "{cm:LaunchProgram,GP Client}"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: not StartedElevated
+Filename: "{win}\explorer.exe"; Parameters: """{app}\gp-client.exe"""; Description: "{cm:LaunchProgram,GP Client}"; Flags: postinstall nowait skipifsilent runascurrentuser; Check: StartedElevated
+
+[Code]
+const
+  // An installation that went well but for the service.
+  ExitWithoutService = 10;
+
+var
+  Known, Elevated: Boolean;
+  Updating, Stopped, Copied, ServiceFailed: Boolean;
+  Agreed: TInputOptionWizardPage;
+  Others: String;
+  OthersPage: TOutputMsgWizardPage;
+  Download: TDownloadWizardPage;
+
+// {app} has no value before the installation begins.
+function Installed(const Name: String): String;
+begin
+  Result := AddBackslash(ExpandConstant('{#Dir}')) + Name;
+end;
+
+function HasHash(const Path, Hash: String): Boolean;
+begin
+  Result := False;
+  if FileExists(Path) then
+    try
+      Result := SameText(GetSHA256OfFile(Path), Hash);
+    except
+      Log(GetExceptionMessage);
+    end;
+end;
+
+// False while a program runs from it.
+function CanReplace(const Path: String): Boolean;
+begin
+  Result := True;
+  if FileExists(Path) then
+    try
+      TFileStream.Create(Path, fmOpenReadWrite or fmShareExclusive).Free;
+    except
+      Result := False;
+    end;
+end;
+
+function Execute(const Path, Parameters: String): Integer;
+begin
+  if not ExecAndLogOutput(Path, Parameters, '', SW_SHOWNORMAL, ewWaitUntilTerminated, Result, nil) then
+    Log(Format('%s did not start: %s', [Path, SysErrorMessage(Result)]));
+end;
+
+// The service, and the service manager of Windows. A script stands for both in the form for tests.
+function Service(const Command: String): Integer;
+begin
+#ifdef Test
+  Result := Execute(Installed('service.cmd'), Command);
+#else
+  Result := Execute(Installed('gpservice.exe'), Command);
+#endif
+end;
+
+procedure ServiceManager(const Command: String);
+begin
+#ifdef Test
+  Execute(Installed('service.cmd'), Command);
+#else
+  Execute(ExpandConstant('{sys}\net.exe'), Command + ' {#ServiceName}');
+#endif
+end;
+
+// Whether what Setup starts as the user who started it would be elevated: Setup itself was then started elevated.
+function StartedElevated: Boolean;
+var
+  Code: Integer;
+begin
+  if not Known then begin
+    // The label of a high integrity level.
+    Elevated := not ExecAsOriginalUser(ExpandConstant('{cmd}'), '/d /c ""' + ExpandConstant('{sys}') + '\whoami.exe" /groups | "' +
+      ExpandConstant('{sys}') + '\findstr.exe" /c:"S-1-16-12288""', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code = 0);
+    Known := True;
+    if Elevated then
+      Log('Setup was started elevated, so Explorer starts the app')
+    else
+      Log('Setup starts the app as the user who started Setup');
+  end;
+  Result := Elevated;
+end;
+
+function WintunNeeded: Boolean;
+begin
+  Result := not HasHash(Installed('wintun.dll'), '{#WintunDllHash}') or
+    not HasHash(Installed('LICENSE.txt'), '{#WintunLicenseHash}');
+end;
+
+// What else on this computer uses Wintun, one on each line. Its DLL can remove or stop these. This only reads.
+function OthersOfWintun: String;
+var
+#ifdef Test
+  Root: String;
+#endif
+  Names: TArrayOfString;
+  Key, Text: String;
+  Version: Int64;
+  I: Integer;
+begin
+  Result := '';
+#ifdef Test
+  #define Devices "HKCU, Root + "
+  Root := '{#UninstallKey}\Test\Enum\';
+#else
+  #define Devices "HKLM, 'SYSTEM\CurrentControlSet\Enum\' + "
+#endif
+  if RegGetSubkeyNames({#Devices}'SWD\Wintun', Names) then
+    for I := 0 to GetArrayLength(Names) - 1 do begin
+      Key := 'SWD\Wintun\' + Names[I];
+      if not RegQueryStringValue({#Devices}Key, 'FriendlyName', Text) and
+         not RegQueryStringValue({#Devices}Key, 'DeviceDesc', Text) then
+        Text := Names[I];
+      // Ours, from a version that was removed.
+      if Pos('GP Client Tunnel', Text) <> 1 then
+        Result := Result + #13#10 + Text;
+    end;
+  if RegGetSubkeyNames({#Devices}'ROOT\NET', Names) then
+    for I := 0 to GetArrayLength(Names) - 1 do begin
+      Key := 'ROOT\NET\' + Names[I];
+      if RegQueryMultiStringValue({#Devices}Key, 'HardwareID', Text) and (Pos('wintun'#0, Lowercase(Text + #0)) > 0) then begin
+        if not RegQueryStringValue({#Devices}Key, 'FriendlyName', Text) and
+           not RegQueryStringValue({#Devices}Key, 'DeviceDesc', Text) then
+          Text := 'ROOT\NET\' + Names[I];
+        Result := Result + #13#10 + Text;
+      end;
+    end;
+  if GetPackedVersion(ExpandConstant('{sys}\drivers\wintun.sys'), Version) and
+     (ComparePackedVersion(Version, PackVersionComponents(0, 14, 0, 0)) < 0) then
+    Result := Result + #13#10 + FmtMessage(CustomMessage('OtherDriver'), [VersionToStr(Version)]);
+  Result := Trim(Result);
+end;
+
+function HasWebView2: Boolean;
+var
+  Version: String;
+begin
+  #define WebView2 "Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+  Result := (RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\{#WebView2}', 'pv', Version) or
+    RegQueryStringValue(HKCU, 'Software\{#WebView2}', 'pv', Version)) and (Version <> '') and (Version <> '0.0.0.0');
+end;
+
+function InitializeSetup: Boolean;
+var
+  Text: String;
+  There, New: Int64;
+begin
+  Result := True;
+  Updating := RegQueryStringValue(HKA, '{#UninstallKey}', 'DisplayVersion', Text);
+  if Updating and StrToVersion(Text, There) and StrToVersion('{#Version}', New) and
+     (ComparePackedVersion(There, New) > 0) then begin
+    SuppressibleMsgBox(FmtMessage(CustomMessage('NewerThere'), [Text, '{#Version}']), mbError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
+
+procedure InitializeWizard;
+begin
+  Agreed := CreateInputOptionPage(wpWelcome, CustomMessage('AgreedCaption'), CustomMessage('AgreedDescription'),
+    CustomMessage('AgreedText'), False, False);
+  Agreed.Add(CustomMessage('AgreedBox'));
+  Others := OthersOfWintun;
+  OthersPage := CreateOutputMsgPage(Agreed.ID, CustomMessage('OthersCaption'), CustomMessage('OthersDescription'),
+    FmtMessage(CustomMessage('OthersText'), [Others]));
+  Download := CreateDownloadPage(SetupMessage(msgWizardPreparing), CustomMessage('DownloadDescription'), nil);
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = Agreed.ID) and Updating or
+    (PageID = OthersPage.ID) and ((Others = '') or not WintunNeeded) or
+    (PageID = wpLicense) and not WintunNeeded;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := (CurPageID <> Agreed.ID) or Agreed.Values[0] or WizardSilent;
+  if not Result then
+    MsgBox(CustomMessage('AgreedNeeded'), mbError, MB_OK);
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo,
+  MemoTasksInfo: String): String;
+begin
+  Result := FmtMessage(CustomMessage('ReadyVersions'), ['{#Version}', '{#ServiceVersion}']) + NewLine + Space +
+    ExpandConstant('{#Dir}');
+  if Updating then
+    Result := Result + NewLine + NewLine + CustomMessage('ReadyUpdate');
+  if WintunNeeded then
+    Result := Result + NewLine + NewLine + CustomMessage('ReadyWintun');
+  if not HasWebView2 then
+    Result := Result + NewLine + NewLine + CustomMessage('ReadyWebView2');
+end;
+
+// Puts the files of Wintun into the temporary folder of Setup, or says why it cannot.
+function GetWintun: String;
+var
+  Zip, Beside, Url: String;
+begin
+  Result := '';
+  Zip := ExpandConstant('{tmp}\{#WintunZip}');
+  Beside := ExpandConstant('{src}\{#WintunZip}');
+  Url := '{#WintunUrl}';
+#ifdef Test
+  Url := ExpandConstant('{param:WintunUrl|{#WintunUrl}}');
+#endif
+  // First copied, then checked: others can write in the folder of Setup.
+  if CopyFile(Beside, Zip, False) and HasHash(Zip, '{#WintunZipHash}') then
+    Log('Takes ' + Beside)
+  else begin
+    DeleteFile(Zip);
+    Download.Clear;
+    Download.Add(Url, '{#WintunZip}', '{#WintunZipHash}');
+    Download.Show;
+    try
+      try
+        Download.Download;
+      except
+        if Download.AbortedByUser then
+          Result := CustomMessage('WintunStopped')
+        else
+          Result := FmtMessage(CustomMessage('WintunFailed'), [AddPeriod(GetExceptionMessage), '{#WintunUrl}']);
+        if FileExists(Beside) then
+          Result := Result + #13#10#13#10 + FmtMessage(CustomMessage('WintunBeside'), ['{#WintunZip}']);
+      end;
+    finally
+      Download.Hide;
+    end;
+  end;
+  // With tar of Windows: the library of Inno Setup for a zip has a license of its own and makes this file larger.
+  if (Result = '') and (Execute(ExpandConstant('{sys}\tar.exe'), ExpandConstant('-xf "{tmp}\{#WintunZip}" -C "{tmp}"')) <> 0) then
+    Result := FmtMessage(CustomMessage('WintunFailed'), ['tar.exe', '{#WintunUrl}']);
+end;
+
+// Everything that can go wrong without a change comes before the first change, which ends the VPN.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  if not PathSame(WizardDirValue, ExpandConstant('{#Dir}')) then
+    Result := FmtMessage(CustomMessage('FixedFolder'), [ExpandConstant('{#Dir}')])
+  else if WintunNeeded then begin
+    if not WizardSilent then
+      Result := GetWintun
+    else if Others <> '' then
+      Result := FmtMessage(CustomMessage('OthersText'), [Others])
+    else if ExpandConstant('{param:AcceptWintunLicense}') <> 'yes' then
+      Result := CustomMessage('SilentLicense')
+    else
+      Result := GetWintun;
+  end;
+  if (Result <> '') or not FileExists(Installed('gpservice.exe')) then
+    exit;
+  Stopped := True;
+  ServiceManager('stop');
+  // The service says that it stopped a moment before its process ends.
+  I := 0;
+  while not CanReplace(Installed('gpservice.exe')) do begin
+    I := I + 1;
+    if I > 40 then begin
+      Result := CustomMessage('ServiceStays');
+      exit;
+    end;
+    Sleep(500);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+begin
+  if CurStep = ssPostInstall then begin
+    Copied := True;
+    WizardForm.StatusLabel.Caption := CustomMessage('ServiceStarts');
+    Code := Service('install');
+    ServiceFailed := Code <> 0;
+    if ServiceFailed then
+      SuppressibleMsgBox(FmtMessage(CustomMessage('ServiceFailed'), [IntToStr(Code), ExpandConstant('{log}')]),
+        mbError, MB_OK, IDOK);
+  end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := 0;
+  if ServiceFailed then
+    Result := ExitWithoutService;
+end;
+
+procedure DeinitializeSetup;
+begin
+  // An update that did not go on leaves the old version as it was.
+  if Stopped and not Copied then
+    ServiceManager('start');
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := True;
+  while Result and not (CanReplace(ExpandConstant('{app}\gp-client.exe')) and
+                        CanReplace(ExpandConstant('{app}\gp-client-sso.exe'))) do
+    Result := SuppressibleMsgBox(CustomMessage('StillRuns'), mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+end;
+
+// What the app writes for its user, in the registry of `User`, and only where it names this program.
+procedure Forget(const User: String);
+var
+  App, Command: String;
+begin
+  App := Lowercase('"' + ExpandConstant('{app}\gp-client.exe') + '"');
+  if RegQueryStringValue(HKU, User + '\Software\Microsoft\Windows\CurrentVersion\Run', 'GP Client', Command) and
+     (Pos(App, Lowercase(Command)) = 1) then
+    RegDeleteValue(HKU, User + '\Software\Microsoft\Windows\CurrentVersion\Run', 'GP Client');
+  if RegQueryStringValue(HKU, User + '\Software\Classes\globalprotectcallback\shell\open\command', '', Command) and
+     (Pos(App, Lowercase(Command)) = 1) then
+    RegDeleteKeyIncludingSubkeys(HKU, User + '\Software\Classes\globalprotectcallback');
+  RegDeleteKeyIncludingSubkeys(HKU, User + '\Software\Classes\AppUserModelId\{#AppId}');
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Users: TArrayOfString;
+  Code, I: Integer;
+begin
+  if (CurUninstallStep = usUninstall) and FileExists(ExpandConstant('{app}\gpservice.exe')) then begin
+    // Before a file goes: without the program nothing could clean up any more.
+    Code := Service('uninstall');
+    if (Code <> 0) and (SuppressibleMsgBox(FmtMessage(CustomMessage('ServiceNotRemoved'), [IntToStr(Code)]),
+        mbError, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDNO) then
+      Abort;
+  end;
+  // The users who are signed in: Windows has no others at hand.
+  if (CurUninstallStep = usPostUninstall) and RegGetSubkeyNames(HKU, '', Users) then
+    for I := 0 to GetArrayLength(Users) - 1 do
+      if Pos('_Classes', Users[I]) = 0 then
+#ifdef Test
+        Forget(Users[I] + '\{#UninstallKey}\Test');
+#else
+        Forget(Users[I]);
+#endif
+end;
