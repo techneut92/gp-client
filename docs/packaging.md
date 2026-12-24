@@ -89,13 +89,18 @@ included, is in `[package.metadata.deb]` and
   entry once it is dated), that is never marked latest: neither GP Client
   1.6.1, which asks for the latest release, nor 2.0, which skips pre-releases,
   offers it as an update. An rc does not go to COPR on its own (see COPR).
-- `scripts/test-release-scripts.sh` tests `check-version.sh` and
-  `release-assets-check.sh`; the lint workflow runs it.
+- `scripts/test-release-scripts.sh` tests `check-version.sh`,
+  `check-service-tag.sh` and `release-assets-check.sh`; the lint workflow runs
+  it.
 - `packaging/flatpak/cargo-sources.sh --check` must pass, which the release
   checks run too.
-- `packaging/windows/service-tag.txt` names the release of the service that
-  goes into the installer for Windows. That release has to exist, and both
-  lock files have to name the same `gp-protocol`.
+- `packaging/windows/service-tag.txt` has to name the newest release of the
+  service, which goes into the installer for Windows, and both lock files the
+  same `gp-protocol`. The app looks for no newer service on Windows, so an old
+  one stays until the next release of the app. `scripts/check-service-tag.sh`
+  stops a release tag that names another one, and an rc gets a note in the job
+  summary. To keep an older one on purpose, add the line
+  `without vX.Y.Z: <reason>` below the tag, with the newest release in it.
 - The release checks also run the tests marked `at_release`. No text waits for
   a caller (`i18n/pending-keys.txt` is empty), no item in
   `crates/gp-client/src` expects to be dead code (`expect(dead_code)`), every

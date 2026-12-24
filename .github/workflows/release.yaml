@@ -61,6 +61,22 @@ jobs:
           scripts/check-version.sh "$TAG"
           scripts/check-version.sh --versions "$TAG" | tee -a "$GITHUB_OUTPUT"
 
+      # Gates a release tag. A pull request, a manual run and an rc tag only get what it says in the job summary.
+      - name: The installer for Windows gets the newest release of the service
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-rc.') }}
+        run: |
+          status=0
+          said=$(gh api --paginate 'repos/techneut92/GlobalProtect-Service/releases?per_page=100' \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' |
+            scripts/check-service-tag.sh 2>&1) || status=$?
+          echo "$said"
+          printf '### The service for Windows\n\n%s\n' "$said" >>"$GITHUB_STEP_SUMMARY"
+          if [ "$GATE" = true ]; then
+            exit "$status"
+          fi
+
       - name: No 1.x, Node, pnpm or AppImage file remains
         run: |
           left=$(git ls-files | grep -E -i '^(src-tauri|ui)/|(^|/)node_modules/|(^|/)(package(-lock)?\.json|pnpm-(lock|workspace)\.yaml|\.npmrc|yarn\.lock)$|appimage' || true)
@@ -525,7 +541,7 @@ jobs:
 
       - id: service
         name: The release of the service that goes into the installer
-        run: Add-Content $env:GITHUB_OUTPUT "tag=$(Get-Content gp-client\packaging\windows\service-tag.txt)"
+        run: Add-Content $env:GITHUB_OUTPUT "tag=$(Get-Content gp-client\packaging\windows\service-tag.txt -TotalCount 1)"
 
       - uses: actions/checkout@v7
         with:

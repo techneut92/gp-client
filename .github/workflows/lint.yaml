@@ -30,7 +30,7 @@ jobs:
       - name: Test scripts/build-budget.sh
         run: scripts/test-build-budget.sh
 
-      - name: Test scripts/check-version.sh and scripts/release-assets-check.sh
+      - name: Test the scripts that check a release
         run: scripts/test-release-scripts.sh
 
       - name: Install build packages

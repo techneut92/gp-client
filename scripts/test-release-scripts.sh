@@ -1,16 +1,17 @@
 #!/bin/sh
-# Checks scripts/check-version.sh and scripts/release-assets-check.sh on a copy of the files they read:
-# which tags and repository states pass, the package versions of an rc and a release, and which asset
-# sets are refused.
+# Checks scripts/check-version.sh, scripts/check-service-tag.sh and scripts/release-assets-check.sh on a copy
+# of the files they read: which tags and repository states pass, the package versions of an rc and a release,
+# which release of the service is refused, and which asset sets are.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fake=$work/root
-for file in scripts/check-version.sh scripts/release-assets-check.sh Cargo.toml Cargo.lock CHANGELOG.md \
+for file in scripts/check-version.sh scripts/check-service-tag.sh scripts/release-assets-check.sh Cargo.toml Cargo.lock CHANGELOG.md \
   packaging/rpm/gp-client.spec packaging/arch/PKGBUILD packaging/alpine/APKBUILD \
-  packaging/flatpak/io.github.techneut92.GPClient.yml packaging/linux/io.github.techneut92.GPClient.metainfo.xml; do
+  packaging/flatpak/io.github.techneut92.GPClient.yml packaging/linux/io.github.techneut92.GPClient.metainfo.xml \
+  packaging/windows/service-tag.txt; do
   mkdir -p "$(dirname "$fake/$file")"
   cp "$root/$file" "$fake/$file"
 done
@@ -91,6 +92,27 @@ appstream=$version
 arch=$version
 apk=$version"
 check fail "$fake/scripts/check-version.sh" --versions v0.0.1
+
+# service EXPECTED FILE [TAG...]: the releases TAG of the service, with FILE as service-tag.txt.
+service() {
+  expected=$1
+  printf "$2" >"$fake/packaging/windows/service-tag.txt"
+  shift 2
+  printf '%s\n' "$@" >"$work/tags"
+  check "$expected" "$fake/scripts/check-service-tag.sh" <"$work/tags"
+}
+
+service pass "$(cat "$root/packaging/windows/service-tag.txt")\n" "$(head -n 1 "$root/packaging/windows/service-tag.txt")"
+service pass 'v1.10.0\n' v1.10.0 v1.9.0 v1.9.1
+service pass 'v1.10.0\n' v1.9.0 v1.10.0 v2.0.0-rc.1
+service fail 'v1.9.0\n' v1.10.0 v1.9.0
+service fail 'v2.0.0\n' v1.10.0
+service fail 'v2.0.0-rc.1\n' v1.10.0 v2.0.0-rc.1
+service fail 'v1.10.0\n'
+service pass 'v1.9.0\nwithout v1.10.0: it needs another gp-protocol\n' v1.10.0 v1.9.0
+service fail 'v1.9.0\nwithout v1.10.0: it needs another gp-protocol\n' v1.10.1 v1.10.0 v1.9.0
+service fail 'v1.9.0\nwithout v1.10.0\n' v1.10.0 v1.9.0
+service fail 'without v1.10.0: no tag\n' v1.10.0
 
 installer=gp-client-$version-x64-setup.exe
 
