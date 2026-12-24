@@ -733,8 +733,8 @@ mod tests {
   }
 
   /// A full page of releases as large as GitHub lists them, about 44 KB each, arrives within the
-  /// timeout on a 1 Mbit/s link that both lookups share. Time runs five times faster here: a fifth of
-  /// the 10 s timeout at five times the rate.
+  /// timeout on a 1 Mbit/s link that both lookups share. Time runs twice as fast here: half of the 10 s
+  /// timeout at twice the rate.
   #[tokio::test]
   async fn a_full_page_arrives_within_the_timeout_on_a_slow_link() {
     let server = serve(|path| {
@@ -746,11 +746,11 @@ mod tests {
       });
       Reply::Slow {
         body: serde_json::Value::from_iter(page).to_string(),
-        rate: 5 * 125_000 / 2,
+        rate: 2 * 125_000 / 2,
       }
     })
     .await;
-    let updates = Updates::new(lookup(server.url(), Duration::from_secs(2)));
+    let updates = Updates::new(lookup(server.url(), Duration::from_secs(5)));
     assert_eq!(
       updates
         .latest(&repo("o/big"), false, Instant::now())
