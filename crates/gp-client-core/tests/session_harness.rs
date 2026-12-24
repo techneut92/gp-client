@@ -312,7 +312,7 @@ fn own_process(_root: &Path, _private_net: bool) -> Command {
   command
 }
 
-/// Removes the sign-in links of a test, whatever became of its process.
+/// Removes the sign-in links of a test, whatever became of its process, and what Windows notes of links that it opened.
 #[cfg(windows)]
 fn remove_links(command: &Command) {
   let scheme = command
@@ -320,6 +320,10 @@ fn remove_links(command: &Command) {
     .find_map(|(name, value)| value.filter(|_| name == PIPE_ENV));
   let scheme = scheme.and_then(|scheme| scheme.to_str()).expect("the name of the pipe");
   let _ = windows_registry::CURRENT_USER.remove_tree(format!(r"Software\Classes\{scheme}"));
+  let notes = r"Software\Microsoft\Windows\CurrentVersion\ApplicationAssociationToasts";
+  if let Ok(notes) = windows_registry::CURRENT_USER.options().write().open(notes) {
+    let _ = notes.remove_value(format!("{scheme}_{scheme}"));
+  }
 }
 
 /// Windows ends no process with the one that started it.
