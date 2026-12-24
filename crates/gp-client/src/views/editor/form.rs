@@ -355,26 +355,32 @@ pub(crate) fn cert_label(cert: &CertInfo) -> String {
   joined(&[cert.cn(), &device])
 }
 
-/// What tells a certificate from another one of its holder: the slot's purpose, on Windows the issuer.
+/// What tells a certificate from another one of its holder: the slot's purpose, on Windows the end of its serial number
+/// where two are alike. Those that an authority gives out together begin the same.
 pub(crate) fn cert_origin(cert: &CertInfo) -> String {
   if !cert.from_windows() {
     return cert.slot.clone();
   }
-  let some = |value: &str, text: fn(&str) -> String| if value.is_empty() { String::new() } else { text(value) };
-  joined(&[
-    &some(&cert.issuer, |issuer| i18n::manager_issued_by(issuer)),
-    &some(&cert.serial, |serial| i18n::manager_cert_serial(serial)),
-  ])
+  let from = cert.serial.len().saturating_sub(8);
+  match cert.serial.get(from..) {
+    Some(end) if !end.is_empty() => i18n::manager_cert_serial(end),
+    _ => String::new(),
+  }
 }
 
-/// A certificate's sub-line: its origin and the expiry when known.
+/// Who issued a certificate that Windows listed.
+pub(crate) fn cert_issuer(cert: &CertInfo) -> Option<String> {
+  (cert.from_windows() && !cert.issuer.is_empty()).then(|| i18n::manager_issued_by(&cert.issuer))
+}
+
+/// A certificate's sub-line: its origin and the expiry when known. The issuer comes last, where a narrow line ends.
 pub(crate) fn cert_sub(cert: &CertInfo) -> String {
   let expires = if cert.expiry.is_empty() {
     String::new()
   } else {
     i18n::manager_expires(&cert.expiry)
   };
-  joined(&[&cert_origin(cert), &expires])
+  joined(&[&cert_origin(cert), &expires, &cert_issuer(cert).unwrap_or_default()])
 }
 
 /// The chosen certificate. A module of Linux says nothing about one that Windows listed.
@@ -887,15 +893,15 @@ mod tests {
       ..CertInfo::default()
     };
     let twin = CertInfo {
-      serial: "5f02".into(),
+      serial: "1f00005f029a3c61d27be48f05000000005f02".into(),
       ..cert.clone()
     };
     with_locale(Locale::En, || {
       assert_eq!(cert_label(&cert), "Doe, Jane \"JD\"");
-      assert_eq!(cert_sub(&cert), "issued by Example CA \u{b7} expires 2027-03-01");
+      assert_eq!(cert_sub(&cert), "expires 2027-03-01 \u{b7} issued by Example CA");
       assert_eq!(
         cert_sub(&twin),
-        "issued by Example CA \u{b7} serial number 5f02 \u{b7} expires 2027-03-01"
+        "serial number ending in 00005f02 \u{b7} expires 2027-03-01 \u{b7} issued by Example CA"
       );
     });
     let mut draft = blank(Some("/usr/lib64/opensc-pkcs11.so"));

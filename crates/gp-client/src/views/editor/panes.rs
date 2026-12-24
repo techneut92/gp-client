@@ -553,7 +553,8 @@ impl Editor {
       })
   }
 
-  /// The selected certificate's origin and expiry, or that the scan does not show it (M1, M15).
+  /// The selected certificate's origin and expiry, or that the scan does not show it (M1, M15). On Windows its issuer is
+  /// on a line of its own, since that name can be long.
   fn cert_detail(&self, frame: &Frame) -> Div {
     let line = detail().debug_selector(|| "editor-cert-detail".into());
     let uri = frame.draft.cert_uri();
@@ -569,17 +570,24 @@ impl Editor {
       form::Expiry::Expired => Some(usage::BODY_ERROR.text),
       form::Expiry::Valid | form::Expiry::Unknown => None,
     };
-    line
-      .child(form::cert_origin(cert))
+    let origin = form::cert_origin(cert);
+    let alone = cfg!(windows) && origin.is_empty();
+    let about = line
+      .when(!alone, |line| line.child(origin))
       .when(!cert.expiry.is_empty(), |line| {
         line
-          .child(div().text_color(usage::BODY_SEPARATOR.text).child("\u{b7}"))
+          .when(!alone, |line| {
+            line.child(div().text_color(usage::BODY_SEPARATOR.text).child("\u{b7}"))
+          })
           .child(
             div()
               .when_some(color, |exp, color| exp.text_color(color).font_weight(W600))
               .child(i18n::manager_expires(&cert.expiry)),
           )
-      })
+      });
+    div()
+      .child(about)
+      .children(form::cert_issuer(cert).map(|issuer| self::line().mt(px(3.)).child(issuer)))
   }
 
   fn cert_file(&self, frame: &Frame) -> Div {

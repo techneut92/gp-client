@@ -98,7 +98,11 @@ fn certs() -> Vec<CertInfo> {
       ..CertInfo::default()
     };
     return vec![
-      cert("01", "Example CA", "2099-06-30"),
+      // As long as those of a real authority, whose number shows where two are alike.
+      CertInfo {
+        serial: "1f00005f029a3c61d27be48f05000000005f02".to_owned(),
+        ..cert("01", "Example Organization Issuing CA 02", "2099-06-30")
+      },
       cert("03", "Example Old CA", "2020-01-31"),
     ];
   }

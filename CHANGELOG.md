@@ -56,9 +56,10 @@ versions **independently** of the backend (which the GUI updates from
 - **The certificates of a smart card on Windows.** The editor and the question for
   the PIN list what Windows has of your smart cards, so there is no module to
   choose. Two certificates with one name show who issued them and until when they
-  are valid. When a certificate is not in Windows, such as that of an identity
-  that was made on Linux, GP Client asks for one and says why, and the identity
-  keeps its own. A remembered PIN that the card refused is forgotten. While the app
+  are valid, and also the end of their serial number when those are the same.
+  When a certificate is not in Windows, such as that of an identity that was made
+  on Linux, GP Client asks for one and says why, and the identity keeps its own. A
+  remembered PIN that the card refused is forgotten. While the app
   runs, no card gets a PIN that one refused, since a card locks after a few wrong
   ones. The service signs in with the card, so the card stays in while you are
   connected.
