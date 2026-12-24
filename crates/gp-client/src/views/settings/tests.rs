@@ -18,7 +18,7 @@ use gp_client_core::system::{
   APP_VERSION, BackendGate, BackendInfo, InstallKind, InstallOutcome, Release, RestartKind, RunningAs,
   SelfUpdateOutcome,
 };
-use gpui_kit::{Entity, Modifiers, TestAppContext, TextRun, VisualTestContext, base, font, point};
+use gpui_kit::{Entity, Font, FontWeight, Modifiers, TestAppContext, TextRun, VisualTestContext, base, font, point};
 
 use super::SettingsView;
 use super::about::{self, run_message};
@@ -27,10 +27,18 @@ use crate::i18n::{self, Locale, with_locale};
 use crate::store::headless::{Core, english, real_text, start};
 use crate::store::{self, SettingsTab, Store, UiState, UpdateRun, UpdateStep};
 use crate::theme::fonts::UI_FAMILY;
-use crate::theme::tokens::{COMPACT, LINE_HEIGHT_TEXT};
+use crate::theme::tokens::{COMPACT, LINE_HEIGHT_TEXT, W600};
 use crate::theme::{exact, motion, px, text_px, text_size};
 use crate::views::SurfaceView;
 use crate::windows::{self, Surface};
+
+const METHODS: [AuthMethod; 5] = [
+  AuthMethod::Password,
+  AuthMethod::SmartCard,
+  AuthMethod::CertFile,
+  AuthMethod::Saml,
+  AuthMethod::Auto,
+];
 
 /// How long core may take, in real time, on its own threads.
 const WAIT: Duration = Duration::from_secs(20);
@@ -957,12 +965,18 @@ fn copy_diagnostics_copies_what_core_reports(cx: &mut TestAppContext) {
   assert!(!read(&mut w, |view| view.about.copied));
 }
 
-/// The identities tab in every language, with `count` identities and the text as wide as on the screen.
+/// The identities tab in every language, with `count` identities, of each method in turn, and the text as
+/// wide as on the screen.
 fn identities_in_every_language(count: usize, test: impl Fn(Locale, &mut Window<Core>)) {
   for locale in Locale::ALL {
     with_locale(locale, || {
       let mut app = up_to_date();
-      app.identities = vec![identity("Work", AuthMethod::Password); count];
+      app.identities = METHODS
+        .into_iter()
+        .cycle()
+        .take(count)
+        .map(|method| identity("Work", method))
+        .collect();
       let mut w = open(app, SettingsTab::Identities, &mut real_text());
       // The second frame has the scroll bar that the first one asks for.
       draw(&mut w.vcx);
@@ -971,21 +985,41 @@ fn identities_in_every_language(count: usize, test: impl Fn(Locale, &mut Window<
   }
 }
 
-/// Beside the longest name of a method, and also with a scroll bar.
+/// For each method, and also with a scroll bar.
 #[test]
-fn the_address_of_a_portal_is_whole_in_the_list_of_identities() {
-  identities_in_every_language(12, |locale, w| {
-    let place = w.vcx.debug_bounds("settings-portal-0").expect("the address");
-    let needs = w.vcx.update(|window, _| {
-      let text = "vpn.example.com";
+fn the_portal_and_the_method_are_whole_in_the_list_of_identities() {
+  let width = |w: &mut Window<Core>, text: &'static str, size, weight| {
+    w.vcx.update(|window, _| {
       let run = TextRun {
-        font: font(UI_FAMILY),
+        font: Font {
+          weight,
+          ..font(UI_FAMILY)
+        },
         ..window.text_style().to_run(text.len())
       };
       let system = window.text_system();
-      system.shape_line(text.into(), text_px(11.5), &[run], None).width()
-    });
-    assert!(place.size.width >= needs, "{locale:?}: {place:?} for {needs:?}");
+      system.shape_line(text.into(), text_px(size), &[run], None).width()
+    })
+  };
+  identities_in_every_language(12, |locale, w| {
+    for (portal, name, method) in [
+      ("settings-portal-0", "settings-method-0", METHODS[0]),
+      ("settings-portal-1", "settings-method-1", METHODS[1]),
+      ("settings-portal-2", "settings-method-2", METHODS[2]),
+      ("settings-portal-3", "settings-method-3", METHODS[3]),
+      ("settings-portal-4", "settings-method-4", METHODS[4]),
+    ] {
+      let place = w.vcx.debug_bounds(portal).expect("the address");
+      let needs = width(w, "vpn.example.com", 11.5, FontWeight::NORMAL);
+      assert!(
+        place.size.width >= needs,
+        "{locale:?} {method:?}: {place:?} for {needs:?}"
+      );
+      let place = w.vcx.debug_bounds(name).expect("the method");
+      let text = super::identities::auth_name(method);
+      let needs = width(w, text, 11., W600) + px(20.) + exact(2.);
+      assert!(place.size.width >= needs, "{locale:?} {text}: {place:?} for {needs:?}");
+    }
   });
 }
 

@@ -37,8 +37,9 @@ versions **independently** of the backend (which the GUI updates from
   and the icons are three quarters of their size on Linux. Texts shrink less, so
   the smallest ones stay readable, and the greys of the texts are lighter: each of
   them now has the contrast that WCAG asks for. The editor, the settings and their
-  side menu are a little larger in proportion, for the texts. Nothing changes on
-  Linux.
+  side menu are a little larger in proportion, for the texts. In the list of
+  identities a sign-in with a username and password is called "Password", which
+  fits. Nothing changes on Linux.
 
 ### Fixed
 

@@ -27,12 +27,13 @@ pub(super) fn auth_icon(method: AuthMethod) -> Icon {
   }
 }
 
-/// The badge text (4.3).
+/// The badge text (4.3). The compact list has no room for the long name of a password sign-in.
 pub(super) fn auth_name(method: AuthMethod) -> &'static str {
   match method {
     AuthMethod::SmartCard => i18n::main_auth_smart_card(),
     AuthMethod::CertFile => i18n::main_auth_cert_file(),
     AuthMethod::Saml => i18n::main_auth_saml(),
+    AuthMethod::Password if COMPACT => i18n::manager_password(),
     AuthMethod::Password => i18n::main_auth_password(),
     AuthMethod::Auto => i18n::main_auth_auto(),
   }
@@ -173,6 +174,7 @@ fn row(index: usize, identity: &IdentitySummary, window: &mut Window, cx: &mut A
     )
     .child(
       div()
+        .debug_selector(move || format!("settings-method-{index}"))
         // The name of the method gives way to the name and the portal, which tell two identities apart.
         .map(|this| {
           if COMPACT {
