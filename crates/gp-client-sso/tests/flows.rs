@@ -1,5 +1,6 @@
 //! The sign-in helper cases of design 7.7: the real binary on a headless desktop of its own, against a local test
 //! server. Never the network, the user's display or the user's session bus.
+#![cfg(target_os = "linux")]
 
 mod support;
 

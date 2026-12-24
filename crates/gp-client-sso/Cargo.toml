@@ -1,6 +1,6 @@
 [package]
 name = "gp-client-sso"
-description = "Sign-in helper of GP Client: a short-lived GTK4 and WebKitGTK window for SAML sign-in."
+description = "Sign-in helper of GP Client: a short-lived window for SAML sign-in, with GTK4 and WebKitGTK on Linux."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,12 +11,18 @@ repository.workspace = true
 [dependencies]
 gp-sso.workspace = true
 gp-protocol.workspace = true
-gtk4.workspace = true
-webkit6.workspace = true
 serde_json.workspace = true
 libc.workspace = true
 
-[dev-dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk4.workspace = true
+webkit6.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+url.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 tempfile.workspace = true
 tokio.workspace = true
 hyper.workspace = true

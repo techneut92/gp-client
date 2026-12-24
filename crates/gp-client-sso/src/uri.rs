@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 use gtk4::glib::{Uri, UriFlags};
 
 struct Web {
@@ -9,6 +10,7 @@ struct Web {
 }
 
 impl Web {
+  #[cfg(target_os = "linux")]
   fn parse(uri: &str) -> Option<Self> {
     let parsed = Uri::parse(uri, UriFlags::ENCODED | UriFlags::PARSE_RELAXED).ok()?;
     let scheme = parsed.scheme().to_ascii_lowercase();
@@ -27,6 +29,27 @@ impl Web {
       port: u16::try_from(parsed.port()).ok().filter(|port| *port != default_port),
       path: parsed.path().to_string(),
       query: parsed.query().map(|query| query.to_string()),
+    })
+  }
+
+  /// As the browser engine of Windows reads an address.
+  #[cfg(windows)]
+  fn parse(uri: &str) -> Option<Self> {
+    let parsed = url::Url::parse(uri).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+      return None;
+    }
+    let host = match parsed.host()? {
+      url::Host::Domain(name) => name.to_owned(),
+      url::Host::Ipv4(address) => address.to_string(),
+      url::Host::Ipv6(address) => address.to_string(),
+    };
+    Some(Self {
+      scheme: parsed.scheme().to_owned(),
+      host,
+      port: parsed.port(),
+      path: parsed.path().to_owned(),
+      query: parsed.query().map(str::to_owned),
     })
   }
 
@@ -118,7 +141,11 @@ mod tests {
       display_address("https://user:pw@IdP.Example.com:8443/sso/saml?SAMLRequest=abc#frag"),
       shown("idp.example.com:8443", "/sso/saml?SAMLRequest=abc")
     );
-    assert_eq!(display_address("https://idp.example.com"), shown("idp.example.com", ""));
+    let root = if cfg!(windows) { "/" } else { "" };
+    assert_eq!(
+      display_address("https://idp.example.com"),
+      shown("idp.example.com", root)
+    );
     assert_eq!(
       display_address("https://[2001:db8::1]:443/x"),
       shown("[2001:db8::1]", "/x")

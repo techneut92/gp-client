@@ -32,6 +32,14 @@ const SCRIPT_WORLD: &str = "gp-client-sso";
 
 /// Runs the sign-in window until it ends the process.
 pub fn run(request: SsoRequest) -> ! {
+  if let Err(err) = gtk::init() {
+    end::finish(failed(
+      FailureKind::SignInCrashed,
+      format!("GTK could not start: {err}"),
+      None,
+    ));
+  }
+  note!("{}", toolkits());
   let app = gtk::Application::builder()
     .application_id(APP_ID)
     .flags(gio::ApplicationFlags::NON_UNIQUE)
@@ -44,6 +52,19 @@ pub fn run(request: SsoRequest) -> ! {
   });
   app.run_with_args::<&str>(&[]);
   end::finish(end::internal("the sign-in window ended without a result"))
+}
+
+/// The GTK and WebKitGTK versions loaded at run time.
+pub fn toolkits() -> String {
+  format!(
+    "GTK {}.{}.{}, WebKitGTK {}.{}.{}",
+    gtk::major_version(),
+    gtk::minor_version(),
+    gtk::micro_version(),
+    webkit6::functions::major_version(),
+    webkit6::functions::minor_version(),
+    webkit6::functions::micro_version()
+  )
 }
 
 /// The read-only address: `host[:port]` in a label of its own, so a long path or query never hides the end of the host,

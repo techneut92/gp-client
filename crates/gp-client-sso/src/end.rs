@@ -3,7 +3,10 @@
 
 use std::fs::File;
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::fd::AsFd;
+#[cfg(windows)]
+use std::os::windows::io::AsHandle;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -88,10 +91,14 @@ pub fn finish(result: SsoResult) -> ! {
   exit_now(code)
 }
 
-/// Keeps stdout for the result line: fd 1 becomes stderr, so nothing GTK, WebKit or the processes they start print
-/// reaches the GUI as a result, and stdout ends when the helper does.
+/// Keeps stdout for the result line: fd 1 becomes stderr, so nothing the window, its browser engine or the processes
+/// they start print reaches the GUI as a result, and stdout ends when the helper does.
 pub fn reserve_stdout() {
-  match std::io::stdout().as_fd().try_clone_to_owned() {
+  #[cfg(unix)]
+  let channel = std::io::stdout().as_fd().try_clone_to_owned();
+  #[cfg(windows)]
+  let channel = std::io::stdout().as_handle().try_clone_to_owned();
+  match channel {
     Ok(channel) => {
       let _ = RESULT.set(File::from(channel));
       redirect_stdout_to_stderr();
@@ -100,11 +107,14 @@ pub fn reserve_stdout() {
   }
 }
 
+/// On Windows this also changes the standard handle, and with it the stdout of std.
 #[expect(unsafe_code, reason = "dup2 has no safe wrapper in std")]
 fn redirect_stdout_to_stderr() {
+  const STDOUT: i32 = 1;
+  const STDERR: i32 = 2;
   // SAFETY: both descriptors are open for the whole process; no Rust value owns fd 1, and `RESULT` holds its own
-  // close-on-exec duplicate of the old stdout.
-  if unsafe { libc::dup2(libc::STDERR_FILENO, libc::STDOUT_FILENO) } < 0 {
+  // duplicate of the old stdout, which no process that starts from here inherits.
+  if unsafe { libc::dup2(STDERR, STDOUT) } < 0 {
     note!(
       "stdout could not be pointed at stderr: {}",
       std::io::Error::last_os_error()
@@ -142,6 +152,7 @@ fn claim() {
   }
 }
 
+#[cfg(unix)]
 #[expect(
   unsafe_code,
   reason = "_exit ends the process at once from any thread, without exit handlers GTK and WebKit may still use"
@@ -149,4 +160,92 @@ fn claim() {
 fn exit_now(code: i32) -> ! {
   // SAFETY: `_exit` takes no pointers, touches no Rust state and never returns.
   unsafe { libc::_exit(code) }
+}
+
+/// `_exit` would first let every loaded library end, in a process whose other threads are gone by then.
+#[cfg(windows)]
+#[expect(
+  unsafe_code,
+  reason = "TerminateProcess ends the process at once from any thread, without code a library may still run"
+)]
+fn exit_now(code: i32) -> ! {
+  use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+  // SAFETY: the pseudo handle of this process is always valid, and the call takes no pointers.
+  unsafe { TerminateProcess(GetCurrentProcess(), code.cast_unsigned()) };
+  std::process::abort()
+}
+
+#[cfg(test)]
+mod tests {
+  use std::process::{Command, Stdio};
+
+  use gp_sso::contract::RetryReason;
+
+  use super::*;
+
+  const ROLE: &str = "GP_SSO_TEST_ROLE";
+
+  /// No test: a helper for the two below, in a process of its own.
+  #[test]
+  fn a_helper() {
+    let Some(role) = std::env::var_os(ROLE) else {
+      return;
+    };
+    reserve_stdout();
+    println!("not a result");
+    watch_stdin();
+    if role == "waits" {
+      note!("waiting");
+      loop {
+        thread::park();
+      }
+    }
+    finish(match role.to_str().unwrap() {
+      "retry" => SsoResult::Retry {
+        reason: RetryReason::LoadFailed,
+        origins: Vec::new(),
+      },
+      "cancelled" => SsoResult::Cancelled,
+      _ => internal("no such role"),
+    })
+  }
+
+  fn helper(role: &str) -> std::process::Child {
+    Command::new(std::env::current_exe().unwrap())
+      .args(["--exact", "end::tests::a_helper", "--nocapture"])
+      .env(ROLE, role)
+      .stdin(Stdio::piped())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped())
+      .spawn()
+      .unwrap()
+  }
+
+  #[test]
+  fn a_result_is_the_last_line_of_stdout_and_other_output_goes_to_stderr() {
+    for (role, code) in [("cancelled", 1), ("retry", 4), ("failed", 3)] {
+      let mut child = helper(role);
+      let stdin = child.stdin.take();
+      let output = child.wait_with_output().unwrap();
+      drop(stdin);
+      let (stdout, stderr) = (
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+      );
+      let result: SsoResult = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+      assert_eq!((result.exit_code(), output.status.code()), (code, Some(code)), "{role}");
+      assert!(!stdout.contains("not a result"), "{stdout}");
+      assert!(stderr.contains("not a result"), "{stderr}");
+    }
+  }
+
+  #[test]
+  fn the_end_of_stdin_ends_the_helper_without_a_result() {
+    let mut child = helper("waits");
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(!stdout.contains('{'), "{stdout}");
+  }
 }
