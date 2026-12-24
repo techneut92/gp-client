@@ -597,20 +597,22 @@ impl Editor {
       .child(self.input(Text::Password, ""))
   }
 
-  /// The rekey policy with, under it, the minutes where it uses them.
+  /// The rekey policy with, beside it, the minutes where it uses them.
   fn rekey(&self, draft: &Identity) -> Div {
     let minutes = NumericField::RekeyMinutes;
-    div()
+    let policy = div()
       .child(label(i18n::settings_rekey()))
-      .child(self.menu("editor-rekey", Pick::Rekey))
-      .when(draft.uses_rekey_minutes(), |rekey| {
-        rekey
-          .child(label(i18n::settings_lbl_rekey_minutes()).mt(px(14.)))
-          .child(self.input(Text::RekeyMinutes, ""))
-          .when(!minutes.accepts(draft.rekey_minutes), |rekey| {
-            rekey.child(error(form::numeric_rule(minutes)).debug_selector(|| "editor-rekey-error".into()))
-          })
-      })
+      .child(self.menu("editor-rekey", Pick::Rekey));
+    if !draft.uses_rekey_minutes() {
+      return policy;
+    }
+    let minutes = div()
+      .child(label(i18n::settings_lbl_rekey_minutes()))
+      .child(self.input(Text::RekeyMinutes, ""))
+      .when(!minutes.accepts(draft.rekey_minutes), |field| {
+        field.child(error(form::numeric_rule(minutes)).debug_selector(|| "editor-rekey-error".into()))
+      });
+    grid(12., vec![policy, minutes])
   }
 
   /// The proxy and, once it is filled in, its login. Each error shows under the value it is about.
