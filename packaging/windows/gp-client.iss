@@ -64,6 +64,7 @@ UninstallLogging=yes
 WizardStyle=modern dynamic
 SetupIconFile=..\..\assets\icons\gp-client.ico
 WizardSmallImageFile=..\..\assets\icons\256x256\io.github.techneut92.GPClient.png
+WizardSmallImageFileDynamicDark=..\..\assets\icons\256x256\io.github.techneut92.GPClient.png
 UninstallDisplayIcon={app}\gp-client.exe
 VersionInfoVersion={#Version}
 Compression=lzma2/max
@@ -414,12 +415,15 @@ var
 begin
   App := Lowercase('"' + ExpandConstant('{app}\gp-client.exe') + '"');
   if RegQueryStringValue(HKU, User + '\Software\Microsoft\Windows\CurrentVersion\Run', 'GP Client', Command) and
-     (Pos(App, Lowercase(Command)) = 1) then
-    RegDeleteValue(HKU, User + '\Software\Microsoft\Windows\CurrentVersion\Run', 'GP Client');
+     (Pos(App, Lowercase(Command)) = 1) and
+     RegDeleteValue(HKU, User + '\Software\Microsoft\Windows\CurrentVersion\Run', 'GP Client') then
+    Log('No start at sign-in any more for ' + User);
   if RegQueryStringValue(HKU, User + '\Software\Classes\globalprotectcallback\shell\open\command', '', Command) and
-     (Pos(App, Lowercase(Command)) = 1) then
-    RegDeleteKeyIncludingSubkeys(HKU, User + '\Software\Classes\globalprotectcallback');
-  RegDeleteKeyIncludingSubkeys(HKU, User + '\Software\Classes\AppUserModelId\{#AppId}');
+     (Pos(App, Lowercase(Command)) = 1) and
+     RegDeleteKeyIncludingSubkeys(HKU, User + '\Software\Classes\globalprotectcallback') then
+    Log('No callback address any more for ' + User);
+  if RegDeleteKeyIncludingSubkeys(HKU, User + '\Software\Classes\AppUserModelId\{#AppId}') then
+    Log('No name for notifications any more for ' + User);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -427,7 +431,9 @@ var
   Users: TArrayOfString;
   Code, I: Integer;
 begin
-  if (CurUninstallStep = usUninstall) and FileExists(ExpandConstant('{app}\gpservice.exe')) then begin
+  if CurUninstallStep <> usUninstall then
+    exit;
+  if FileExists(ExpandConstant('{app}\gpservice.exe')) then begin
     // Before a file goes: without the program nothing could clean up any more.
     Code := Service('uninstall');
     if (Code <> 0) and (SuppressibleMsgBox(FmtMessage(CustomMessage('ServiceNotRemoved'), [IntToStr(Code)]),
@@ -435,7 +441,7 @@ begin
       Abort;
   end;
   // The users who are signed in: Windows has no others at hand.
-  if (CurUninstallStep = usPostUninstall) and RegGetSubkeyNames(HKU, '', Users) then
+  if RegGetSubkeyNames(HKU, '', Users) then
     for I := 0 to GetArrayLength(Users) - 1 do
       if Pos('_Classes', Users[I]) = 0 then
 #ifdef Test

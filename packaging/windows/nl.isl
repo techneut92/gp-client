@@ -4,6 +4,7 @@
 WizardLicense=Licentie van Wintun
 LicenseLabel=GP Client heeft de netwerkadapter van Wintun nodig. Die hoort niet bij GP Client.
 LicenseLabel3=Setup haalt Wintun 0.14.1 op bij de makers, op wintun.net. Dit is hun licentie. U kunt pas verder als u die accepteert.
+CannotContinue=Klik op Vorige om het opnieuw te proberen, of op Annuleren om Setup af te sluiten.
 UninstalledAll=%1 is verwijderd.%n%nUw identiteiten en instellingen staan er nog. Wilt u die ook weg hebben, verwijder dan deze mappen:%n%n%%APPDATA%%\gp-client%n%%LOCALAPPDATA%%\io.github.techneut92.GPClient%n%nEen pincode die GP Client heeft onthouden staat in Referentiebeheer van Windows. Het stuurprogramma van Wintun blijft ook, want andere programma's kunnen het gebruiken.
 UninstalledMost=%1 is verwijderd, op een paar bestanden of mappen na. Die kunt u zelf verwijderen.%n%nUw identiteiten en instellingen staan er nog. Wilt u die ook weg hebben, verwijder dan deze mappen:%n%n%%APPDATA%%\gp-client%n%%LOCALAPPDATA%%\io.github.techneut92.GPClient%n%nEen pincode die GP Client heeft onthouden staat in Referentiebeheer van Windows. Het stuurprogramma van Wintun blijft ook, want andere programma's kunnen het gebruiken.
 
@@ -18,7 +19,7 @@ OthersDescription=GP Client kan de verbinding daarvan verbreken
 OthersText=GP Client gebruikt de netwerkadapter van Wintun, en iets anders op deze computer doet dat ook:%n%n%1%n%nAls Wintun voor GP Client start, verwijdert het adapters van een oude versie en adapters die uitgeschakeld zijn. Ook kan het een ouder stuurprogramma vervangen. Een andere VPN kan daardoor stoppen met werken.%n%nWeet u niet wat dit is, breek de installatie dan af.
 OtherDriver=een ouder stuurprogramma van Wintun, versie %1
 ReadyVersions=GP Client %1, met de service gpservice %2
-ReadyUpdate=Een VPN-verbinding via GP Client stopt nu. Maak na de update opnieuw verbinding.
+ReadyUpdate=Een VPN-verbinding via GP Client stopt als u op Installeren klikt. Maak na de update opnieuw verbinding.
 ReadyWintun=Wintun 0.14.1 komt van wintun.net, of uit het zipbestand ervan naast deze installer.
 ReadyWebView2=Microsoft Edge WebView2 staat niet op deze computer. Het inlogvenster van GP Client heeft het nodig. Haal het op bij Microsoft: https://developer.microsoft.com/microsoft-edge/webview2/
 DownloadDescription=Setup haalt Wintun op van wintun.net.
