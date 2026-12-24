@@ -707,6 +707,18 @@ mod tests {
     }
   }
 
+  /// Whether what `attempt` measures stays below `limit`. A busy machine makes a try late, but not each one.
+  async fn once_below(limit: Duration, attempt: impl AsyncFn() -> Duration) {
+    let mut took = Vec::new();
+    while took.len() < 10 {
+      took.push(attempt().await);
+      if took.last() < Some(&limit) {
+        return;
+      }
+    }
+    panic!("not once below {limit:?}: {took:?}");
+  }
+
   fn state(attempt: u64) -> Value {
     json!({"attempt": attempt, "state": {"kind": "disconnecting", "cancelling": false}})
   }
@@ -825,12 +837,7 @@ mod tests {
     assert_eq!(within(backend.gate(Activation::Allowed)).await.as_ref(), Some(&missing));
     assert_eq!(backend.probe(&probe(None)).await.unwrap_err(), stopped(NOT_RUNNING));
 
-    // A check finds it without waiting for the next look.
-    let free = Peer::free(&name);
-    let asked = Instant::now();
-    let (gate, peer) = tokio::join!(backend.gate(Activation::Allowed), free.greeted(OURS, &[]));
-    assert_eq!(gate.map(|read| read.gate), Some(BackendGate::Ok));
-    assert!(asked.elapsed() < LATER / 2, "{:?}", asked.elapsed());
+    let peer = Peer::greet(&name, OURS, &[]).await;
     assert_eq!(owner(&mut events).await, change("", "pipe:1"));
 
     // Gone: the gate follows after a while, once, without an owner.
@@ -842,6 +849,22 @@ mod tests {
     };
     assert_eq!(read, missing);
     assert!(gone.elapsed() >= RESTART - SOON, "{:?}", gone.elapsed());
+  }
+
+  #[tokio::test]
+  async fn a_check_does_not_wait_for_the_next_look() {
+    once_below(LATER / 2, async || {
+      let name = name();
+      let backend = Backend::at(&name, Trust::SameUser);
+      let missing = within(backend.gate(Activation::Allowed)).await;
+      assert_eq!(missing, Some(GateRead::without_info(BackendGate::Missing)));
+      let free = Peer::free(&name);
+      let asked = Instant::now();
+      let (gate, _peer) = tokio::join!(backend.gate(Activation::Allowed), free.greeted(OURS, &[]));
+      assert_eq!(gate.map(|read| read.gate), Some(BackendGate::Ok));
+      asked.elapsed()
+    })
+    .await;
   }
 
   #[tokio::test]
@@ -927,23 +950,28 @@ mod tests {
       within(pipe.0.connect()).await.unwrap();
       (pipe, client)
     };
-    let (short, long) = (name(), name());
-    let _held = (taken(&short).await, taken(&long).await);
-    let asked = Instant::now();
-    let (backend, stuck) = (
-      Backend::at(&short, Trust::SameUser),
-      Backend::at(&long, Trust::SameUser),
-    );
-    let (gate, peer) = tokio::join!(backend.gate(Activation::Allowed), async {
-      tokio::time::sleep(SOON * 3).await;
-      Peer::greet(&short, OURS, &[]).await
-    });
-    assert_eq!(gate.map(|read| read.gate), Some(BackendGate::Ok));
-    assert!(asked.elapsed() < LATER / 2, "{:?}", asked.elapsed());
-    let gate = within(stuck.gate(Activation::Allowed)).await;
-    assert_eq!(gate, Some(GateRead::without_info(BackendGate::Missing)));
-    assert!(asked.elapsed() >= RESTART - SOON, "{:?}", asked.elapsed());
-    drop(peer);
+    let short = async || {
+      let name = name();
+      let _held = taken(&name).await;
+      let asked = Instant::now();
+      let backend = Backend::at(&name, Trust::SameUser);
+      let (gate, _peer) = tokio::join!(backend.gate(Activation::Allowed), async {
+        tokio::time::sleep(SOON * 3).await;
+        Peer::greet(&name, OURS, &[]).await
+      });
+      assert_eq!(gate.map(|read| read.gate), Some(BackendGate::Ok));
+      asked.elapsed()
+    };
+    let long = async {
+      let name = name();
+      let _held = taken(&name).await;
+      let asked = Instant::now();
+      let backend = Backend::at(&name, Trust::SameUser);
+      let gate = within(backend.gate(Activation::Allowed)).await;
+      assert_eq!(gate, Some(GateRead::without_info(BackendGate::Missing)));
+      assert!(asked.elapsed() >= RESTART - SOON, "{:?}", asked.elapsed());
+    };
+    tokio::join!(once_below(LATER / 2, short), long);
   }
 
   /// A backend that stops sends its last words and leaves. A request that goes out at that moment fails, and

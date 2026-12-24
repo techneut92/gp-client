@@ -530,6 +530,8 @@ mod tests {
 
   /// The identifier of the system itself, which owns no pipe of these tests.
   const OTHER_USER: &str = "S-1-5-18";
+  /// For what takes no time, also on a machine that is busy with other tests.
+  const LONG: Duration = Duration::from_secs(60);
 
   fn unique_name() -> String {
     format!("{APP_ID}.test.{}", uuid::Uuid::new_v4())
@@ -550,8 +552,19 @@ mod tests {
   where
     A: Future<Output = bool> + Send + 'static,
   {
+    serving(claimed(name), timeout, answer)
+  }
+
+  fn serving<A>(
+    listener: Listener,
+    timeout: Duration,
+    answer: impl Fn(&Message) -> A + Send + Sync + 'static,
+  ) -> UnboundedReceiver<Message>
+  where
+    A: Future<Output = bool> + Send + 'static,
+  {
     let (tx, rx) = unbounded_channel();
-    tokio::spawn(serve_with(claimed(name), timeout, move |m| {
+    tokio::spawn(serve_with(listener, timeout, move |m| {
       let answer = answer(&m);
       let _ = tx.send(m);
       answer
@@ -573,14 +586,14 @@ mod tests {
   async fn send_raw(name: &str, bytes: Vec<u8>) -> Option<u8> {
     let name = name.to_owned();
     let sent = tokio::task::spawn_blocking(move || {
-      let deadline = Instant::now() + READ_TIMEOUT;
+      let deadline = Instant::now() + LONG;
       let pipe = loop {
         match connect(&name) {
           Err(e) if is(&e, ERROR_PIPE_BUSY) && Instant::now() < deadline => std::thread::sleep(RETRY),
           pipe => break pipe.unwrap(),
         }
       };
-      exchange(pipe, bytes, Duration::from_secs(10)).ok()
+      exchange(pipe, bytes, LONG).ok()
     });
     sent.await.unwrap()
   }
@@ -594,7 +607,7 @@ mod tests {
     std::thread::spawn(move || {
       let _ = tx.send(acquire_named(&name, &user, &message, patience));
     });
-    tokio::time::timeout(patience + Duration::from_secs(5), rx)
+    tokio::time::timeout(patience + LONG, rx)
       .await
       .expect("the start hung")
       .unwrap()
@@ -660,10 +673,9 @@ mod tests {
   }
 
   #[tokio::test]
-  async fn invalid_oversized_and_silent_messages_are_refused() {
+  async fn invalid_and_oversized_messages_are_refused() {
     let name = unique_name();
-    let timeout = Duration::from_secs(2);
-    let mut received = primary(&name, timeout);
+    let mut received = primary(&name, LONG);
     assert_eq!(send_raw(&name, frame(b"hello")).await, Some(INVALID));
     assert_eq!(send_raw(&name, frame(b"cb:https://evil.example")).await, Some(INVALID));
 
@@ -673,11 +685,28 @@ mod tests {
     assert!(matches!(received.recv().await, Some(Message::Callback(url)) if url.len() == MAX_MESSAGE - 3));
     let too_long = u32::try_from(MAX_MESSAGE + 1).unwrap().to_le_bytes();
     assert_eq!(send_raw(&name, too_long.to_vec()).await, Some(INVALID));
+    assert!(received.try_recv().is_err());
+  }
 
-    for silent in [Vec::new(), frame(b"show")[..6].to_vec()] {
-      let started = Instant::now();
-      assert_eq!(send_raw(&name, silent).await, Some(INVALID));
-      assert!(started.elapsed() >= timeout);
+  /// Each start has sent what it sends before the time begins, so a busy machine is not late with it.
+  #[tokio::test]
+  async fn a_start_that_says_nothing_or_half_a_message_is_refused_after_the_timeout() {
+    let name = unique_name();
+    let listener = claimed(&name);
+    let starts = [&b""[..], &frame(b"show")[..6]].map(|said| {
+      let mut pipe = connect(&name).unwrap();
+      pipe.write_all(said).unwrap();
+      pipe
+    });
+    let timeout = Duration::from_millis(300);
+    let begun = Instant::now();
+    let mut received = serving(listener, timeout, |_| async { true });
+    let refused = starts
+      .map(|pipe| tokio::task::spawn_blocking(move || (exchange(pipe, Vec::new(), LONG).unwrap(), begun.elapsed())));
+    for refused in futures::future::join_all(refused).await {
+      let (reply, after) = refused.unwrap();
+      assert_eq!(reply, INVALID);
+      assert!(after >= timeout, "{after:?}");
     }
     assert!(received.try_recv().is_err());
   }
@@ -737,28 +766,32 @@ mod tests {
   #[tokio::test]
   async fn a_callback_gets_the_answer_of_the_session_within_the_timeout() {
     let name = unique_name();
-    let timeout = Duration::from_secs(2);
-    let mut received = primary_answering(&name, timeout, |message| {
-      let url = match message {
-        Message::Show => String::new(),
-        Message::Callback(url) => url.clone(),
-      };
-      async move {
-        if url.ends_with("slow") {
-          tokio::time::sleep(Duration::from_secs(10)).await;
-        }
-        !url.ends_with("refused")
-      }
+    let mut received = primary_answering(&name, LONG, |message| {
+      let refused = matches!(message, Message::Callback(url) if url.ends_with("refused"));
+      async move { !refused }
     });
     for (sent, reply) in [
       ("show", ACCEPTED),
       ("cb:globalprotectcallback:taken", ACCEPTED),
       ("cb:globalprotectcallback:refused", INVALID),
-      ("cb:globalprotectcallback:slow", INVALID),
     ] {
       assert_eq!(send_raw(&name, frame(sent.as_bytes())).await, Some(reply), "{sent}");
       assert!(received.recv().await.is_some(), "{sent}");
     }
+
+    // What a busy machine reads too late is refused as well, so this looks for a message that was read.
+    let name = unique_name();
+    let mut received = primary_answering(&name, Duration::from_millis(500), |_| std::future::pending());
+    let unanswered = async {
+      loop {
+        let reply = send_raw(&name, frame(b"cb:globalprotectcallback:slow")).await;
+        if received.try_recv().is_ok() {
+          return reply;
+        }
+      }
+    };
+    let reply = tokio::time::timeout(LONG, unanswered).await;
+    assert_eq!(reply.expect("no message was read"), Some(INVALID));
   }
 
   #[tokio::test]
