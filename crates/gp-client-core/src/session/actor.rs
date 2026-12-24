@@ -263,6 +263,9 @@ struct Actor {
   /// An attempt of this app's ended before the backend gave it an id, while it ignored the states of
   /// any other; `State()` shows what runs now.
   resync_due: bool,
+  /// On Windows, this app's attempt that ended with its connection. The backend can run on, and then still ends
+  /// it: until it is done, that is no attempt of another client. A new backend on the bus never has it.
+  left: Option<u64>,
   /// A state older than the last `State()` reply said something else; `State()` follows once the
   /// inbox holds nothing more.
   recheck_due: bool,
@@ -408,6 +411,7 @@ pub(super) async fn run(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<
     vpnc_key: None,
     barrier: None,
     resync_due: false,
+    left: None,
     recheck_due: false,
     cancels,
     cancels_seen: 0,
@@ -829,6 +833,7 @@ impl Actor {
   fn backend_gone(&mut self) {
     let Some(a) = &mut self.attempt else { return };
     tracing::warn!("{BACKEND_LEFT} during attempt {:?}", a.id);
+    self.left = a.id.filter(|_| cfg!(windows) && !a.adopted());
     let reason = if a.cancelling {
       a.pending_end.take().unwrap_or(DisconnectReason::User)
     } else {
@@ -1039,7 +1044,13 @@ impl Actor {
   // ---- backend states
 
   async fn on_state(&mut self, owner: &str, attempt_id: u64, state: VpnState) {
-    if self.attempt.is_none() && view::is_active(&state) {
+    let active = view::is_active(&state);
+    self.left = self.left.filter(|&left| left == attempt_id && active);
+    if self.attempt.is_none() && active {
+      if self.left.is_some() {
+        tracing::debug!("the backend still ends attempt {attempt_id}, which ended with its connection");
+        return;
+      }
       tracing::info!("attempt {attempt_id} runs at the backend without this app; shown read-only");
       let mut adopted = Attempt::new(None);
       adopted.id = Some(attempt_id);
