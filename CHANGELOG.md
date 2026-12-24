@@ -15,11 +15,12 @@ versions **independently** of the backend (which the GUI updates from
 ### Removed
 - **The choice of a tunnel engine.** Which engine runs is up to the backend. An
   identity that had chosen openconnect now uses the backend's own engine, also
-  with a proxy, which 2.1.0 refused. That includes a 1.8 backend: there, only
-  `engine = openconnect` in `/etc/gpservice/tunnel.conf` still gives
-  openconnect. The Rekey menu stays, and a policy that an identity had beside
-  openconnect now counts. The stored choice is kept, so 2.1.0 finds it again
-  after a downgrade
+  with a proxy, which 2.1.0 refused. That includes a 1.8 backend, where only
+  its own settings file, `/etc/gpservice/tunnel.conf`, can still ask for
+  openconnect (`engine = openconnect` or `native = off`). An identity that had
+  chosen Native keeps it, also when that file has `engine = openconnect`. The
+  Rekey menu stays, and a policy that an identity had beside openconnect now
+  counts. The stored choice is kept, so 2.1.0 finds it again after a downgrade
   ([#51](https://github.com/techneut92/gp-client/issues/51)).
 - **The engine in the main window.** The connection details no longer name the
   engine, and the notice that advised another one is gone. The diagnostics

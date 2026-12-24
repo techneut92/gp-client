@@ -82,17 +82,24 @@ fn a_downgraded_1_6_1_reads_the_vault_2_0_writes() {
   }
 }
 
-/// 2.1.0 let an identity choose the engine. The choice is no longer sent, with a proxy or without one.
+/// 2.1.0 let an identity choose the engine. Only native is still asked for, with a proxy or without one.
 #[test]
-fn an_engine_that_2_1_0_stored_is_not_asked_for_and_survives_a_save() {
+fn of_the_engines_2_1_0_stored_only_native_is_asked_for_and_all_survive_a_save() {
   const PROXY: &str = "http://proxy.example.com:3128";
+  let engines = [
+    ("openconnect", Value::Null),
+    ("native", json!("native")),
+    ("later", Value::Null),
+  ];
+  let engine = |index: usize| &engines[index % engines.len()];
+  let has_proxy = |index: usize| index % 2 == 1;
   let dir = tempfile::tempdir().unwrap();
   let path = copy("identities.enc", dir.path());
   let key = key_of(&path);
   let mut stored = plaintext(&path, &key);
   for (index, identity) in stored.as_array_mut().unwrap().iter_mut().enumerate() {
-    identity["tunnel_engine"] = json!("openconnect");
-    if index % 2 == 1 {
+    identity["tunnel_engine"] = json!(engine(index).0);
+    if has_proxy(index) {
       identity["proxy"] = json!(PROXY);
     }
   }
@@ -103,12 +110,12 @@ fn an_engine_that_2_1_0_stored_is_not_asked_for_and_survives_a_save() {
   let mut vault = Vault::load(path.clone());
   vault.unlock_with_key(key.clone()).unwrap();
   let identities = vault.identities().unwrap().to_vec();
-  assert!(identities.len() > 1);
+  assert!(identities.len() >= 2 * engines.len());
   for (index, identity) in identities.iter().enumerate() {
     let proxy = identity.proxy_options().unwrap().map(|proxy| proxy.url);
-    assert_eq!(proxy.as_deref(), (index % 2 == 1).then_some(PROXY));
+    assert_eq!(proxy.as_deref(), has_proxy(index).then_some(PROXY));
     let tunnel = serde_json::to_value(identity.tunnel_options()).unwrap();
-    assert_eq!(tunnel["engine"], Value::Null, "{}", identity.name);
+    assert_eq!(tunnel["engine"], engine(index).1, "{}", identity.name);
 
     let mut changed = identity.clone();
     changed.mtu = 1300;

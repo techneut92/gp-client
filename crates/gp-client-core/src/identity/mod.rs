@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::pkcs11;
-use crate::protocol::{self, ClientOs, ClientProfile, IpPreference, ProxyOptions, Secret, TunnelOptions, TunnelRekey};
+use crate::protocol::{
+  self, ClientOs, ClientProfile, IpPreference, ProxyOptions, Secret, TunnelEngine, TunnelOptions, TunnelRekey,
+};
 use crate::session::snapshot::{IdentitySummary, SmartCardRef};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -498,8 +500,7 @@ impl Identity {
     }
   }
 
-  /// The tunnel options as stored; out-of-range numbers are sent unchanged (G10). Which engine runs is
-  /// up to the backend: a `tunnel_engine` that 2.1.0 stored stays in `rest`.
+  /// The tunnel options as stored; out-of-range numbers are sent unchanged (G10).
   pub fn tunnel_options(&self) -> TunnelOptions {
     TunnelOptions {
       mtu: self.mtu,
@@ -514,7 +515,7 @@ impl Identity {
       hip: self.hip,
       gateway_ip: self.gateway_ip(),
       auto_extend_session: self.auto_extend_session,
-      engine: None,
+      engine: self.stored_engine(),
       rekey: match self.rekey_policy() {
         RekeySetting::Default => None,
         RekeySetting::Gateway => Some(TunnelRekey::Gateway),
@@ -523,6 +524,13 @@ impl Identity {
         RekeySetting::Off => Some(TunnelRekey::Off),
       },
     }
+  }
+
+  /// Which engine runs is up to the backend, except for an identity that chose native in 2.1.0, whose
+  /// `tunnel_engine` stays in `rest`: a 1.8 backend whose settings file asks for openconnect would use that.
+  fn stored_engine(&self) -> Option<TunnelEngine> {
+    let stored = self.rest.get("tunnel_engine")?;
+    (stored == "native").then_some(TunnelEngine::Native)
   }
 
   /// The reported client; an empty User-Agent means the default (M14).

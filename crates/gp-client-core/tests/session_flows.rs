@@ -1155,67 +1155,81 @@ fn an_identity_with_a_proxy_never_connects_past_it() {
   });
 }
 
-/// Loads the vault with openconnect chosen for its only identity, as 2.1.0 stored it.
-async fn choose_openconnect(s: &Session) {
+/// Loads the vault with `engine` chosen for its only identity, as 2.1.0 stored it.
+async fn store_engine(s: &Session, engine: &str) {
   let path = config_home().join("gp-client/identities.enc");
   let file = std::fs::read(&path).unwrap();
   let salt = format::salt_of(&file).unwrap();
   let key = format::derive_key(VAULT_PIN, &salt);
   let mut stored: Value = serde_json::from_slice(&format::open(&key, &file).unwrap()).unwrap();
-  stored[0]["tunnel_engine"] = json!("openconnect");
+  stored[0]["tunnel_engine"] = json!(engine);
   let text = serde_json::to_vec(&stored).unwrap();
   std::fs::write(&path, format::seal(&key, &salt, &text)).unwrap();
   let unlocked = s.core.unlock(Zeroizing::new(VAULT_PIN.into())).await.unwrap();
   assert_eq!(unlocked, Ok(()));
 }
 
-/// Which engine runs is up to the backend, with a proxy and without one: the openconnect that 2.1.0 stored
-/// stops nothing, is not sent and stays in the vault.
+/// An identity that chose `engine` in 2.1.0 asks for `asked`, with a proxy and without one. The choice stops
+/// nothing and stays in the vault.
+fn a_stored_engine(name: &str, engine: &'static str, asked: Value) {
+  isolated(name, None, || async move {
+    let address = "http://proxy.example.com:3128";
+    let attempt = |id: u64, proxy: Value| {
+      let target = json!({"server": PORTAL, "proxy": proxy});
+      [
+        expect_request("Probe", json!({"target": target})),
+        password_prompt(),
+        expect_request("Probe", json!({"target": target})),
+        password_prompt(),
+        expect_request("ConnectAuth", json!({"target": target, "tunnel": {"engine": asked}})),
+        reply(json!(id), 0),
+        emit(id, connected_state(session_info(), "interactive")),
+        user_disconnect(id),
+      ]
+      .join("\n")
+    };
+    let scenario = [
+      json!({"property": "Features", "value": ["tunnelEngine", "proxy"]}).to_string(),
+      attempt(1, json!({"url": address})),
+      attempt(2, Value::Null),
+    ];
+    let mut s = Session::start_text(&scenario.join("\n")).await;
+    s.save(proxied(AuthMethod::Password, address, PROXY_USER, PROXY_PASSWORD))
+      .await;
+    store_engine(&s, engine).await;
+    for has_proxy in [true, false] {
+      if !has_proxy {
+        s.save(identity(AuthMethod::Password)).await;
+      }
+      let stored = s.stored().await;
+      assert_eq!(stored.rest["tunnel_engine"], engine);
+      assert_eq!(stored.has_proxy(), has_proxy);
+      let outcome = s.core.probe(ProbeForm { draft: stored }).await.unwrap();
+      assert!(matches!(outcome, ProbeOutcome::Password { .. }), "{outcome:?}");
+      let connected = s.connect_and_wait().await;
+      assert_eq!(connected.proxy_refused, None);
+      s.disconnect_and_wait().await;
+    }
+    s.finish().await;
+  });
+}
+
 #[test]
 fn an_identity_that_chose_openconnect_leaves_the_engine_to_the_backend() {
-  isolated(
+  a_stored_engine(
     "an_identity_that_chose_openconnect_leaves_the_engine_to_the_backend",
-    None,
-    || async {
-      let address = "http://proxy.example.com:3128";
-      let attempt = |id: u64, proxy: Value| {
-        let target = json!({"server": PORTAL, "proxy": proxy});
-        [
-          expect_request("Probe", json!({"target": target})),
-          password_prompt(),
-          expect_request("Probe", json!({"target": target})),
-          password_prompt(),
-          expect_request("ConnectAuth", json!({"target": target, "tunnel": {"engine": null}})),
-          reply(json!(id), 0),
-          emit(id, connected_state(session_info(), "interactive")),
-          user_disconnect(id),
-        ]
-        .join("\n")
-      };
-      let scenario = [
-        json!({"property": "Features", "value": ["tunnelEngine", "proxy"]}).to_string(),
-        attempt(1, json!({"url": address})),
-        attempt(2, Value::Null),
-      ];
-      let mut s = Session::start_text(&scenario.join("\n")).await;
-      s.save(proxied(AuthMethod::Password, address, PROXY_USER, PROXY_PASSWORD))
-        .await;
-      choose_openconnect(&s).await;
-      for has_proxy in [true, false] {
-        if !has_proxy {
-          s.save(identity(AuthMethod::Password)).await;
-        }
-        let stored = s.stored().await;
-        assert_eq!(stored.rest["tunnel_engine"], "openconnect");
-        assert_eq!(stored.has_proxy(), has_proxy);
-        let outcome = s.core.probe(ProbeForm { draft: stored }).await.unwrap();
-        assert!(matches!(outcome, ProbeOutcome::Password { .. }), "{outcome:?}");
-        let connected = s.connect_and_wait().await;
-        assert_eq!(connected.proxy_refused, None);
-        s.disconnect_and_wait().await;
-      }
-      s.finish().await;
-    },
+    "openconnect",
+    Value::Null,
+  );
+}
+
+/// A 1.8 backend would otherwise run openconnect when its own settings file asks for it.
+#[test]
+fn an_identity_that_chose_native_still_asks_for_it() {
+  a_stored_engine(
+    "an_identity_that_chose_native_still_asks_for_it",
+    "native",
+    json!("native"),
   );
 }
 
