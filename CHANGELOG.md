@@ -31,8 +31,10 @@ versions **independently** of the backend (which the GUI updates from
   log to `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`.
   The app can talk to a backend over a named pipe and finds it again when it
   comes back. One that leaves right after each connection counts as missing.
-  Only tests do so yet: there is no service to install, and until the app can
-  check that the installed service serves the pipe, it does not connect to it.
+  Before it sends anything, it checks that the system or the administrators own
+  the pipe and that Windows runs what serves it as the service of GP Client. When
+  something else has that name, the window says so and what to do, and nothing is
+  sent. There is no service to install yet.
 - **A smaller and more readable design on Windows.** The windows, the distances
   and the icons are three quarters of their size on Linux. Texts shrink less, so
   the smallest ones stay readable, and the greys of the texts are lighter: each of

@@ -178,7 +178,7 @@ pub(crate) fn path(name: &str) -> String {
   format!(r"\\.\pipe\{name}")
 }
 
-fn wide(text: &str) -> Vec<u16> {
+pub(crate) fn wide(text: &str) -> Vec<u16> {
   text.encode_utf16().chain(Some(0)).collect()
 }
 
@@ -277,14 +277,23 @@ fn exchange(mut pipe: File, message: Vec<u8>, timeout: Duration) -> std::io::Res
 
 /// The start that the user just made may come forward; this passes that right to the running instance,
 /// whose window opens in its place.
-#[expect(unsafe_code, reason = "GetNamedPipeServerProcessId, AllowSetForegroundWindow")]
+#[expect(unsafe_code, reason = "AllowSetForegroundWindow")]
 fn allow_foreground(pipe: &File) {
-  let mut process = 0;
-  // SAFETY: the handle stays open for the borrow and `process` is a live local.
-  if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &raw mut process) } != 0 {
+  if let Ok(process) = server_process(pipe) {
     // SAFETY: the call takes a number. Where it fails, the window only blinks in the task bar.
     unsafe { AllowSetForegroundWindow(process) };
   }
+}
+
+/// The process that serves the pipe behind a client's handle.
+#[expect(unsafe_code, reason = "GetNamedPipeServerProcessId")]
+pub(crate) fn server_process(pipe: &impl AsRawHandle) -> std::io::Result<u32> {
+  let mut process = 0;
+  // SAFETY: the handle stays open for the borrow and `process` is a live local.
+  if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &raw mut process) } == 0 {
+    return Err(Error::last_os_error());
+  }
+  Ok(process)
 }
 
 /// Memory that Windows gave out and wants back through `LocalFree`.
@@ -438,6 +447,12 @@ pub(crate) async fn release() {
 fn server(pipe: OwnedHandle) -> std::io::Result<NamedPipeServer> {
   // SAFETY: the handle is a pipe made for overlapped use, and its ownership goes along.
   unsafe { NamedPipeServer::from_raw_handle(pipe.into_raw_handle()) }
+}
+
+/// A pipe that belongs to the user of this process, also when that is an administrator.
+#[cfg(test)]
+pub(crate) fn own_pipe(name: &str) -> std::io::Result<NamedPipeServer> {
+  server(create(name, &own_user()?, true)?)
 }
 
 /// `deliver` takes each valid message and answers whether it was accepted.

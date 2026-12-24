@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
-use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
 use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
 use zeroize::Zeroizing;
 
@@ -34,9 +34,15 @@ use crate::protocol::{
   Target, TunnelStatistics,
 };
 use crate::runtime::{Bus, Trust};
+use crate::service;
 use crate::single_instance;
 use crate::system::BackendGate;
 
+/// The installed service: its name in Windows, and that of its pipe.
+const SERVICE: &str = "io.github.techneut92.GPService";
+/// The owners that the pipe of a service can have, the system and the administrators. A user without their
+/// rights can give a pipe neither of them.
+const PRIVILEGED: [&str; 2] = ["S-1-5-18", "S-1-5-32-544"];
 /// How long a backend that has just gone, or whose pipes are all taken, may stay away before the gate says that
 /// it is missing: a service that is started again is back well within it.
 const RESTART: Duration = Duration::from_secs(5);
@@ -66,7 +72,8 @@ enum Link {
   /// Nothing yet, or the backend has just gone. It always becomes one of the others.
   Looking,
   Open(Arc<Connection>),
-  /// A backend that speaks other versions of the protocol. It gets nothing after its `Hello`.
+  /// A backend that speaks other versions of the protocol, which gets nothing after its `Hello`, or something
+  /// that is not the backend, which gets nothing at all.
   Refused(GateRead),
   Missing,
 }
@@ -168,11 +175,7 @@ impl Backend {
   /// Begins to look for the backend, and does not wait for it.
   pub(crate) async fn connect(bus: &Bus) -> std::io::Result<Self> {
     match bus {
-      // The name of the pipe of the installed service, with `Trust::Service` and the check that belongs to it.
-      Bus::System => Err(Error::new(
-        ErrorKind::Unsupported,
-        "there is no service for Windows yet",
-      )),
+      Bus::System => Ok(Self::at(SERVICE, Trust::Service)),
       Bus::Session => Err(Error::new(ErrorKind::Unsupported, "there is no bus on Windows")),
       Bus::Pipe { name, trust } => Ok(Self::at(name, *trust)),
     }
@@ -347,20 +350,38 @@ impl Backend {
 }
 
 /// Whether what serves the pipe may get requests. Runs before the first byte goes out.
-fn check(
-  trust: Trust,
-  #[allow(unused_variables, reason = "only tests need it yet")] pipe: &NamedPipeClient,
-) -> Result<(), String> {
-  match trust {
-    // The check of the owner of the pipe and of the process of the service comes here. Until it exists,
-    // nothing passes.
-    Trust::Service => Err("it cannot be told from another program yet".to_owned()),
+fn check(trust: Trust, pipe: &NamedPipeClient) -> Result<(), String> {
+  let owner = single_instance::owner(pipe).map_err(|e| format!("its owner is unknown: {e}"))?;
+  let passed = match trust {
+    Trust::Service => {
+      let process = single_instance::server_process(pipe).map_err(|e| format!("its process is unknown: {e}"))?;
+      let service = service::process_of(SERVICE).map_err(|e| format!("the service is unknown: {e}"))?;
+      privileged(&owner).and_then(|()| same_process(process, service))
+    }
+    #[cfg(debug_assertions)]
+    Trust::Administrators => privileged(&owner),
     #[cfg(any(test, feature = "test-support"))]
-    Trust::SameUser => match (single_instance::owner(pipe), single_instance::default_owner()) {
-      (Ok(owner), Ok(own)) if owner == own => Ok(()),
-      (Ok(_), Ok(_)) => Err("another user serves the pipe".to_owned()),
-      (Err(e), _) | (_, Err(e)) => Err(format!("the owner of the pipe is unknown: {e}")),
-    },
+    Trust::SameUser => {
+      let own = single_instance::default_owner().map_err(|e| format!("our own user is unknown: {e}"))?;
+      (owner == own).then_some(()).ok_or("another user serves it")
+    }
+  };
+  passed.map_err(str::to_owned)
+}
+
+fn privileged(owner: &str) -> Result<(), &'static str> {
+  let known = PRIVILEGED.contains(&owner);
+  known
+    .then_some(())
+    .ok_or("neither the system nor the administrators own it")
+}
+
+/// The owner alone does not name the service: another program with the rights of an administrator has the same.
+fn same_process(process: u32, service: Option<u32>) -> Result<(), &'static str> {
+  match service {
+    Some(service) if service == process => Ok(()),
+    Some(_) => Err("the service is another process"),
+    None => Err("the service does not run"),
   }
 }
 
@@ -368,6 +389,7 @@ fn check(
 enum Failed {
   /// No pipe of the name, or none that is free.
   Absent(Error),
+  /// Something else than the backend has the name.
   Untrusted(String),
   Hello(Error),
 }
@@ -403,18 +425,18 @@ impl Supervisor {
             self.serve(pipe, gate).await;
             self.patient |= since.elapsed() >= RESTART;
             self.expect_soon();
-            self.absent();
+            self.settle(Link::Missing);
           } else {
             self.show(Link::Refused(gate));
           }
         }
         Err(Failed::Untrusted(reason)) => {
           self.complain(format!("nothing sent to what serves the pipe of the backend: {reason}"));
-          self.show(Link::Missing);
+          self.settle(Link::Refused(GateRead::without_info(BackendGate::Untrusted)));
         }
         Err(Failed::Hello(e)) => {
           self.complain(format!("no answer to Hello from the backend: {e}"));
-          self.absent();
+          self.settle(Link::Missing);
         }
         Err(Failed::Absent(e)) => {
           if !single_instance::is(&e, ERROR_FILE_NOT_FOUND) {
@@ -423,7 +445,7 @@ impl Supervisor {
           if single_instance::is(&e, ERROR_PIPE_BUSY) {
             self.expect_soon();
           }
-          self.absent();
+          self.settle(Link::Missing);
         }
       }
       asked.clear();
@@ -449,9 +471,11 @@ impl Supervisor {
     }
   }
 
-  fn absent(&self) {
+  /// Shows that the backend is not there, once it had its time to come back. A service that stops has no
+  /// process any more a moment before its pipe is gone.
+  fn settle(&self, found: Link) {
     if Instant::now() >= self.missing_from {
-      self.show(Link::Missing);
+      self.show(found);
     }
   }
 
@@ -468,7 +492,14 @@ impl Supervisor {
     let mut pipe = ClientOptions::new()
       .security_qos_flags(SECURITY_IDENTIFICATION)
       .open(&self.path)
-      .map_err(Failed::Absent)?;
+      .map_err(|e| {
+        if single_instance::is(&e, ERROR_ACCESS_DENIED) {
+          // The service lets in everyone who signed in at this machine.
+          Failed::Untrusted("it does not let us in".to_owned())
+        } else {
+          Failed::Absent(e)
+        }
+      })?;
     check(self.trust, &pipe).map_err(Failed::Untrusted)?;
     let hello = tokio::time::timeout(HELLO_LIMIT, hello(&mut pipe))
       .await
@@ -883,16 +914,95 @@ mod tests {
     assert!(peer.ended().await, "it got more than the Hello");
   }
 
+  /// Once a pipe of the user, and once one with the owner that this process gives by itself. When the tests run
+  /// elevated that is the administrators, and then only its process tells that it is not the service.
   #[tokio::test]
   async fn an_unknown_server_gets_not_one_byte() {
+    for (trust, users) in [
+      (Trust::Service, true),
+      (Trust::Service, false),
+      #[cfg(debug_assertions)]
+      (Trust::Administrators, true),
+    ] {
+      let name = name();
+      let mut peer = if users {
+        Peer(single_instance::own_pipe(&name).unwrap())
+      } else {
+        Peer::free(&name)
+      };
+      let backend = Backend::at(&name, trust);
+      within(peer.0.connect()).await.unwrap();
+      assert!(peer.ended().await, "{trust:?}: something was sent to it");
+      let read = within(backend.gate(Activation::Allowed)).await;
+      assert_eq!(read, Some(GateRead::without_info(BackendGate::Untrusted)), "{trust:?}");
+      assert_eq!(backend.probe(&probe(None)).await.unwrap_err(), stopped(NOT_RUNNING));
+    }
+  }
+
+  #[tokio::test]
+  async fn a_pipe_that_lets_nobody_in_is_not_the_service() {
     let name = name();
-    let mut pipe = Peer::free(&name);
-    let backend = Backend::at(&name, Trust::Service);
-    within(pipe.0.connect()).await.unwrap();
-    assert!(pipe.ended().await, "something was sent to it");
+    // A client opens a pipe for both directions, which this one refuses.
+    let _pipe = ServerOptions::new()
+      .access_outbound(false)
+      .create(single_instance::path(&name))
+      .unwrap();
+    let backend = Backend::at(&name, Trust::SameUser);
     let read = within(backend.gate(Activation::Allowed)).await;
-    assert_eq!(read, Some(GateRead::without_info(BackendGate::Missing)));
-    assert_eq!(backend.probe(&probe(None)).await.unwrap_err(), stopped(NOT_RUNNING));
+    assert_eq!(read, Some(GateRead::without_info(BackendGate::Untrusted)));
+  }
+
+  /// A service that restarts has a pipe for a moment that is of no service any more, or not yet.
+  #[tokio::test]
+  async fn a_backend_that_restarts_is_not_called_another_program() {
+    let name = name();
+    let pipe = Peer::free(&name);
+    let backend = Backend::at(&name, Trust::SameUser);
+    let peer = pipe.greeted(OURS, &[]).await;
+    let (mut events, _) = within(backend.events()).await;
+    let gone = Instant::now();
+    drop(peer);
+    assert_eq!(owner(&mut events).await, change("pipe:1", ""));
+    let _other = ServerOptions::new()
+      .access_outbound(false)
+      .create(single_instance::path(&name))
+      .unwrap();
+    let Some(BackendEvent::Gate(read)) = within(events.next()).await else {
+      panic!("not the gate");
+    };
+    assert_eq!(read.gate, BackendGate::Untrusted);
+    assert!(gone.elapsed() >= RESTART - SOON, "{:?}", gone.elapsed());
+  }
+
+  #[test]
+  fn only_the_process_of_the_service_passes_for_it() {
+    for (owner, passes) in [
+      ("S-1-5-18", true),
+      ("S-1-5-32-544", true),
+      ("S-1-5-21-1-2-3-1001", false),
+      ("S-1-5-19", false),
+      ("S-1-5-32-545", false),
+      ("", false),
+    ] {
+      assert_eq!(privileged(owner).is_ok(), passes, "{owner}");
+    }
+    for (process, service, passes) in [(7, Some(7), true), (7, Some(8), false), (7, None, false)] {
+      assert_eq!(same_process(process, service).is_ok(), passes, "{process} {service:?}");
+    }
+  }
+
+  /// The pipe of a service in a console, whose owner is what an elevated process gives by itself.
+  #[cfg(debug_assertions)]
+  #[tokio::test]
+  async fn a_development_build_takes_what_an_administrator_serves() {
+    let name = name();
+    let server = Peer::free(&name);
+    let client = ClientOptions::new().open(single_instance::path(&name)).unwrap();
+    within(server.0.connect()).await.unwrap();
+    assert_eq!(single_instance::server_process(&client).unwrap(), std::process::id());
+    let elevated = PRIVILEGED.contains(&single_instance::default_owner().unwrap().as_str());
+    assert_eq!(check(Trust::Administrators, &client).is_ok(), elevated);
+    assert!(check(Trust::Service, &client).is_err());
   }
 
   #[tokio::test]

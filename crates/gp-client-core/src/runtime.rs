@@ -44,8 +44,12 @@ pub enum Bus {
 #[cfg(windows)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trust {
-  /// The installed service. How to know it comes with it; until then nothing passes for it.
+  /// The process that Windows runs as the installed service.
   Service,
+  /// Whatever an administrator runs, for a service in a console, which Windows does not know as one. No release
+  /// build has this.
+  #[cfg(debug_assertions)]
+  Administrators,
   /// What the user who runs this process serves, such as the mock service.
   #[cfg(any(test, feature = "test-support"))]
   SameUser,

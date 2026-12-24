@@ -24,6 +24,9 @@ mod import;
 mod keyring;
 mod pkcs11;
 mod runtime;
+#[cfg(windows)]
+#[path = "windows/service.rs"]
+mod service;
 #[cfg(unix)]
 mod tiling;
 

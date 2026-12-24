@@ -15,7 +15,7 @@ use gp_client_core::protocol::{DisconnectReason, FailureKind, Secret};
 use gp_client_core::session::snapshot::{Challenge, ConnSnapshot, Phase};
 use gp_client_core::session::{ChallengeAnswer, Notice, ProxyRefusal};
 use gp_client_core::system::{BackendGate, test_support};
-use gp_client_core::{Bus, CoreOptions, Zeroizing};
+use gp_client_core::{Bus, CoreOptions, Trust, Zeroizing};
 use gp_mock_service::Event;
 use harness::{
   NAME, PORTAL, Session, WAIT, connected_state, dir, emit, expect, gate_is, identity, isolated, log, password_connect,
@@ -629,20 +629,27 @@ fn an_undecodable_message_ends_the_attempt_and_stays_out_of_the_log() {
   );
 }
 
-/// Until the app can check that it talks to the installed service, it does not look for its pipe.
+/// A program that took the name of the service gets nothing, and the app does not say that the service is missing.
 #[test]
-fn the_installed_service_is_missing_until_it_can_be_checked() {
+fn another_program_under_the_name_of_the_service_gets_nothing() {
   isolated(
-    "the_installed_service_is_missing_until_it_can_be_checked",
+    "another_program_under_the_name_of_the_service_gets_nothing",
     None,
     || async {
+      let mut pipe = free_pipe();
       let options = CoreOptions {
-        bus: Bus::System,
+        bus: Bus::Pipe {
+          name: pipe_name(),
+          trust: Trust::Service,
+        },
         helper: "nonexistent/gp-client-sso.exe".into(),
       };
       let core = test_support::start(&dir(), options).unwrap();
+      pipe.connect().await.unwrap();
+      assert_eq!(receive(&mut pipe).await, None, "something was sent to it");
       let gate = tokio::time::timeout(WAIT, core.check_backend()).await.unwrap().unwrap();
-      assert_eq!(gate, BackendGate::Missing);
+      assert_eq!(gate, BackendGate::Untrusted);
+      assert!(log().contains("nothing sent to what serves the pipe of the backend"));
       tokio::time::timeout(WAIT, core.quit()).await.unwrap().unwrap();
     },
   );
