@@ -130,6 +130,10 @@ fn debug_never_shows_a_secret() {
 /// Scenario 19 and the log half of R3. The signal check guards only the fixture: scenario 19's
 /// signals are the mock's, so it shows that the scenario keeps R2, not that a backend does.
 #[test]
+#[cfg_attr(
+  windows,
+  ignore = "the request has no kind for a certificate of Windows yet, see `session_card.rs`"
+)]
 fn s19_no_canary_in_signals_snapshots_or_logs() {
   isolated(
     "s19_no_canary_in_signals_snapshots_or_logs",

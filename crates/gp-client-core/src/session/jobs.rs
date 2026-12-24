@@ -16,6 +16,8 @@ use zeroize::Zeroizing;
 use super::snapshot::{Challenge, CoreEvent, GatewaySignInPrompt, Step};
 use super::{Notice, ProxyRefusal};
 use crate::backend::{Backend, CallError};
+#[cfg(windows)]
+use crate::cards::CardCertificate;
 use crate::config::SsoGraphics;
 use crate::identity::{AuthMethod, Identity, LastCert};
 use crate::paths;
@@ -32,6 +34,9 @@ use crate::sso::{self, Launch, Next, Prompt, Tries, failed, failure};
 
 /// How long one certificate or key file may take to read: a file on a mount that hangs is unreadable.
 const FILE_READ_LIMIT: Duration = Duration::from_secs(10);
+
+/// How often the PIN prompt looks at the certificates that Windows lists.
+const CARD_POLL: Duration = Duration::from_secs(2);
 
 /// What the user hands a running job.
 pub(super) enum Input {
@@ -254,6 +259,9 @@ impl JobCtx {
 
   async fn client_certificate(&mut self, identity: &Identity) -> Result<Option<ClientCertificate>, DisconnectReason> {
     match identity.auth_method() {
+      #[cfg(windows)]
+      AuthMethod::SmartCard => self.card(identity).await.map(Some),
+      #[cfg(unix)]
       AuthMethod::SmartCard => {
         let (uri, pin) = if identity.pin.expose().is_empty() || identity.ask_pin || identity.ask_cert {
           self.pin(identity).await?
@@ -277,42 +285,99 @@ impl JobCtx {
     }
   }
 
+  /// The certificate of a smart card with its PIN. It asks when Windows no longer lists the certificate, and for a
+  /// remembered PIN that the card refused.
+  #[cfg(windows)]
+  async fn card(&mut self, identity: &Identity) -> Result<ClientCertificate, DisconnectReason> {
+    let mut remembered = identity
+      .cert_uri()
+      .filter(|_| !identity.pin.expose().is_empty() && !identity.ask_pin && !identity.ask_cert)
+      .filter(|_| self.core.card_pins().refused(&identity.pin).is_none())
+      .map(|container| (container, identity.pin.clone()));
+    loop {
+      let (container, pin) = match remembered.take() {
+        Some(remembered) => remembered,
+        None => {
+          let (container, pin) = self.pin(identity).await?;
+          (container, Secret::new(pin.as_str()))
+        }
+      };
+      if let Some(card) = find_card(&self.core, &container).await {
+        let request = card_request(&self.core, card, &pin).map_err(|failure| DisconnectReason::Failed { failure })?;
+        self.core.card_pins().give(pin);
+        return Ok(request);
+      }
+    }
+  }
+
   /// The PIN prompt; the certificate scan fills it while it waits.
   async fn pin(&mut self, identity: &Identity) -> Result<(String, Zeroizing<String>), DisconnectReason> {
     let stored = identity.cert_uri();
-    let card = stored
+    let mut card = stored
       .as_deref()
       .and_then(|uri| uri_attribute(uri, "manufacturer"))
       .unwrap_or_else(|| identity.cert_manufacturer.clone());
-    let module = identity.module_path.rsplit('/').next().unwrap_or_default().to_owned();
+    let mut module = identity.module_path.rsplit('/').next().unwrap_or_default().to_owned();
+    if cfg!(windows) {
+      // Those of an identity that was made on Linux.
+      card.clear();
+      module.clear();
+    }
     let mut certs: Vec<CertInfo> = Vec::new();
     let module_path = identity.module_path.clone();
     let core = Arc::clone(&self.core);
-    let mut scan =
-      (!module_path.is_empty()).then(|| tokio::task::spawn_blocking(move || core.certificates(&module_path)));
-    let show = |certs: &[CertInfo]| Challenge::Pin {
-      card: card.clone(),
-      module: module.clone(),
-      certs: certs.to_vec(),
-      preselect: preselect(stored.as_deref(), identity.last_cert.as_ref(), certs),
-      missing: false,
+    let start_scan = || {
+      let (core, module) = (Arc::clone(&core), module_path.clone());
+      tokio::task::spawn_blocking(move || core.certificates(&module))
     };
-    self.local(None, Some(show(&certs)));
+    let mut scan = (cfg!(windows) || !module_path.is_empty()).then(start_scan);
+    let missing = |certs: &[CertInfo]| {
+      cfg!(windows)
+        && stored
+          .as_ref()
+          .is_some_and(|stored| !certs.iter().any(|c| c.uri() == *stored))
+    };
+    let show = |certs: &[CertInfo]| {
+      let missing = missing(certs);
+      let stored = stored.as_deref().filter(|_| !missing);
+      Challenge::Pin {
+        card: card.clone(),
+        module: module.clone(),
+        certs: certs.to_vec(),
+        preselect: preselect(stored, identity.last_cert.as_ref(), certs),
+        missing,
+      }
+    };
+    // The list of Windows takes no time, and an empty one says what to do.
+    let mut shown = cfg!(unix);
+    if shown {
+      self.local(None, Some(show(&certs)));
+    }
     loop {
       tokio::select! {
         biased;
         () = self.cancel.cancelled() => return Err(DisconnectReason::User),
         scanned = async { scan.as_mut().expect("guarded").await }, if scan.is_some() => {
           scan = None;
-          certs = scanned.unwrap_or_default();
-          self.local(None, Some(show(&certs)));
+          let found = scanned.unwrap_or_default();
+          if !cfg!(windows) || !shown || found != certs {
+            shown = true;
+            certs = found;
+            self.local(None, Some(show(&certs)));
+          }
         }
+        // Someone may put the card in only now.
+        () = tokio::time::sleep(CARD_POLL), if cfg!(windows) && scan.is_none() => scan = Some(start_scan()),
         input = self.inputs.recv() => match input {
           None => return Err(DisconnectReason::User),
           Some(Input::Pin { pin, cert_uri }) => {
             let uri = if cert_uri.is_empty() { stored.clone() } else { Some(cert_uri) };
             let uri = uri.ok_or_else(|| failed(FailureKind::Internal, "no smart-card certificate chosen"))?;
-            if identity.ask_cert {
+            // The window lets nobody go on without one of the list.
+            if cfg!(windows) && !certs.iter().any(|c| c.uri() == uri) {
+              continue;
+            }
+            if identity.ask_cert || missing(&certs) {
               let last = last_cert(&uri, &certs);
               write_back(&self.core, identity, move |stored| {
                 let changed = stored.last_cert.as_ref() != Some(&last);
@@ -669,6 +734,36 @@ pub(super) fn target(identity: &Identity) -> Result<Target, ProxyError> {
     },
     proxy: identity.proxy_options()?,
   })
+}
+
+#[cfg(windows)]
+pub(super) async fn find_card(core: &Arc<CoreState>, container: &str) -> Option<CardCertificate> {
+  let (core, container) = (Arc::clone(core), container.to_owned());
+  tokio::task::spawn_blocking(move || core.env.cards.find(&container))
+    .await
+    .ok()?
+    .inspect_err(|e| tracing::warn!("the certificates of Windows not read: {e}"))
+    .ok()?
+}
+
+/// The certificate of a smart card as a request carries it. A PIN that a card refused goes no further, also when it is
+/// typed again. The protocol has no kind for such a certificate yet, so nothing goes further today.
+#[cfg(windows)]
+pub(super) fn card_request(
+  core: &CoreState,
+  _card: CardCertificate,
+  pin: &Secret,
+) -> Result<ClientCertificate, Failure> {
+  if let Some(kind) = core.card_pins().refused(pin) {
+    return Err(failure(
+      kind.clone(),
+      "a card refused this PIN before, so it gets it again only after a restart of GP Client",
+    ));
+  }
+  Err(failure(
+    FailureKind::Internal,
+    "this version cannot sign in with a smart card on Windows yet",
+  ))
 }
 
 /// The certificate and key files as data, read before any call (design 3.6).

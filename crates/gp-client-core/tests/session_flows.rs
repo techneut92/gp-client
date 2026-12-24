@@ -317,6 +317,10 @@ fn s03_password_portal() {
 }
 
 #[test]
+#[cfg_attr(
+  windows,
+  ignore = "the request has no kind for a certificate of Windows yet, see `session_card.rs`"
+)]
 fn s04_smart_card() {
   isolated("s04_smart_card", Some("success.jsonl"), || async {
     let mut card = identity(AuthMethod::SmartCard);

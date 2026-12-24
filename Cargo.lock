@@ -2736,6 +2736,7 @@ dependencies = [
  "gp-sso",
  "keyring-core",
  "libc",
+ "rcgen",
  "reqwest",
  "ron",
  "semver",

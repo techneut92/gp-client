@@ -17,11 +17,18 @@ pub mod vault;
 mod autostart;
 mod backend;
 #[cfg(windows)]
+#[path = "windows/cards.rs"]
+mod cards;
+#[cfg(windows)]
 #[path = "windows/edition.rs"]
 mod edition;
 mod handle;
 mod import;
 mod keyring;
+#[cfg_attr(
+  windows,
+  allow(dead_code, reason = "Windows lists the certificates itself, see `cards`")
+)]
 mod pkcs11;
 mod runtime;
 #[cfg(windows)]

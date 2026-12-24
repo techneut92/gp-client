@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 pub struct CertInfo {
   /// Token manufacturer, as in the object's URI (e.g. `piv_II`).
   pub manufacturer: String,
-  /// Object id in hex without `0x` (e.g. `03`).
+  /// Object id in hex without `0x` (e.g. `03`). On Windows the container of the key.
   pub id: String,
   pub label: String,
   /// Subject DN in RFC 2253 form.
@@ -53,13 +53,22 @@ impl CertInfo {
     }
   }
 
+  /// Whether Windows listed it. Then it has an issuer and no slot, and its id is a name that says nothing to people.
+  pub fn from_windows(&self) -> bool {
+    cfg!(windows) && self.manufacturer.is_empty()
+  }
+
   pub fn uri(&self) -> String {
     cert_uri(&self.manufacturer, &self.id)
   }
 }
 
-/// The one certificate URI format: no PIN and no module attribute, which the backend refuses (3.6).
+/// The one certificate URI format: no PIN and no module attribute, which the backend refuses (3.6). A certificate
+/// that Windows lists has no manufacturer and is known by its container; one that was chosen on Linux is not found.
 pub fn cert_uri(manufacturer: &str, id: &str) -> String {
+  if cfg!(windows) && manufacturer.is_empty() {
+    return id.to_owned();
+  }
   format!("pkcs11:manufacturer={manufacturer};id=%{id};type=cert")
 }
 

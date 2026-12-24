@@ -478,9 +478,20 @@ impl Identity {
     if cfg!(windows) { "" } else { &self.vpnc_script }
   }
 
-  /// The stored smart-card certificate as a PKCS#11 URI without PIN or module.
+  /// The stored smart-card certificate as a PKCS#11 URI without PIN or module, on Windows its container.
   pub fn cert_uri(&self) -> Option<String> {
     (!self.cert_id.is_empty()).then(|| pkcs11::cert_uri(&self.cert_manufacturer, &self.cert_id))
+  }
+
+  /// Removes the remembered PIN when it is `refused`, so that the user is asked. Says whether it was.
+  #[cfg(windows)]
+  pub(crate) fn forget_pin(&mut self, refused: &Secret) -> bool {
+    let ours = !refused.expose().is_empty() && self.pin == *refused;
+    if ours {
+      self.pin = Secret::default();
+      self.ask_pin = true;
+    }
+    ours
   }
 
   /// The numeric fields in use whose stored value is outside its range (G10); they are still sent
@@ -673,6 +684,20 @@ mod tests {
       key_password: Secret::new("hunter2-pw"),
       ..Identity::default()
     }
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn only_the_refused_pin_is_forgotten() {
+    let mut identity = sample();
+    assert!(
+      !identity.forget_pin(&Secret::new("000000")),
+      "the user stored another one since"
+    );
+    assert_eq!((identity.pin.expose(), identity.ask_pin), ("S3cr3t-PIN-4711", false));
+    assert!(identity.forget_pin(&Secret::new("S3cr3t-PIN-4711")));
+    assert_eq!((identity.pin.expose(), identity.ask_pin), ("", true));
+    assert!(!identity.forget_pin(&Secret::default()), "nothing is stored");
   }
 
   fn proxied(proxy: &str, username: &str, password: &str) -> Identity {

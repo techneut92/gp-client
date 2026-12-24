@@ -17,6 +17,8 @@ use super::script::{PROLOGUE, SHELL};
 use super::updates::{APP, BACKEND, Lookup, stub};
 use super::{BackendGate, run};
 use crate::CoreHandle;
+#[cfg(windows)]
+use crate::cards::Cards;
 use crate::keyring::PinStore;
 use crate::runtime::{self, Bus, CoreOptions, CoreState, Env};
 use crate::session::SessionCommand;
@@ -26,6 +28,8 @@ use crate::sso::handler::Links;
 
 pub use super::host::fake::{Answer, Call, FakeHost};
 pub use super::updates::stub::{Reply, Server, serve};
+#[cfg(windows)]
+pub use crate::cards::test_cards::TestCards;
 
 /// The start of the backend install, which runs through pkexec.
 pub const INSTALL: &[&str] = AS_ROOT;
@@ -124,6 +128,8 @@ fn env(root: &Path) -> Env {
     run_key: None,
     #[cfg(windows)]
     links: None,
+    #[cfg(windows)]
+    cards: Cards::Test(TestCards::default()),
     current_desktop: "COSMIC".into(),
     import: None,
     flatpak: false,
@@ -139,13 +145,14 @@ pub fn start(root: &Path, options: CoreOptions) -> anyhow::Result<CoreHandle> {
 }
 
 /// [`start`], where a sign-in in the browser ends with links of `scheme`, a name of the test's own, that start this
-/// program with `arguments`.
+/// program with `arguments`, and where Windows lists `cards`.
 #[cfg(windows)]
 pub fn start_with_links(
   root: &Path,
   options: CoreOptions,
   scheme: &str,
   arguments: &str,
+  cards: TestCards,
 ) -> anyhow::Result<CoreHandle> {
   let links = Links {
     scheme: scheme.to_owned(),
@@ -153,6 +160,7 @@ pub fn start_with_links(
   };
   let env = Env {
     links: Some(links),
+    cards: Cards::Test(cards),
     ..env(root)
   };
   runtime::Core::start_in(options, env)

@@ -521,6 +521,14 @@ pub fn pipe_name() -> String {
   std::env::var(PIPE_ENV).expect("not in a session test child")
 }
 
+/// What Windows lists in this process, for a test to fill. No test reads the certificates of the user.
+#[cfg(windows)]
+pub fn cards() -> gp_client_core::system::test_support::TestCards {
+  static CARDS: std::sync::LazyLock<gp_client_core::system::test_support::TestCards> =
+    std::sync::LazyLock::new(Default::default);
+  CARDS.clone()
+}
+
 pub fn start_core(helper: PathBuf) -> CoreHandle {
   #[cfg(unix)]
   let core = Core::start(CoreOptions {
@@ -543,6 +551,7 @@ pub fn start_core(helper: PathBuf) -> CoreHandle {
     },
     &pipe_name(),
     LINK_ARGUMENTS,
+    cards(),
   );
   core.unwrap()
 }

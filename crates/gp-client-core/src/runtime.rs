@@ -11,13 +11,17 @@ use gp_sso::contract::SessionCookie;
 use tokio::sync::{broadcast, mpsc, watch};
 use zeroize::Zeroizing;
 
+#[cfg(windows)]
+use crate::cards::{Cards, Pins};
 use crate::config::legacy::LegacyConnection;
 use crate::config::{Config, ConfigError, ConfigStore, LocaleChoice, SettingsForm};
 use crate::handle::{Command, CoreHandle, StoreCommand};
 use crate::identity::Identity;
 use crate::import::{self, ImportError};
 use crate::keyring::{PinStore, SecretService};
-use crate::pkcs11::{self, CertInfo};
+#[cfg(unix)]
+use crate::pkcs11;
+use crate::pkcs11::CertInfo;
 use crate::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent, ImportState, VaultStatus};
 use crate::session::{self, SessionCommand};
 #[cfg(windows)]
@@ -119,6 +123,8 @@ pub(crate) struct Env {
   /// The links that a sign-in in the browser ends with; `None` in tests without links of their own.
   #[cfg(windows)]
   pub links: Option<Links>,
+  #[cfg(windows)]
+  pub cards: Cards,
   /// `XDG_CURRENT_DESKTOP`, for the tiling rules.
   pub current_desktop: String,
   pub import: Option<import::Locations>,
@@ -136,6 +142,8 @@ impl Env {
       run_key: Some(autostart::RUN_KEY.to_owned()),
       #[cfg(windows)]
       links: Some(Links::of_a_sign_in()),
+      #[cfg(windows)]
+      cards: Cards::User,
       current_desktop: std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
       import: import::Locations::here(),
       flatpak: paths::is_flatpak(),
@@ -160,6 +168,8 @@ pub(crate) struct CoreState {
   /// The identity provider's session cookies per identity, kept while the app runs and never written to disk: the
   /// sign-in helper ends after each sign-in, and its cookie file only keeps cookies with an expiry date.
   session_cookies: Mutex<HashMap<String, Vec<SessionCookie>>>,
+  #[cfg(windows)]
+  card_pins: Mutex<Pins>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -204,11 +214,24 @@ impl CoreState {
       .expect("blocking operation panicked")
   }
 
-  /// The smart-card certificates to choose from, which `module` reads from the card. Blocks.
+  /// The smart-card certificates to choose from. Linux reads them from the card through `module`, Windows has them
+  /// in its store. Blocks.
   pub(crate) fn certificates(&self, module: &str) -> Vec<CertInfo> {
-    pkcs11::enumerate(module)
-      .inspect_err(|e| tracing::warn!("pkcs11-tool not run: {e}"))
+    #[cfg(unix)]
+    let (found, source) = (pkcs11::enumerate(module), "pkcs11-tool not run");
+    #[cfg(windows)]
+    let (found, source) = {
+      let _ = module;
+      (self.env.cards.list(), "the certificates of Windows not read")
+    };
+    found
+      .inspect_err(|e| tracing::warn!("{source}: {e}"))
       .unwrap_or_default()
+  }
+
+  #[cfg(windows)]
+  pub(crate) fn card_pins(&self) -> MutexGuard<'_, Pins> {
+    lock(&self.card_pins)
   }
 
   pub(crate) fn session_cookies(&self, identity: &str) -> Vec<SessionCookie> {
@@ -335,6 +358,8 @@ pub(crate) fn build(options: CoreOptions, env: Env, runtime: &tokio::runtime::Ha
     config: Mutex::new(config),
     allowed_vpnc_scripts: Mutex::new(None),
     session_cookies: Mutex::default(),
+    #[cfg(windows)]
+    card_pins: Mutex::default(),
   });
 
   let (commands, commands_rx) = mpsc::unbounded_channel();
@@ -747,6 +772,8 @@ mod tests {
       run_key: None,
       #[cfg(windows)]
       links: None,
+      #[cfg(windows)]
+      cards: Cards::Test(Default::default()),
       current_desktop: "COSMIC".into(),
       import: Some(import::Locations {
         ours: root.join("gp-client"),
