@@ -937,6 +937,8 @@ fn a_backend_replaced_while_idle_is_asked_again_for_the_proxy() {
       s.core.connect(NAME);
       s.until("a refused proxy", |c| c.proxy_refused == Some(ProxyRefusal::Backend))
         .await;
+      // The second backend answers before its record is written.
+      until_activated("a start for the connect", |r| backend_starts(r) >= 2).await;
       assert_eq!(activations(), 2);
       assert_activated_clean();
     },
