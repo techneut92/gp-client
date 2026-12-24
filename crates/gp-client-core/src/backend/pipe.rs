@@ -105,15 +105,22 @@ impl Connection {
   ) -> Result<(R, Position), CallError> {
     let id = self.ids.fetch_add(1, Ordering::Relaxed);
     let frame = frame(&Request { id, method, params })?;
-    let (reply, answered) = oneshot::channel();
+    let (reply, mut answered) = oneshot::channel();
     self
       .calls
       .send(Call { id, frame, reply })
       .map_err(|_| stopped(PIPE_ENDED))?;
-    match answered.await {
-      Ok(Ok((mut json, at))) => Ok((parse(&format!("{method:?}"), std::mem::take(&mut *json))?, at)),
-      Ok(Err(error)) => Err(answered_error(&format!("{:?}", error.code), Some(&error.message))),
-      Err(_) => Err(stopped(PIPE_ENDED)),
+    let outcome = tokio::select! {
+      biased;
+      outcome = &mut answered => outcome.ok(),
+      // A queue that ends at the moment of the send can keep the call, and `reply` with it, which then nobody
+      // drops. The calls that waited were told before the queue ended.
+      () = self.calls.closed() => answered.try_recv().ok(),
+    };
+    match outcome {
+      Some(Ok((mut json, at))) => Ok((parse(&format!("{method:?}"), std::mem::take(&mut *json))?, at)),
+      Some(Err(error)) => Err(answered_error(&format!("{:?}", error.code), Some(&error.message))),
+      None => Err(stopped(PIPE_ENDED)),
     }
   }
 }
@@ -880,6 +887,43 @@ mod tests {
       drop(with);
     });
     assert_eq!(reply.unwrap_err(), stopped(PIPE_ENDED), "sent again on the next one");
+  }
+
+  /// A channel can take a message while its receiver goes away, and then keeps it: nobody answers that call,
+  /// and nobody drops it. The two seldom meet, so this tries often.
+  #[test]
+  fn a_call_that_goes_out_as_the_connection_ends_is_over_too() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+      .enable_time()
+      .build()
+      .unwrap();
+    let together = std::sync::Barrier::new(2);
+    let (ending, ended) = std::sync::mpsc::channel::<mpsc::UnboundedReceiver<Call>>();
+    std::thread::scope(|threads| {
+      threads.spawn(|| {
+        for (round, queue) in ended.into_iter().enumerate() {
+          together.wait();
+          for _ in 0..round % 1000 {
+            std::hint::spin_loop();
+          }
+          drop(queue);
+        }
+      });
+      for _ in 0..20_000 {
+        let (calls, queue) = mpsc::unbounded_channel();
+        let connection = Connection {
+          owner: "pipe:1".into(),
+          gate: GateRead::without_info(BackendGate::Ok),
+          ids: AtomicU64::new(1),
+          calls,
+        };
+        ending.send(queue).unwrap();
+        together.wait();
+        let ended = runtime.block_on(within(connection.call::<()>(Method::Disconnect, &())));
+        assert_eq!(ended, Err(stopped(PIPE_ENDED)));
+      }
+      drop(ending);
+    });
   }
 
   #[tokio::test]
