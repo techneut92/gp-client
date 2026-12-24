@@ -503,6 +503,7 @@
   "settings_unknown_error": "ûnbekende flater",
   "settings_up_to_date": "By de tiid",
   "settings_update_all": "Alles fernije",
+  "settings_update_cancelled": "Update annulearre. Der is neat feroare.",
   "settings_update_error": "Kontrolearjen mislearre: {error}",
   "settings_update_opened_release": "De releaseside is iepene. Download en ynstallearje dêr de nije ferzje.",
   "settings_update_ready": "Fernijing beskikber",

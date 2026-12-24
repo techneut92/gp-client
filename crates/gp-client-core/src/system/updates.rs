@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+use anyhow::Context as _;
 use serde::Deserialize;
 
 use super::script::SUMS;
@@ -20,6 +22,9 @@ const PER_PAGE: usize = 10;
 /// The pages a lookup reads at most while none lists a release this app can use, such as when newer
 /// releases of another major or release candidates fill the first page.
 const MAX_PAGES: usize = 5;
+/// How long the download of an asset may stand still.
+#[cfg(windows)]
+const ASSET_PAUSE: Duration = Duration::from_secs(30);
 
 /// A repository this app installs releases from; every URL of it derives from its slug.
 pub(crate) struct Repo {
@@ -46,8 +51,14 @@ fn any_release(_: &semver::Version) -> bool {
   true
 }
 
+#[cfg(unix)]
 fn app_assets(_: &str) -> Vec<String> {
   vec![channel::bundle()]
+}
+
+#[cfg(windows)]
+fn app_assets(version: &str) -> Vec<String> {
+  vec![channel::installer(version)]
 }
 
 /// 1.x from [`FIRST_BACKEND`] on: a backend that stops serving protocol 6 is a new major (design 1.16).
@@ -87,6 +98,8 @@ pub(crate) struct Lookup {
   /// The public API: through the system proxy and HTTPS only, redirects included. Off for a local
   /// test server, which serves plain HTTP and no proxy reaches.
   pub public: bool,
+  /// On Windows one installer brings the app and the backend, so only releases of the app are looked up.
+  pub one_installer: bool,
 }
 
 impl Lookup {
@@ -98,6 +111,7 @@ impl Lookup {
       timeout: Duration::from_secs(10),
       ttl: Duration::from_secs(15 * 60),
       public: api.starts_with("https://"),
+      one_installer: false,
     }
   }
 
@@ -144,6 +158,40 @@ impl Updates {
       client,
       cache: Mutex::new(HashMap::new()),
     }
+  }
+
+  /// Whether releases of the backend are looked up too.
+  pub(crate) fn of_the_backend(&self) -> bool {
+    !self.lookup.one_installer
+  }
+
+  /// The file `name` of release `version` of `repo`, which has at most `most` bytes. It takes as long as it needs,
+  /// while something comes in.
+  #[cfg(windows)]
+  pub(crate) async fn asset(&self, repo: &Repo, version: &str, name: &str, most: usize) -> anyhow::Result<Vec<u8>> {
+    let api = self.lookup.api.as_deref().context("no release server")?;
+    let builder = reqwest::Client::builder()
+      .connect_timeout(self.lookup.connect_timeout)
+      .read_timeout(ASSET_PAUSE)
+      .user_agent(format!("gp-client/{APP_VERSION}"));
+    let (client, base) = if self.lookup.public {
+      (builder.https_only(true), repo.download(version))
+    } else {
+      let base = format!("{api}/{}/releases/download/v{version}", repo.slug);
+      (builder.no_proxy(), base)
+    };
+    let mut response = client
+      .build()?
+      .get(format!("{base}/{name}"))
+      .send()
+      .await?
+      .error_for_status()?;
+    let mut body = Vec::new();
+    while let Some(part) = response.chunk().await? {
+      anyhow::ensure!(body.len() + part.len() <= most, "{name} is larger than {most} bytes");
+      body.extend_from_slice(&part);
+    }
+    Ok(body)
   }
 
   /// The newest release of `repo` this app can use, from the cache unless `force` or the answer is
@@ -294,6 +342,8 @@ pub(crate) mod stub {
       body: String,
       rate: usize,
     },
+    /// A 200 with a file.
+    Bytes(Vec<u8>),
     /// Takes the request and never answers.
     Hang,
   }
@@ -387,6 +437,11 @@ pub(crate) mod stub {
             let _ = stream
               .write_all(format!("{}{body}", head(status, body.len())).as_bytes())
               .await;
+            let _ = stream.shutdown().await;
+          }
+          Reply::Bytes(body) => {
+            let _ = stream.write_all(head(200, body.len()).as_bytes()).await;
+            let _ = stream.write_all(&body).await;
             let _ = stream.shutdown().await;
           }
           Reply::Slow { body, rate } => {

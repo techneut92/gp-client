@@ -18,6 +18,12 @@ pub(crate) fn bundle() -> String {
   format!("{APP_ID}-{}.flatpak", std::env::consts::ARCH)
 }
 
+/// The installer of `version` for Windows, which brings the backend too.
+#[cfg(windows)]
+pub(crate) fn installer(version: &str) -> String {
+  format!("gp-client-{version}-x64-setup.exe")
+}
+
 fn scope_flag(scope: Option<FlatpakScope>) -> String {
   scope.map(|scope| format!(" {}", scope.flag())).unwrap_or_default()
 }
@@ -54,6 +60,8 @@ pub(crate) fn manual_update(running_as: &RunningAs, kind: Option<InstallKind>, u
     RunningAs::Package { .. } | RunningAs::Source | RunningAs::Other => {
       ManualUpdate::ReleasePage(release_page(updates))
     }
+    #[cfg(windows)]
+    RunningAs::Installer => ManualUpdate::ReleasePage(release_page(updates)),
   }
 }
 
@@ -113,10 +121,16 @@ pub(crate) fn reexec(exe: Option<PathBuf>) -> String {
   std::process::Command::new(path).exec().to_string()
 }
 
-/// Windows cannot replace a process, and nothing there restarts the app yet.
+/// Windows cannot replace a process, so this one ends once the new one runs.
 #[cfg(windows)]
-pub(crate) fn reexec(_exe: Option<PathBuf>) -> String {
-  "this version cannot restart itself on Windows".into()
+pub(crate) fn reexec(exe: Option<PathBuf>) -> String {
+  let Some(exe) = exe else {
+    return "the running binary is unknown".into();
+  };
+  match std::process::Command::new(exe).spawn() {
+    Ok(_) => std::process::exit(0),
+    Err(e) => e.to_string(),
+  }
 }
 
 #[cfg(test)]

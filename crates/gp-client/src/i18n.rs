@@ -528,6 +528,7 @@ pub(crate) fn install_outcome_settings(outcome: &InstallOutcome, version: &str) 
 pub(crate) fn self_update_outcome(outcome: &SelfUpdateOutcome) -> String {
   match outcome {
     SelfUpdateOutcome::Installed => settings_updated().to_owned(),
+    SelfUpdateOutcome::Cancelled => settings_update_cancelled().to_owned(),
     SelfUpdateOutcome::OpenedReleasePage => settings_update_opened_release().to_owned(),
     SelfUpdateOutcome::ChecksumMismatch => settings_gui_update_failed(update_err_checksum()),
     SelfUpdateOutcome::Failed { detail } => settings_gui_update_failed(detail),

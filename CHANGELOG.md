@@ -23,8 +23,8 @@ versions **independently** of the backend (which the GUI updates from
   also one that was made on Linux, and the diagnostics leave out what only Linux
   has. The editor does not show the reported system and its version, the engine,
   the VPNC script and the advice about the DNS of Chrome.
-  One installer brings the app and the service: the window says to run it when
-  the service is missing or too old, and the About tab offers no updates. For a
+  One installer brings the app and the service, and the window says to run it when
+  the service is missing or too old. For a
   look at every screen without a service there is a program with false data,
   `demo`, for developers. A release build has no console window and writes its
   log to `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`.
@@ -78,6 +78,11 @@ versions **independently** of the backend (which the GUI updates from
   the rights of an administrator and not after a silent update, and you connect
   again yourself. The removal leaves your identities and says where they are.
   There is no release for Windows yet.
+- **GP Client updates itself on Windows.** The About tab says when there is a newer
+  release. "Update" downloads its installer, compares it with the `SHA256SUMS` of
+  the release and opens it, and that updates the app and the service. Windows asks
+  for the rights of an administrator, and nothing changes when you stop there.
+  While no release has an installer for Windows, your version counts as the newest.
 
 ### Fixed
 

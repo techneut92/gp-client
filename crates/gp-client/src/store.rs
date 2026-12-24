@@ -290,11 +290,11 @@ impl UpdateRun {
   }
 
   /// Keeps the app's outcome: only an app that installed itself is "Updated" (S3); one that opened
-  /// the release page is left as it was.
+  /// the release page, or whose user stopped the installer, is left as it was.
   pub(crate) fn app_finished(&mut self, outcome: SelfUpdateOutcome) {
     self.app = match outcome {
       SelfUpdateOutcome::Installed => UpdateStep::Done,
-      SelfUpdateOutcome::OpenedReleasePage => UpdateStep::Idle,
+      SelfUpdateOutcome::OpenedReleasePage | SelfUpdateOutcome::Cancelled => UpdateStep::Idle,
       SelfUpdateOutcome::ChecksumMismatch | SelfUpdateOutcome::Failed { .. } => UpdateStep::Failed,
     };
     self.app_outcome = Some(outcome);

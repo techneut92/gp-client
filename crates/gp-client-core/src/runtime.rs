@@ -125,6 +125,9 @@ pub(crate) struct Env {
   pub links: Option<Links>,
   #[cfg(windows)]
   pub cards: Cards,
+  /// The folder for the installer of an update, which each update empties.
+  #[cfg(windows)]
+  pub updates_dir: PathBuf,
   /// `XDG_CURRENT_DESKTOP`, for the tiling rules.
   pub current_desktop: String,
   pub import: Option<import::Locations>,
@@ -144,6 +147,8 @@ impl Env {
       links: Some(Links::of_a_sign_in()),
       #[cfg(windows)]
       cards: Cards::User,
+      #[cfg(windows)]
+      updates_dir: paths::updates_dir().context("no folder for local data")?,
       current_desktop: std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
       import: import::Locations::here(),
       flatpak: paths::is_flatpak(),
@@ -774,6 +779,8 @@ mod tests {
       links: None,
       #[cfg(windows)]
       cards: Cards::Test(Default::default()),
+      #[cfg(windows)]
+      updates_dir: root.join("updates"),
       current_desktop: "COSMIC".into(),
       import: Some(import::Locations {
         ours: root.join("gp-client"),

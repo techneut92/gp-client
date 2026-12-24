@@ -172,8 +172,9 @@ Windows 11; Setup says so when it is missing.
 Setup says so when something else on the computer uses Wintun, such as another VPN. Starting Wintun can remove adapters
 of an old version and those that are switched off, and replace an older driver.
 
-**To update**, run the newer installer. A VPN connection ends, and you connect again afterwards. An older version does
-not go over a newer one: remove GP Client first.
+**To update**, choose "Update" in the About tab of the settings when there is a newer release, or run the newer installer
+yourself. A VPN connection ends, and you connect again afterwards. An older version does not go over a newer one: remove
+GP Client first.
 
 **To install without questions:** `/VERYSILENT /SUPPRESSMSGBOXES /AcceptWintunLicense=yes`. This closes GP Client and
 does not start it again. [`docs/packaging.md`](docs/packaging.md#windows) has the exit codes.

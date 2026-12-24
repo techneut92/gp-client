@@ -35,6 +35,11 @@ pub(crate) trait Host: Send + Sync {
   fn run(&self, argv: &[String], input: Option<&str>) -> io::Result<Output>;
   /// Starts `argv` on the host without waiting.
   fn spawn(&self, argv: &[String]) -> io::Result<()>;
+  /// Runs the installer at `path` and gives its exit code. Blocking, for as long as its user takes.
+  #[cfg(windows)]
+  fn run_installer(&self, path: &Path) -> io::Result<Option<i32>> {
+    Command::new(path).status().map(|status| status.code())
+  }
 }
 
 /// Commands go through `flatpak-spawn --host` inside the Flatpak.
@@ -152,6 +157,8 @@ pub(crate) fn detect(host: &dyn Host) -> Detected {
   if let Some(name) = host.os_name() {
     return Detected {
       os_name: Some(name),
+      #[cfg(windows)]
+      running_as: windows(host.exe()),
       ..Detected::default()
     };
   }
@@ -227,6 +234,22 @@ fn running_as(host: &dyn Host, kind: Option<InstallKind>) -> RunningAs {
   let mut install = parse_flatpak_info(&info);
   install.origin = origin(host, &install);
   RunningAs::Flatpak(install)
+}
+
+/// Only the installer puts the app where a build does not.
+#[cfg(windows)]
+fn windows(exe: Option<PathBuf>) -> RunningAs {
+  let built = |exe: &Path| {
+    let mut folders = exe.iter().rev().skip(1);
+    let profile = folders.next();
+    (profile == Some("debug".as_ref()) || profile == Some("release".as_ref()))
+      && folders.next() == Some("target".as_ref())
+  };
+  match exe {
+    Some(exe) if !built(&exe) => RunningAs::Installer,
+    Some(_) => RunningAs::Source,
+    None => RunningAs::Other,
+  }
 }
 
 /// A package's source is left to its package manager.
@@ -424,6 +447,8 @@ pub(crate) mod fake {
   pub struct FakeHost {
     pub flatpak_info: Option<String>,
     pub exe: Option<PathBuf>,
+    /// Of a Windows, which has no probe.
+    pub os_name: Option<String>,
     pub answers: Mutex<Vec<(Vec<String>, Answer)>>,
     pub calls: Mutex<Vec<Call>>,
   }
@@ -464,6 +489,10 @@ pub(crate) mod fake {
 
     fn exe(&self) -> Option<PathBuf> {
       self.exe.clone()
+    }
+
+    fn os_name(&self) -> Option<String> {
+      self.os_name.clone()
     }
 
     fn run(&self, argv: &[String], input: Option<&str>) -> io::Result<Output> {
@@ -526,14 +555,26 @@ mod tests {
   /// Windows has no shell to ask: the app takes the name from the registry.
   #[cfg(windows)]
   #[test]
-  fn the_real_host_names_this_windows_and_no_kind_of_installation() {
+  fn the_real_host_names_this_windows_and_no_package_manager() {
     let detected = detect(&RealHost { flatpak: false });
     assert!(detected.os_name.is_some());
-    let expected = Detected {
-      os_name: crate::edition::name(),
-      ..Detected::default()
-    };
-    assert_eq!(detected, expected);
+    assert_eq!(
+      (detected.os_name, detected.install_kind),
+      (crate::edition::name(), None)
+    );
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn the_app_comes_from_the_installer_unless_it_was_built_there() {
+    for (exe, running_as) in [
+      (r"C:\Program Files\GP Client\gp-client.exe", RunningAs::Installer),
+      (r"C:\src\gp-client\target\release\gp-client.exe", RunningAs::Source),
+      (r"C:\src\gp-client\target\debug\gp-client.exe", RunningAs::Source),
+      (r"C:\release\gp-client.exe", RunningAs::Installer),
+    ] {
+      assert_eq!(windows(Some(exe.into())), running_as, "{exe}");
+    }
   }
 
   #[test]

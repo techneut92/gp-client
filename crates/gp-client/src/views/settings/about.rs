@@ -4,9 +4,8 @@
 //! (S1), a missing backend reads "not installed" (S2), "Updated" and Restart follow only an app that
 //! installed itself (S3, S4), a backend-only update hides "Update all" (S5), a backend failure skips the
 //! app (S6), and "Check again" waits for the running check (S18). The run of "Update all" lives in the
-//! store, so a re-created window shows it where it is. On Windows the tab has only the versions, the system
-//! and "Copy diagnostics", as [`UPDATES`] says, and a missing backend reads "not running": it can be
-//! installed and stopped.
+//! store, so a re-created window shows it where it is. On Windows one installer updates both, as
+//! [`ONE_INSTALLER`] says, and a missing backend reads "not running": it can be installed and stopped.
 
 use std::pin::pin;
 
@@ -38,8 +37,8 @@ use crate::widgets::icons::{self, Icon};
 use crate::widgets::wrap;
 
 pub(super) const RELEASES_URL: &str = "https://github.com/techneut92/gp-client/releases";
-/// Whether this tab updates the app and the backend. On Windows one installer brings both.
-const UPDATES: bool = !cfg!(windows);
+/// On Windows the installer of the app brings the backend, so only the app is looked up and updated.
+const ONE_INSTALLER: bool = cfg!(windows);
 /// What a row without a value shows.
 const NONE: &str = "-";
 const DOT: &str = "\u{b7}";
@@ -124,6 +123,9 @@ pub(super) fn run_message(run: &UpdateRun) -> Option<(String, Status)> {
   if run.app == UpdateStep::Failed {
     return app.map(|text| (text, Status::Error));
   }
+  if run.app_outcome == Some(SelfUpdateOutcome::Cancelled) {
+    return app.map(|text| (text, Status::Neutral));
+  }
   let done: Vec<String> = backend.into_iter().chain(app).collect();
   let text = if done.is_empty() {
     i18n::settings_already_up_to_date().to_owned()
@@ -168,6 +170,7 @@ pub(super) fn backend_cell(app: &AppSnapshot) -> Cell {
     None => Cell::Init,
     Some(BackendGate::Missing | BackendGate::Untrusted) => Cell::Missing,
     Some(_) => match &app.updates.backend {
+      None if ONE_INSTALLER => Cell::Current,
       None => Cell::Init,
       Some(Err(e)) => Cell::CheckFailed(*e),
       Some(Ok(_)) => match app.backend_update() {
@@ -275,6 +278,8 @@ pub(super) fn running_as(app: &AppSnapshot) -> String {
     },
     Some(RunningAs::Source) => i18n::settings_running_source().to_owned(),
     Some(RunningAs::Other) => i18n::settings_running_other().to_owned(),
+    #[cfg(windows)]
+    Some(RunningAs::Installer) => i18n::settings_installed().to_owned(),
   }
 }
 
@@ -285,20 +290,19 @@ fn flatpak_runtime(app: &AppSnapshot) -> Option<String> {
   }
 }
 
-/// The app's rows: its version, and where it can be updated from here how it was installed and whether an
-/// update waits.
+/// The app's rows: its version, how it was installed where there is more than one way, and whether an update waits.
 fn app_rows(app: &AppSnapshot) -> Vec<DetailRow> {
   let mut rows = vec![DetailRow::new(i18n::settings_lbl_version(), app_version())];
-  if UPDATES {
+  if !ONE_INSTALLER {
     rows.push(DetailRow::new(i18n::settings_running_as(), running_as(app)));
     rows.extend(flatpak_runtime(app).map(|runtime| DetailRow::new(i18n::settings_flatpak_runtime(), runtime)));
-    let (updates, color) = updates_value(&app_cell(app), app.updates.checking);
-    rows.push(DetailRow::new(i18n::settings_updates(), updates).color(color));
   }
+  let (updates, color) = updates_value(&app_cell(app), app.updates.checking);
+  rows.push(DetailRow::new(i18n::settings_updates(), updates).color(color));
   rows
 }
 
-/// The backend's rows, as [`app_rows`].
+/// The backend's rows, as [`app_rows`]; its version alone where it comes with the app.
 fn backend_rows(app: &AppSnapshot) -> Vec<DetailRow> {
   let version = DetailRow::new(i18n::settings_lbl_version(), backend_text(app));
   let mut rows = vec![if backend_cell(app) == Cell::Missing {
@@ -306,7 +310,7 @@ fn backend_rows(app: &AppSnapshot) -> Vec<DetailRow> {
   } else {
     version
   }];
-  if UPDATES {
+  if !ONE_INSTALLER {
     let kind = app.system.install_kind.map_or(NONE, InstallKind::as_str);
     rows.push(DetailRow::new(i18n::settings_install_type(), kind));
     let (updates, color) = updates_value(&backend_cell(app), app.updates.checking);
@@ -554,6 +558,8 @@ impl SettingsView {
         .compact()
         .label(if running {
           i18n::settings_updating()
+        } else if ONE_INSTALLER {
+          i18n::main_update_btn()
         } else {
           i18n::settings_update_all()
         })
@@ -585,15 +591,17 @@ impl SettingsView {
         Icon::Shield,
         i18n::settings_app_section(),
         app_row,
-        false,
+        ONE_INSTALLER,
       ))
-      .child(update_row(
-        "settings-row-backend",
-        Icon::Backend,
-        i18n::settings_backend_section(),
-        backend_row,
-        true,
-      ))
+      .children((!ONE_INSTALLER).then(|| {
+        update_row(
+          "settings-row-backend",
+          Icon::Backend,
+          i18n::settings_backend_section(),
+          backend_row,
+          true,
+        )
+      }))
       .child(
         div()
           .px(px(14.))
@@ -629,12 +637,8 @@ impl SettingsView {
       .on_click(handler(cx, |this, _, cx| this.copy_diagnostics(cx)));
     card::section(i18n::settings_about_title(), Some(i18n::settings_about_desc().into()))
       .child(hero_block(hero([&app_cell, &backend_cell], checking)))
-      .when(UPDATES, |tab| tab.child(update_box))
-      .child(
-        div()
-          .when(UPDATES, |section| section.mt(px(18.)))
-          .child(card::label(i18n::settings_app_section())),
-      )
+      .child(update_box)
+      .child(div().mt(px(18.)).child(card::label(i18n::settings_app_section())))
       .child(DetailCard::new(app_rows(app)))
       .child(div().mt(px(16.)).child(card::label(i18n::settings_backend_section())))
       .child(DetailCard::new(backend_rows(app)))
@@ -957,6 +961,13 @@ mod tests {
     assert_eq!(
       run_message(&run),
       Some((i18n::settings_update_opened_release().to_owned(), Status::Ok))
+    );
+    let mut run = app_only();
+    run.app_finished(SelfUpdateOutcome::Cancelled);
+    assert_eq!((run.app, run.restart()), (UpdateStep::Idle, None));
+    assert_eq!(
+      run_message(&run),
+      Some((i18n::settings_update_cancelled().to_owned(), Status::Neutral))
     );
     for outcome in [
       SelfUpdateOutcome::ChecksumMismatch,

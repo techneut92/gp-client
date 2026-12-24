@@ -229,14 +229,13 @@ impl MainView {
           )
           .child(version_card(i18n::main_bknew_backend(), backend, true)),
       );
-    if !cfg!(windows) {
-      content = self.with_app_update(content, app, cx);
-    }
+    content = self.with_app_update(content, app, cx);
     content = content.child(self.recheck(true, cx));
     scrolled("backend-new", &self.scroll, content)
   }
 
-  /// `content` with the button that updates this app, and the command that does it by hand.
+  /// `content` with the button that updates this app, and the command that does it by hand. Windows has no such
+  /// command: the text above already says to run the installer.
   fn with_app_update(&mut self, content: Div, app: &AppSnapshot, cx: &mut Context<Self>) -> Div {
     let update_state = self.store.read(cx).ui.backend.update.clone();
     let updating = matches!(update_state, Some(AppUpdate::Running(_)));
@@ -258,7 +257,7 @@ impl MainView {
         ),
       )
       .children(update_state.as_ref().and_then(update_status).map(status));
-    let manual = app.manual_app_update();
+    let manual = app.manual_app_update().filter(|_| !cfg!(windows));
     if let Some(manual) = manual {
       let (title, command) = match manual {
         ManualUpdate::Command(command) => (i18n::main_bknew_cmd_title(), command),
@@ -382,7 +381,7 @@ fn update_status(update: &AppUpdate) -> Option<StatusLine> {
     AppUpdate::Done(outcome) => StatusLine {
       tone: match outcome {
         SelfUpdateOutcome::Installed => Status::Ok,
-        SelfUpdateOutcome::OpenedReleasePage => Status::Neutral,
+        SelfUpdateOutcome::OpenedReleasePage | SelfUpdateOutcome::Cancelled => Status::Neutral,
         SelfUpdateOutcome::ChecksumMismatch | SelfUpdateOutcome::Failed { .. } => Status::Error,
       },
       text: i18n::self_update_outcome(outcome),

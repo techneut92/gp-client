@@ -24,6 +24,9 @@ mod cards;
 mod edition;
 mod handle;
 mod import;
+#[cfg(windows)]
+#[path = "windows/installer.rs"]
+mod installer;
 mod keyring;
 #[cfg_attr(
   windows,

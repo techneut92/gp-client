@@ -284,6 +284,17 @@ What Setup expects of the service, whose name is `io.github.techneut92.GPService
 - The process of the service ends within 20 seconds after `net stop` and after `gpservice uninstall`. Until then Windows
   keeps its files: an update stops then, and a removal leaves them behind.
 
+### How the app updates itself
+
+The app looks on GitHub for a release newer than itself. A release counts when it has both
+`gp-client-<version>-x64-setup.exe` and `SHA256SUMS`, and until one has them the app says that it is the newest. "Update"
+downloads both to `%LOCALAPPDATA%\io.github.techneut92.GPClient\updates`, compares the hash, and runs the installer
+without arguments. Nobody can change the file between the check and the question for the rights of an administrator,
+since the app holds it open. The release workflow has to upload the installer under that name and list it in `SHA256SUMS`.
+
+The hash says that the download is whole and the one that the release lists. It does not say who made the release: that
+takes a certificate to sign with, which this project does not have.
+
 ### Testing it
 
 `build.ps1 -Test <folder> -Programs <folder>` makes the form for tests, from any builds of the three programs. It needs no

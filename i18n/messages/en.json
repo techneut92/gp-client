@@ -503,6 +503,7 @@
   "settings_unknown_error": "unknown error",
   "settings_up_to_date": "Up to date",
   "settings_update_all": "Update all",
+  "settings_update_cancelled": "Update cancelled. Nothing has changed.",
   "settings_update_error": "Couldn't check: {error}",
   "settings_update_opened_release": "Opened the release page. Download and install the new version there.",
   "settings_update_ready": "Update available",

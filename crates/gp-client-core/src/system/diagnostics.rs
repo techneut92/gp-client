@@ -104,6 +104,8 @@ fn running(system: &SystemInfo) -> String {
     ),
     Some(RunningAs::Source) => "source build".into(),
     Some(RunningAs::Other) => "unknown install".into(),
+    #[cfg(windows)]
+    Some(RunningAs::Installer) => "installer".into(),
   }
 }
 

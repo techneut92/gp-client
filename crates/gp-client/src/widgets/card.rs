@@ -4,8 +4,8 @@
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  Animation, AnimationExt as _, AnyElement, App, Div, ElementId, IntoElement, ParentElement, RenderOnce, Rgba,
-  SharedString, Styled, Transformation, Window, div, percentage, relative,
+  Animation, AnimationExt as _, AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement,
+  RenderOnce, Rgba, SharedString, Styled, Transformation, Window, div, percentage, relative,
 };
 
 use super::button::CopyButton;
@@ -507,7 +507,9 @@ impl RenderOnce for UpdateRow {
         .child(text)
     });
     let spinner = self.spinning.then(|| spinner(self.id.clone(), YELLOW, cx));
+    let selector = self.id.clone();
     div()
+      .debug_selector(move || selector.to_string())
       .flex()
       .items_center()
       .gap(px(12.))

@@ -71,6 +71,16 @@ pub fn fedora(exe: &str) -> FakeHost {
   host
 }
 
+/// This app as the installer put it on Windows.
+#[cfg(windows)]
+pub fn windows() -> FakeHost {
+  FakeHost {
+    exe: Some(PathBuf::from(r"C:\Program Files\GP Client\gp-client.exe")),
+    os_name: Some("Windows 11 Pro".into()),
+    ..FakeHost::default()
+  }
+}
+
 /// An image-based Fedora host, where a backend install takes a reboot.
 pub fn fedora_atomic(exe: &str) -> FakeHost {
   let host = fedora(exe);
@@ -130,6 +140,8 @@ fn env(root: &Path) -> Env {
     links: None,
     #[cfg(windows)]
     cards: Cards::Test(TestCards::default()),
+    #[cfg(windows)]
+    updates_dir: root.join("updates"),
     current_desktop: "COSMIC".into(),
     import: None,
     flatpak: false,
@@ -222,6 +234,7 @@ impl Served {
     let lookup = Lookup {
       connect_timeout: timeout,
       timeout,
+      one_installer: host.os_name.is_some(),
       ..Lookup::at(api)
     };
     tokio::spawn(run(

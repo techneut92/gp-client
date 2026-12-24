@@ -872,10 +872,11 @@ fn re_check_asks_core_for_the_gate(cx: &mut TestAppContext) {
   assert_eq!(backend(&mut vcx), (false, None), "and rests");
 }
 
-/// One installer brings the app and the service, so the screens say to run it and offer nothing to install.
+/// One installer brings the app and the service, so the screens say to run it. Only an app that is too old can get
+/// that installer itself.
 #[cfg(windows)]
 #[gpui_kit::test]
-fn the_backend_screens_offer_only_to_check_again(cx: &mut TestAppContext) {
+fn the_backend_screens_offer_nothing_but_the_installer(cx: &mut TestAppContext) {
   let (core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
   assert!(!core.app.borrow().system.install_options.is_empty());
   for gate in [
@@ -891,10 +892,14 @@ fn the_backend_screens_offer_only_to_check_again(cx: &mut TestAppContext) {
       "dropdown-system-type",
       "button-install",
       "button-copy-all",
-      "button-update-app",
+      "button-update-copy",
     ] {
       assert!(vcx.debug_bounds(id).is_none(), "{gate:?} {id}");
     }
+    assert_eq!(
+      vcx.debug_bounds("button-update-app").is_some(),
+      gate == BackendGate::TooNew
+    );
   }
 }
 

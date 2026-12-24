@@ -34,6 +34,12 @@ pub fn log_file() -> Option<PathBuf> {
   sso_data_dir().map(|d| d.join("logs").join("gp-client.log"))
 }
 
+/// Where an update puts the installer that it runs.
+#[cfg(windows)]
+pub(crate) fn updates_dir() -> Option<PathBuf> {
+  sso_data_dir().map(|d| d.join("updates"))
+}
+
 /// The host's `~/.config`, also inside the Flatpak: autostart entries and tiling rules live there.
 pub fn host_config_dir() -> Option<PathBuf> {
   if is_flatpak() {

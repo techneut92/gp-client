@@ -408,7 +408,7 @@ fn the_window_opens_on_general_and_the_rail_switches_tabs(cx: &mut TestAppContex
   click(&mut w, "rail-about");
   assert_eq!(tab(&mut w), SettingsTab::About);
   assert_eq!(sent(&mut w), ["check_updates"], "About asks for a cached lookup");
-  assert_eq!(shown(&mut w, "button-settings-check-again"), !cfg!(windows));
+  assert!(shown(&mut w, "button-settings-check-again"));
 
   click(&mut w, "rail-identities");
   assert_eq!(tab(&mut w), SettingsTab::Identities);
@@ -571,7 +571,6 @@ fn support_opens_the_links_and_copies_the_address(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "the About tab of Windows updates nothing")]
 fn update_all_counts_the_seconds_and_a_re_created_window_shows_the_run(cx: &mut TestAppContext) {
   let mut w = open(snapshot(&newer_app(), "1.7.1"), SettingsTab::About, cx);
   sent(&mut w);
@@ -616,7 +615,6 @@ fn update_all_counts_the_seconds_and_a_re_created_window_shows_the_run(cx: &mut 
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "the About tab of Windows updates nothing")]
 fn restart_app_asks_core_to_restart(cx: &mut TestAppContext) {
   let mut finished = UpdateRun::start(false, true, String::new(), "2.1.0".into());
   finished.app_finished(SelfUpdateOutcome::Installed);
@@ -722,7 +720,6 @@ fn the_saves_go_through_core_and_only_a_written_save_shows_the_toast(cx: &mut Te
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "the About tab of Windows updates nothing")]
 fn update_all_installs_the_backend_then_opens_the_release_page(cx: &mut TestAppContext) {
   let newer = newer_app();
   let mut w = open_served(
@@ -752,8 +749,35 @@ fn update_all_installs_the_backend_then_opens_the_release_page(cx: &mut TestAppC
   assert!(!shown(&mut w, "button-settings-restart"), "S3: nothing to restart");
 }
 
+/// One installer brings the app and the backend, so there is one row and one button for both.
+#[cfg(windows)]
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "the About tab of Windows updates nothing")]
+fn on_windows_the_app_downloads_the_installer_and_runs_only_the_right_one(cx: &mut TestAppContext) {
+  let newer = newer_app();
+  let listing = app_releases(&[&format!("v{newer}")]);
+  let wrong = format!("{}  gp-client-{newer}-x64-setup.exe\n", "0".repeat(64));
+  let reply = move |path: &str| match path {
+    path if path.ends_with("/SHA256SUMS") => Reply::Bytes(wrong.clone().into()),
+    path if path.ends_with("-x64-setup.exe") => Reply::Bytes(b"another program".to_vec()),
+    _ => Reply::Json(200, listing.clone()),
+  };
+  let mut w = open_served(
+    gp_client_core::system::test_support::windows(),
+    reply,
+    SettingsTab::About,
+    cx,
+  );
+  w.backend_runs();
+  draw(&mut w.vcx);
+  assert!(shown(&mut w, "settings-row-app") && !shown(&mut w, "settings-row-backend"));
+  assert!(shown(&mut w, "button-settings-copy-diagnostics"));
+  let ended = w.update_all();
+  assert_eq!((ended.backend, ended.app), (UpdateStep::Idle, UpdateStep::Failed));
+  assert_eq!(ended.app_outcome, Some(SelfUpdateOutcome::ChecksumMismatch));
+  assert!(!shown(&mut w, "button-settings-restart"));
+}
+
+#[gpui_kit::test]
 fn every_backend_outcome_shows_its_text_and_a_failure_skips_the_app(cx: &mut TestAppContext) {
   let mut w = open_served(
     fedora("/usr/bin/gp-client"),
@@ -807,7 +831,6 @@ fn every_backend_outcome_shows_its_text_and_a_failure_skips_the_app(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "the About tab of Windows updates nothing")]
 fn a_bundle_that_updated_itself_offers_to_restart_the_app(cx: &mut TestAppContext) {
   let host = bundle("user");
   host.answer(SELF_UPDATE, Answer::ok(""));
@@ -831,7 +854,6 @@ fn a_bundle_that_updated_itself_offers_to_restart_the_app(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "the About tab of Windows updates nothing")]
 fn the_app_failures_show_their_text_and_offer_no_restart(cx: &mut TestAppContext) {
   let mut w = open_served(
     bundle("user"),
@@ -858,7 +880,6 @@ fn the_app_failures_show_their_text_and_offer_no_restart(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "the About tab of Windows updates nothing")]
 fn an_image_based_backend_install_offers_the_reboot_that_core_starts(cx: &mut TestAppContext) {
   let mut w = open_served(
     fedora_atomic("/usr/bin/gp-client"),
@@ -885,7 +906,6 @@ fn an_image_based_backend_install_offers_the_reboot_that_core_starts(cx: &mut Te
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "the About tab of Windows updates nothing")]
 fn check_again_waits_for_the_running_lookup_and_reports_it(cx: &mut TestAppContext) {
   let slow = Arc::new(AtomicBool::new(false));
   let switch = Arc::clone(&slow);
@@ -924,23 +944,6 @@ fn check_again_waits_for_the_running_lookup_and_reports_it(cx: &mut TestAppConte
   );
   advance(&mut w, Duration::from_secs(5) + Duration::from_millis(10));
   assert_eq!(read(&mut w, |view| view.about.check_message.clone()), None);
-}
-
-/// Also with an update that waits, which no lookup of Windows finds.
-#[cfg(windows)]
-#[gpui_kit::test]
-fn about_offers_no_update_and_keeps_the_diagnostics(cx: &mut TestAppContext) {
-  let mut w = open(snapshot(&newer_app(), "1.7.1"), SettingsTab::About, cx);
-  for selector in [
-    "settings-row-app",
-    "settings-row-backend",
-    "button-settings-update-all",
-    "button-settings-check-again",
-    "button-settings-restart",
-  ] {
-    assert!(!shown(&mut w, selector), "{selector}");
-  }
-  assert!(shown(&mut w, "button-settings-copy-diagnostics"));
 }
 
 #[gpui_kit::test]
