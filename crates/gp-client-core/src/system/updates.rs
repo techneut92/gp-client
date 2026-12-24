@@ -289,7 +289,7 @@ pub(crate) mod stub {
 
   pub enum Reply {
     Json(u16, String),
-    /// A 200 with `body`, sent at `rate` bytes per second.
+    /// A 200 with `body`, sent at `rate` bytes per second. What a busy machine sends late does not delay the rest.
     Slow {
       body: String,
       rate: usize,
@@ -392,8 +392,11 @@ pub(crate) mod stub {
           Reply::Slow { body, rate } => {
             tokio::spawn(async move {
               let _ = stream.write_all(head(200, body.len()).as_bytes()).await;
+              let begun = tokio::time::Instant::now();
+              let mut sent = 0;
               for chunk in body.as_bytes().chunks(8 * 1024) {
-                tokio::time::sleep(Duration::from_secs_f64(chunk.len() as f64 / rate as f64)).await;
+                sent += chunk.len();
+                tokio::time::sleep_until(begun + Duration::from_secs_f64(sent as f64 / rate as f64)).await;
                 if stream.write_all(chunk).await.is_err() {
                   return;
                 }
@@ -733,8 +736,7 @@ mod tests {
   }
 
   /// A full page of releases as large as GitHub lists them, about 44 KB each, arrives within the
-  /// timeout on a 1 Mbit/s link that both lookups share. Time runs twice as fast here: half of the 10 s
-  /// timeout at twice the rate.
+  /// timeout on a 1 Mbit/s link that both lookups share.
   #[tokio::test]
   async fn a_full_page_arrives_within_the_timeout_on_a_slow_link() {
     let server = serve(|path| {
@@ -746,11 +748,11 @@ mod tests {
       });
       Reply::Slow {
         body: serde_json::Value::from_iter(page).to_string(),
-        rate: 2 * 125_000 / 2,
+        rate: 125_000 / 2,
       }
     })
     .await;
-    let updates = Updates::new(lookup(server.url(), Duration::from_secs(5)));
+    let updates = Updates::new(Lookup::at(&server.url()));
     assert_eq!(
       updates
         .latest(&repo("o/big"), false, Instant::now())
