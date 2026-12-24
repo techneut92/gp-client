@@ -22,6 +22,39 @@ mod generated {
 
 pub(crate) use generated::*;
 
+/// The texts that Windows has in another form. Each function hides the generated one of the same name, so
+/// that no view can show the wrong text, and calls both keys on every system, so that neither is dead code.
+macro_rules! other_on_windows {
+  ($($key:ident => $windows:ident,)*) => {
+    $(
+      pub(crate) fn $key() -> &'static str {
+        if cfg!(windows) { generated::$windows() } else { generated::$key() }
+      }
+    )*
+  };
+}
+
+other_on_windows! {
+  err_sign_in_crashed => err_sign_in_crashed_windows,
+  main_auto_unlock_help => main_auto_unlock_help_windows,
+  main_auto_unlock_note => main_auto_unlock_note_windows,
+  main_auto_unlock_unavailable => main_auto_unlock_unavailable_windows,
+  main_backend_sub => main_backend_sub_windows,
+  main_backend_sub_update => main_backend_sub_update_windows,
+  main_bknew_no_update => main_bknew_no_update_windows,
+  main_bknew_sub => main_bknew_sub_windows,
+  main_reading_token => main_reading_token_windows,
+  main_token_not_present => main_token_not_present_windows,
+  manager_cert_not_present => manager_cert_not_present_windows,
+  manager_certfile_placeholder => manager_certfile_placeholder_windows,
+  manager_keyfile_placeholder => manager_keyfile_placeholder_windows,
+  manager_rescan_tooltip => manager_rescan_tooltip_windows,
+  settings_about_desc => settings_about_desc_windows,
+  settings_about_title => settings_nav_about,
+  settings_not_installed => settings_not_installed_windows,
+  settings_remember_unlock_desc => settings_remember_unlock_desc_windows,
+}
+
 #[cfg(test)]
 #[path = "../build.rs"]
 #[allow(
@@ -166,7 +199,7 @@ pub(crate) fn duration(secs: u64) -> String {
   }
 }
 
-/// The header pill, the tray status and the tooltip (theme-i18n 8.2).
+/// The tray status and the tooltip (theme-i18n 8.2).
 pub(crate) fn status(conn: &ConnSnapshot) -> &'static str {
   match (conn.kind(), &conn.phase) {
     (1, Phase::Disconnecting { .. }) => status_disconnecting(),
@@ -178,13 +211,21 @@ pub(crate) fn status(conn: &ConnSnapshot) -> &'static str {
   }
 }
 
+/// The header pill, which has no room for a sentence.
+pub(crate) fn status_short(conn: &ConnSnapshot) -> &'static str {
+  match (conn.kind(), &conn.phase) {
+    (1, Phase::Disconnecting { .. }) => status_disconnecting_short(),
+    (4, _) => status_reconnecting_short(),
+    _ => status(conn),
+  }
+}
+
 /// The footer progress line (1.5, 1.18).
 pub(crate) fn progress(step: &Step) -> SharedString {
   match step {
     Step::ContactingService => progress_service().into(),
     Step::CheckingPortal => progress_portal().into(),
     Step::SigningIn => progress_sign_in().into(),
-    Step::UsingSavedSignIn => progress_saved_sign_in().into(),
     Step::GettingGateways => progress_gateways().into(),
     Step::SigningInToGateway => progress_gateway_sign_in().into(),
     Step::TryingGateway { name, index, total } => {
@@ -244,6 +285,8 @@ pub(crate) fn failed(f: &Failure) -> SharedString {
 pub(crate) fn proxy_refused(refusal: &ProxyRefusal) -> &'static str {
   match refusal {
     ProxyRefusal::Backend => err_proxy_backend(),
+    ProxyRefusal::SignInWindow => err_proxy_sign_in_window(),
+    ProxyRefusal::SignInWindowOnly => err_proxy_sign_in_window_only(),
     ProxyRefusal::Stored(_) => err_proxy_stored(),
   }
 }
@@ -273,10 +316,9 @@ pub(crate) fn failure(kind: &FailureKind) -> SharedString {
     FailureKind::TokenError => err_token_error().into(),
     FailureKind::Network => err_network().into(),
     FailureKind::PortalRejected => err_portal_rejected().into(),
-    FailureKind::GatewayRejected => err_gateway_rejected().into(),
+    FailureKind::GatewayRejected | FailureKind::SavedSignInRejected => err_gateway_rejected().into(),
     FailureKind::SamlRejected { .. } => err_saml_rejected().into(),
     FailureKind::MfaRejected => err_mfa_rejected().into(),
-    FailureKind::SavedSignInRejected => err_saved_sign_in_rejected().into(),
     FailureKind::NoGateways => err_no_gateways().into(),
     FailureKind::GatewayNotOffered { address } => err_gateway_not_offered(address).into(),
     FailureKind::AllGatewaysFailed { count } => err_all_gateways_failed(count).into(),
@@ -467,6 +509,7 @@ pub(crate) fn install_outcome_settings(outcome: &InstallOutcome, version: &str) 
 pub(crate) fn self_update_outcome(outcome: &SelfUpdateOutcome) -> String {
   match outcome {
     SelfUpdateOutcome::Installed => settings_updated().to_owned(),
+    SelfUpdateOutcome::Cancelled => settings_update_cancelled().to_owned(),
     SelfUpdateOutcome::OpenedReleasePage => settings_update_opened_release().to_owned(),
     SelfUpdateOutcome::ChecksumMismatch => settings_gui_update_failed(update_err_checksum()),
     SelfUpdateOutcome::Failed { detail } => settings_gui_update_failed(detail),
@@ -525,7 +568,6 @@ mod tests {
       GatewayRejected,
       SamlRejected { status: "403".into() },
       MfaRejected,
-      SavedSignInRejected,
       NoGateways,
       GatewayNotOffered {
         address: "gw.example.com".into(),
@@ -679,6 +721,44 @@ mod tests {
     });
   }
 
+  #[test]
+  fn each_system_has_texts_that_name_its_own_parts() {
+    for locale in Locale::ALL {
+      with_locale(locale, || {
+        let texts = [
+          (main_auto_unlock_note(), "KWallet", "Windows"),
+          (settings_remember_unlock_desc(), "KWallet", "Windows"),
+          (
+            manager_certfile_placeholder(),
+            "/path/to/cert.pem",
+            r"C:\path\to\cert.pem",
+          ),
+          (manager_keyfile_placeholder(), "/path/to/key.pem", r"C:\path\to\key.pem"),
+        ];
+        for (text, linux, windows) in texts {
+          let (own, other) = if cfg!(windows) {
+            (windows, linux)
+          } else {
+            (linux, windows)
+          };
+          assert!(text.contains(own) && !text.contains(other), "{locale:?} {text}");
+        }
+        let with_an_installer = [
+          main_backend_sub(),
+          main_backend_sub_update(),
+          main_bknew_no_update(),
+          main_bknew_sub(),
+          settings_about_desc(),
+        ];
+        let installer = ["installer", "installatieprogramma", "ynstallaasjeprogramma"];
+        for text in with_an_installer {
+          let named = installer.iter().any(|word| text.contains(word));
+          assert_eq!(named, cfg!(windows), "{locale:?} {text}");
+        }
+      });
+    }
+  }
+
   fn a_failure(kind: FailureKind) -> Failure {
     Failure {
       kind,
@@ -722,6 +802,8 @@ mod tests {
       Notice::Ended(DisconnectReason::ExternalRequest),
       Notice::Ended(DisconnectReason::ControllerLost),
       Notice::ProxyRefused(ProxyRefusal::Backend),
+      Notice::ProxyRefused(ProxyRefusal::SignInWindow),
+      Notice::ProxyRefused(ProxyRefusal::SignInWindowOnly),
       Notice::ProxyRefused(ProxyRefusal::Stored(ProxyError::Address)),
       expiring("", true),
       expiring("Save your work", false),
@@ -802,6 +884,15 @@ mod tests {
           text(
             "GP Client error",
             "This backend does not support a proxy. Update the backend to connect."
+          ),
+          text(
+            "GP Client error",
+            "The sign-in window cannot log in to a SOCKS5 proxy. Choose the system browser for this identity to connect."
+          ),
+          text(
+            "GP Client error",
+            "This portal needs the sign-in window, which cannot log in to a SOCKS5 proxy. Use an HTTP proxy, or a proxy \
+             without a login."
           ),
           text(
             "GP Client error",
@@ -1029,6 +1120,33 @@ mod tests {
       );
       assert_eq!(options[3].choice, LocaleChoice::Fixed("fy".into()));
     });
+  }
+
+  #[test]
+  fn the_header_has_its_own_words_for_disconnecting_and_reconnecting() {
+    let [disconnecting, reconnecting] = [
+      Phase::Disconnecting { cancelling: false },
+      Phase::Reconnecting {
+        retry: 1,
+        gives_up_at: 0,
+      },
+    ]
+    .map(|phase| ConnSnapshot {
+      phase,
+      ..ConnSnapshot::default()
+    });
+    for (locale, words) in [
+      (Locale::En, ["Disconnecting…", "Reconnecting…"]),
+      (Locale::Nl, ["Verbreken…", "Herverbinden…"]),
+      (Locale::Fy, ["Ferbrekke…", "Opnij ferbine…"]),
+    ] {
+      with_locale(locale, || {
+        assert_eq!([&disconnecting, &reconnecting].map(status_short), words);
+        assert_eq!(status(&disconnecting), status_disconnecting());
+        assert_eq!(status(&reconnecting), status_reconnecting());
+        assert_eq!(status_short(&ConnSnapshot::default()), status_disconnected());
+      });
+    }
   }
 
   #[test]

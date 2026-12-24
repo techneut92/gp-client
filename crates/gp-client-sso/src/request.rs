@@ -84,8 +84,8 @@ mod tests {
       "ignoreTlsErrors": false,
       "forgetOrigins": [],
       "attempt": 1,
-      "dataDir": "/home/user/.local/share/io.github.techneut92.GPClient",
-      "cacheDir": "/home/user/.local/share/io.github.techneut92.GPClient",
+      "dataDir": std::env::temp_dir(),
+      "cacheDir": std::env::temp_dir(),
       "caFiles": [],
       "lang": "en",
       "strings": {

@@ -18,17 +18,27 @@ use gp_client_core::system::{
   APP_VERSION, BackendGate, BackendInfo, InstallKind, InstallOutcome, Release, RestartKind, RunningAs,
   SelfUpdateOutcome,
 };
-use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, base, point, px};
+use gpui_kit::{Entity, Font, FontWeight, Modifiers, TestAppContext, TextRun, VisualTestContext, base, font, point};
 
 use super::SettingsView;
 use super::about::{self, run_message};
 use super::support::ETH_ADDR;
 use crate::i18n::{self, Locale, with_locale};
-use crate::store::headless::{Core, english, start};
+use crate::store::headless::{Core, english, real_text, start};
 use crate::store::{self, SettingsTab, Store, UiState, UpdateRun, UpdateStep};
-use crate::theme::motion;
+use crate::theme::fonts::UI_FAMILY;
+use crate::theme::tokens::{COMPACT, LINE_HEIGHT_TEXT, W600};
+use crate::theme::{exact, motion, px, text_px, text_size};
 use crate::views::SurfaceView;
 use crate::windows::{self, Surface};
+
+const METHODS: [AuthMethod; 5] = [
+  AuthMethod::Password,
+  AuthMethod::SmartCard,
+  AuthMethod::CertFile,
+  AuthMethod::Saml,
+  AuthMethod::Auto,
+];
 
 /// How long core may take, in real time, on its own threads.
 const WAIT: Duration = Duration::from_secs(20);
@@ -648,6 +658,7 @@ fn each_tab_keeps_its_own_scroll_offset(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+#[cfg_attr(windows, ignore = "it reads the autostart file of Linux")]
 fn the_saves_go_through_core_and_only_a_written_save_shows_the_toast(cx: &mut TestAppContext) {
   let mut w = open_served(
     fedora("/usr/bin/gp-client"),
@@ -735,6 +746,34 @@ fn update_all_installs_the_backend_then_opens_the_release_page(cx: &mut TestAppC
   );
   assert_eq!(status_line(&mut w), Some((done, "settings-status-ok")));
   assert!(!shown(&mut w, "button-settings-restart"), "S3: nothing to restart");
+}
+
+/// One installer brings the app and the backend, so there is one row and one button for both.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn on_windows_the_app_downloads_the_installer_and_runs_only_the_right_one(cx: &mut TestAppContext) {
+  let newer = newer_app();
+  let listing = app_releases(&[&format!("v{newer}")]);
+  let wrong = format!("{}  gp-client-{newer}-x64-setup.exe\n", "0".repeat(64));
+  let reply = move |path: &str| match path {
+    path if path.ends_with("/SHA256SUMS") => Reply::Bytes(wrong.clone().into()),
+    path if path.ends_with("-x64-setup.exe") => Reply::Bytes(b"another program".to_vec()),
+    _ => Reply::Json(200, listing.clone()),
+  };
+  let mut w = open_served(
+    gp_client_core::system::test_support::windows(),
+    reply,
+    SettingsTab::About,
+    cx,
+  );
+  w.backend_runs();
+  draw(&mut w.vcx);
+  assert!(shown(&mut w, "settings-row-app") && !shown(&mut w, "settings-row-backend"));
+  assert!(shown(&mut w, "button-settings-copy-diagnostics"));
+  let ended = w.update_all();
+  assert_eq!((ended.backend, ended.app), (UpdateStep::Idle, UpdateStep::Failed));
+  assert_eq!(ended.app_outcome, Some(SelfUpdateOutcome::ChecksumMismatch));
+  assert!(!shown(&mut w, "button-settings-restart"));
 }
 
 #[gpui_kit::test]
@@ -926,4 +965,88 @@ fn copy_diagnostics_copies_what_core_reports(cx: &mut TestAppContext) {
   assert!(copied.contains("OS: Fedora Linux 44 (Workstation Edition)"), "{copied}");
   advance(&mut w, motion::COPY_FEEDBACK + Duration::from_millis(10));
   assert!(!read(&mut w, |view| view.about.copied));
+}
+
+/// The identities tab in every language, with `count` identities, of each method in turn, and the text as
+/// wide as on the screen.
+fn identities_in_every_language(count: usize, test: impl Fn(Locale, &mut Window<Core>)) {
+  for locale in Locale::ALL {
+    with_locale(locale, || {
+      let mut app = up_to_date();
+      app.identities = METHODS
+        .into_iter()
+        .cycle()
+        .take(count)
+        .map(|method| identity("Work", method))
+        .collect();
+      let mut w = open(app, SettingsTab::Identities, &mut real_text());
+      // The second frame has the scroll bar that the first one asks for.
+      draw(&mut w.vcx);
+      test(locale, &mut w);
+    });
+  }
+}
+
+/// For each method, and also with a scroll bar.
+#[test]
+fn the_portal_and_the_method_are_whole_in_the_list_of_identities() {
+  let width = |w: &mut Window<Core>, text: &'static str, size, weight| {
+    w.vcx.update(|window, _| {
+      let run = TextRun {
+        font: Font {
+          weight,
+          ..font(UI_FAMILY)
+        },
+        ..window.text_style().to_run(text.len())
+      };
+      let system = window.text_system();
+      system.shape_line(text.into(), text_px(size), &[run], None).width()
+    })
+  };
+  identities_in_every_language(12, |locale, w| {
+    for (portal, name, method) in [
+      ("settings-portal-0", "settings-method-0", METHODS[0]),
+      ("settings-portal-1", "settings-method-1", METHODS[1]),
+      ("settings-portal-2", "settings-method-2", METHODS[2]),
+      ("settings-portal-3", "settings-method-3", METHODS[3]),
+      ("settings-portal-4", "settings-method-4", METHODS[4]),
+    ] {
+      let place = w.vcx.debug_bounds(portal).expect("the address");
+      let needs = width(w, "vpn.example.com", 11.5, FontWeight::NORMAL);
+      assert!(
+        place.size.width >= needs,
+        "{locale:?} {method:?}: {place:?} for {needs:?}"
+      );
+      let place = w.vcx.debug_bounds(name).expect("the method");
+      let text = super::identities::auth_name(method);
+      let needs = width(w, text, 11., W600) + px(20.) + exact(2.);
+      assert!(place.size.width >= needs, "{locale:?} {text}: {place:?} for {needs:?}");
+    }
+  });
+}
+
+/// The button beside the title does not break the line below it, which leaves room for eight identities.
+#[test]
+fn the_head_of_the_identities_takes_little_of_the_compact_window() {
+  if !COMPACT {
+    return;
+  }
+  identities_in_every_language(8, |locale, w| {
+    let line = w
+      .vcx
+      .debug_bounds("settings-identities-desc")
+      .expect("the line below the title");
+    let lines = f32::from(line.size.height) / (text_size(12.5) * LINE_HEIGHT_TEXT);
+    assert_eq!(lines.round(), 1., "{locale:?}: {line:?}");
+    let button = w.vcx.debug_bounds("button-settings-add-identity").expect("the button");
+    assert!(line.top() >= button.bottom(), "{locale:?}: {line:?} {button:?}");
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+      w.vcx.simulate_scale_factor_change(scale);
+      draw(&mut w.vcx);
+      let hidden = w
+        .view
+        .read_with(&w.vcx, |view, _| view.scroll[&SettingsTab::Identities].max_offset().y);
+      assert_eq!(hidden, exact(0.), "{locale:?} at {scale}: nothing to scroll to");
+    }
+  });
 }

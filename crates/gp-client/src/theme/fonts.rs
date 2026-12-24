@@ -40,9 +40,31 @@ pub const FILES: [&[u8]; 11] = [
 ];
 
 pub fn sources() -> Vec<Cow<'static, [u8]>> {
+  #[cfg(windows)]
+  return FILES.iter().map(|bytes| Cow::Owned(without_axes(bytes))).collect();
+  #[cfg(not(windows))]
   FILES.iter().map(|bytes| Cow::Borrowed(*bytes)).collect()
 }
 
+/// `face` with its STAT table under a name that nothing reads. The table describes the axes of the
+/// variable font that the face was made from, and DirectWrite names the family after them, so that it
+/// finds no "Adwaita Sans".
+#[cfg(windows)]
+fn without_axes(face: &[u8]) -> Vec<u8> {
+  let mut face = face.to_vec();
+  let tables = usize::from(u16::from_be_bytes([face[4], face[5]]));
+  // The directory stays in order: "STAU" comes right behind "STAT".
+  if let Some(name) = face[12..]
+    .as_chunks_mut::<16>()
+    .0
+    .iter_mut()
+    .take(tables)
+    .find(|entry| entry.starts_with(b"STAT"))
+  {
+    name[3] = b'U';
+  }
+  face
+}
 /// Registers the fonts; call before the first window opens.
 pub fn register(cx: &App) {
   if let Err(e) = cx.text_system().add_fonts(sources()) {
@@ -51,16 +73,18 @@ pub fn register(cx: &App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
   use std::sync::Arc;
 
-  use gpui_kit::{Font, FontWeight, PlatformTextSystem, RenderGlyphParams, font, point, px};
+  use gpui_kit::{Font, FontWeight, PlatformTextSystem, RenderGlyphParams, font, point};
 
   use super::*;
+  use crate::theme::exact;
   use crate::theme::tokens::WEIGHTS;
 
-  fn text_system() -> Arc<dyn PlatformTextSystem> {
-    let text_system = gpui_kit::platform::current_platform(true).text_system();
+  /// The system's own text with the bundled fonts. A headless platform has it on Linux, not on Windows.
+  pub(crate) fn text_system() -> Arc<dyn PlatformTextSystem> {
+    let text_system = gpui_kit::platform::current_platform(!cfg!(windows)).text_system();
     text_system.add_fonts(sources()).expect("the bundled fonts load");
     text_system
   }
@@ -76,7 +100,8 @@ mod tests {
     let params = RenderGlyphParams {
       font_id,
       glyph_id,
-      font_size: px(32.),
+      // Large enough that faces 10 apart do not round to the same pixels.
+      font_size: exact(256.),
       subpixel_variant: point(0, 0),
       scale_factor: 1.0,
       is_emoji: false,
@@ -97,7 +122,8 @@ mod tests {
 
   fn covers(text_system: &dyn PlatformTextSystem, family: &str, ch: char) -> bool {
     let id = text_system.font_id(&font(family)).expect("the family resolves");
-    text_system.glyph_for_char(id, ch).is_some()
+    // DirectWrite gives the first glyph for a character that a face lacks.
+    text_system.glyph_for_char(id, ch).is_some_and(|glyph| glyph.0 != 0)
   }
 
   #[test]

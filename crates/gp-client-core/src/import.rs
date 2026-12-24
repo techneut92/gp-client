@@ -26,7 +26,11 @@ pub(crate) struct Locations {
 }
 
 impl Locations {
+  /// None on Windows, where gpgui never ran.
   pub fn here() -> Option<Self> {
+    if cfg!(windows) {
+      return None;
+    }
     let home = directories::BaseDirs::new()?.home_dir().to_path_buf();
     Some(Self {
       ours: paths::config_dir()?,

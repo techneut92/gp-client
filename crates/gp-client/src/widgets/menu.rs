@@ -5,11 +5,11 @@
 use gpui_kit::base::{Align, POPUP_PRIORITY, Placement, Positioner};
 use gpui_kit::{
   Anchor, App, Bounds, DispatchPhase, Div, IntoElement, KeyBinding, ParentElement, Pixels, Point, ScrollEvent, Styled,
-  Window, canvas, deferred, div, px,
+  Window, canvas, deferred, div,
 };
 
-use crate::theme::shadow;
 use crate::theme::tokens::{MENU_BG, WHITE_A05, hexa};
+use crate::theme::{px, shadow};
 
 gpui_kit::actions!(gp_menu, [Up, Down, First, Last, Confirm, Dismiss, Open]);
 

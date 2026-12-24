@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gp_client_core::config::ConfigError;
 use gp_client_core::identity::Identity;
+#[cfg(unix)]
 use gp_client_core::notify::Notifier;
 use gp_client_core::protocol::{DisconnectReason, Extension};
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, CoreEvent, Phase};
@@ -19,6 +20,8 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{oneshot, watch};
 use zeroize::{Zeroize as _, Zeroizing};
 
+#[cfg(windows)]
+use crate::platform::notify::Notifier;
 use crate::theme::motion::{EXTENSION_RESULT_VISIBLE, RECHECK_RESET, T_RECHECK_ROTATE};
 use crate::{i18n, platform, windows};
 
@@ -287,11 +290,11 @@ impl UpdateRun {
   }
 
   /// Keeps the app's outcome: only an app that installed itself is "Updated" (S3); one that opened
-  /// the release page is left as it was.
+  /// the release page, or whose user stopped the installer, is left as it was.
   pub(crate) fn app_finished(&mut self, outcome: SelfUpdateOutcome) {
     self.app = match outcome {
       SelfUpdateOutcome::Installed => UpdateStep::Done,
-      SelfUpdateOutcome::OpenedReleasePage => UpdateStep::Idle,
+      SelfUpdateOutcome::OpenedReleasePage | SelfUpdateOutcome::Cancelled => UpdateStep::Idle,
       SelfUpdateOutcome::ChecksumMismatch | SelfUpdateOutcome::Failed { .. } => UpdateStep::Failed,
     };
     self.app_outcome = Some(outcome);
@@ -531,16 +534,31 @@ pub(crate) fn core(cx: &App) -> CoreHandle {
   cx.global::<CoreGlobal>().0.clone()
 }
 
+/// The handle of a core that is not there, for the clicks in the demo.
+#[cfg(feature = "demo")]
+#[allow(dead_code, reason = "only the demo calls it")]
+pub(crate) fn set_core(core: CoreHandle, cx: &mut App) {
+  cx.set_global(CoreGlobal(core));
+}
+
 /// The handle for calls a view makes while it is built, which capture renders without a core.
 pub(crate) fn try_core(cx: &App) -> Option<CoreHandle> {
   cx.try_global::<CoreGlobal>().map(|core| core.0.clone())
+}
+
+/// Shows core's notices on the desktop.
+pub(crate) fn notifier(core: &CoreHandle, _cx: &App) -> Notifier {
+  #[cfg(unix)]
+  return Notifier::start(core);
+  #[cfg(windows)]
+  return Notifier::start(core, _cx);
 }
 
 /// Creates the store from the core's current snapshots, bridges the core's receivers into it and
 /// starts the one notifier.
 pub(crate) fn init(core: CoreHandle, cx: &mut App) -> Entity<Store> {
   let (conn, app, events) = (core.conn(), core.app(), core.events());
-  let notifier = Notifier::start(&core);
+  let notifier = notifier(&core, cx);
   cx.set_global(CoreGlobal(core));
   start(conn, app, events, Some(notifier), cx)
 }
@@ -683,7 +701,11 @@ impl Store {
       // Core sends each notice once per backend owner and attempt (1.14); the store adds none.
       CoreEvent::Notify(notice) => {
         if let Some(notifier) = &self.notifier {
-          notifier.show(&notice, i18n::notice(&notice, unix_now()));
+          let text = i18n::notice(&notice, unix_now());
+          #[cfg(unix)]
+          notifier.show(&notice, text);
+          #[cfg(windows)]
+          notifier.show(&notice, text, cx);
         }
       }
       CoreEvent::OpenUrl(url) => platform::open_url(&url, cx),
@@ -849,7 +871,7 @@ impl Store {
   }
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
   SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -860,7 +882,7 @@ pub(crate) mod headless {
   use std::rc::Rc;
 
   use gp_client_core::Sent;
-  use gpui_kit::TestAppContext;
+  use gpui_kit::{TestAppContext, TestDispatcher};
 
   use super::*;
 
@@ -874,6 +896,13 @@ pub(crate) mod headless {
     pub events: broadcast::Sender<CoreEvent>,
     pub sent: Sent,
     _locale: i18n::GlobalLocale,
+  }
+
+  /// A test context that measures text as the screen shows it, for tests of what fits. The usual one makes
+  /// every character the same width.
+  pub(crate) fn real_text() -> TestAppContext {
+    let text = crate::theme::fonts::tests::text_system();
+    TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text)
   }
 
   /// An app snapshot in English, the language the tests assert in.

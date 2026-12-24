@@ -33,7 +33,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<Infallible, String> {
-  let parent = std::os::unix::process::parent_id();
+  let parent = Parent::current();
   let script_path = std::env::var_os(fake_sso::SCRIPT_ENV).ok_or(format!("{} is not set", fake_sso::SCRIPT_ENV))?;
   let script = Script::load(&script_path).map_err(|err| format!("{}: {err}", script_path.to_string_lossy()))?;
   let record = std::env::var_os(fake_sso::RECORD_ENV).map(PathBuf::from);
@@ -146,6 +146,8 @@ fn watch_stdin(record: Option<PathBuf>, launch: usize, ignore: Arc<AtomicBool>) 
     let mut buffer = [0; 4096];
     let mut stdin = std::io::stdin();
     while matches!(stdin.read(&mut buffer), Ok(read) if read > 0) {}
+    #[cfg(windows)]
+    let _ = STDIN_ENDED.set(Instant::now());
     let _ = append(record.as_ref(), &SsoRecord::Eof { launch });
     if !ignore.load(Ordering::SeqCst) {
       std::process::exit(1);
@@ -155,10 +157,10 @@ fn watch_stdin(record: Option<PathBuf>, launch: usize, ignore: Arc<AtomicBool>) 
 
 /// Sleeps in slices. Once the parent is gone the helper exits 1, as the real one does at the stdin EOF
 /// that brings, so a helper that ignores EOF never outlives the process that started it.
-fn sleep(parent: u32, duration: Duration) {
+fn sleep(parent: Parent, duration: Duration) {
   let deadline = Instant::now() + duration;
   loop {
-    if std::os::unix::process::parent_id() != parent {
+    if parent.gone() {
       std::process::exit(1);
     }
     let left = deadline.saturating_duration_since(Instant::now());
@@ -169,7 +171,52 @@ fn sleep(parent: u32, duration: Duration) {
   }
 }
 
+/// The process that started the helper.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+struct Parent(u32);
+
+#[cfg(unix)]
+impl Parent {
+  fn current() -> Self {
+    Self(std::os::unix::process::parent_id())
+  }
+
+  fn gone(self) -> bool {
+    std::os::unix::process::parent_id() != self.0
+  }
+}
+
+/// Windows does not tell a process that its parent has gone. The end of its stdin does, but that is also how
+/// a parent that still runs asks it to end, so it lasts a while after that.
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+struct Parent;
+
+#[cfg(windows)]
+static STDIN_ENDED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+impl Parent {
+  fn current() -> Self {
+    Self
+  }
+
+  fn gone(self) -> bool {
+    STDIN_ENDED
+      .get()
+      .is_some_and(|ended| ended.elapsed() > Duration::from_secs(30))
+  }
+}
+
+/// Windows has no SIGTERM to ignore.
+#[cfg(windows)]
+fn ignore_sigterm() -> Result<(), String> {
+  Ok(())
+}
+
 /// A handler that swallows SIGTERM stays installed while the returned values live.
+#[cfg(unix)]
 fn ignore_sigterm() -> Result<(tokio::runtime::Runtime, tokio::signal::unix::Signal), String> {
   let runtime = tokio::runtime::Builder::new_current_thread()
     .enable_io()

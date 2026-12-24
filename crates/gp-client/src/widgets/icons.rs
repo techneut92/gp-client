@@ -4,9 +4,9 @@
 
 use std::borrow::Cow;
 
-use gpui_kit::{
-  Div, ObjectFit, ParentElement, Rgba, SharedString, Styled, StyledImage, Svg, Window, div, img, px, svg,
-};
+use gpui_kit::{Div, ObjectFit, ParentElement, Rgba, SharedString, Styled, StyledImage, Svg, Window, div, img, svg};
+
+use crate::theme::px;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {

@@ -1,6 +1,7 @@
 disallowed-methods = [
   { path = "std::os::unix::process::CommandExt::pre_exec", reason = "no pre_exec code: the helper leads its own process group and stdin EOF is the parent-death signal", allow-invalid = true },
   { path = "tokio::process::Command::pre_exec", reason = "no pre_exec code: the helper leads its own process group and stdin EOF is the parent-death signal", allow-invalid = true },
+  { path = "gpui::px", reason = "a size goes through theme::px, theme::text_px or theme::exact, which know the compact design", allow-invalid = true },
   { path = "gpui::App::read_credentials", reason = "the remembered PIN is the 1.6.1 keyring item, read through core::keyring", allow-invalid = true },
   { path = "gpui::App::write_credentials", reason = "the remembered PIN is the 1.6.1 keyring item, written through core::keyring", allow-invalid = true },
   { path = "gpui::App::write_credentials_if_not_exists", reason = "the remembered PIN is the 1.6.1 keyring item, written through core::keyring", allow-invalid = true },

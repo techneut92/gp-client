@@ -3,10 +3,11 @@
 
 use gp_client_core::session::snapshot::{AppSnapshot, ConnSnapshot};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{Context, IntoElement, ParentElement, Styled, div, px};
+use gpui_kit::{Context, IntoElement, ParentElement, Styled, div};
 
 use super::{MainView, Screen};
 use crate::store::SettingsTab;
+use crate::theme::px;
 use crate::theme::tokens::state_color;
 use crate::widgets::header::{self, Header, StatusPill, WindowButton, WindowKind};
 use crate::widgets::icons::Icon;
@@ -59,7 +60,7 @@ impl MainView {
     Header::new()
       .left(header::brand(i18n::main_brand_gp(), i18n::main_brand_client()))
       .child(StatusPill::new(
-        i18n::status(conn),
+        i18n::status_short(conn),
         state_color(kind),
         matches!(kind, 1 | 2 | 4),
       ))

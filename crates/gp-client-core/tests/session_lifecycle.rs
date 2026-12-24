@@ -1,37 +1,49 @@
 //! Design 7.4 scenarios 11 to 18, 20 and 23, and R2 and R25: cancels, recovery, the tunnel's life, the
 //! backend's life and the gate, against gp-mock-service and gp-fake-sso. The tests without a scenario
 //! number bring their own scenario, a backend that D-Bus activation starts, or a fake backend of their
-//! own.
+//! own. `session_pipe.rs` has what takes the place of those on Windows.
 
 #[path = "session_harness.rs"]
 mod harness;
 
-use std::collections::HashMap;
-use std::os::unix::process::CommandExt;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::{
+  collections::HashMap,
+  os::unix::process::CommandExt,
+  sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+  sync::{Arc, Mutex, PoisonError},
+};
 
+use gp_client_core::Zeroizing;
 use gp_client_core::config::SsoGraphics;
-use gp_client_core::identity::{AUTH_VIEW_BROWSER, AuthMethod};
-use gp_client_core::notify::{Notifier, Text};
-use gp_client_core::protocol::{DisconnectReason, Extension, FailureKind, FileField, Secret};
-use gp_client_core::session::snapshot::{Challenge, ConnSnapshot, CoreEvent, Phase, Step};
-use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, ProxyRefusal};
+use gp_client_core::identity::{AUTH_VIEW_BROWSER, AuthMethod, Identity};
+use gp_client_core::protocol::{DisconnectReason, Extension, FailureKind, FileField};
+use gp_client_core::session::snapshot::{Challenge, ConnSnapshot, Phase, Step};
+use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome};
 use gp_client_core::system::{BackendGate, BackendInfo};
-use gp_client_core::{Bus, Core, CoreOptions, Zeroizing};
+#[cfg(unix)]
+use gp_client_core::{
+  Bus, Core, CoreOptions,
+  notify::{Notifier, Text},
+  protocol::Secret,
+  session::{ProxyRefusal, snapshot::CoreEvent},
+};
 use gp_mock_service::fake_sso::{self, SsoRecord};
 use gp_mock_service::{Event, Record};
 use harness::{
-  NAME, PORTAL, Session, Setup, WAIT, activatable, activatable_dying, activated_records, activations,
-  activations_settled, assert_activated_clean, assert_one_sender, backend_starts, connected_state, dir, emit, expect,
-  identity, isolated, isolated_with, kill_backend, password_connect, password_prompt, reply, reply_error, role,
-  saml_prompt, session_info, sso_record, sso_starts, start_backend, start_mock, stopped, until_activated,
-  user_disconnect,
+  NAME, PORTAL, Session, Setup, WAIT, connected_state, emit, expect, identity, isolated, isolated_with,
+  password_connect, password_prompt, reply, reply_error, role, saml_prompt, session_info, sso_record, sso_starts,
+  start_mock, stopped, user_disconnect,
+};
+#[cfg(unix)]
+use harness::{
+  activatable, activatable_dying, activated_records, activations, activations_settled, assert_activated_clean,
+  assert_one_sender, backend_starts, dir, gate_is, kill_backend, recheck, start_backend, until_activated,
 };
 use serde_json::{Value, json};
-use zbus::OwnedVariant;
-use zbus::object_server::SignalEmitter;
+#[cfg(unix)]
+use zbus::{OwnedVariant, object_server::SignalEmitter};
 
 fn failed(kind: FailureKind) -> impl Fn(&DisconnectReason) -> bool {
   move |reason| matches!(reason, DisconnectReason::Failed { failure } if failure.kind == kind)
@@ -53,11 +65,15 @@ fn starts(records: &[SsoRecord]) -> usize {
   records.iter().filter(|r| matches!(r, SsoRecord::Start { .. })).count()
 }
 
+#[cfg(unix)]
 const BACKEND: &str = "io.github.techneut92.GPService";
+#[cfg(unix)]
 const OBJECT_PATH: &str = "/io/github/techneut92/GPService";
+#[cfg(unix)]
 const INTERFACE: &str = "io.github.techneut92.GPService2";
 
 /// The unique name a recorded call came from: core's.
+#[cfg(unix)]
 fn caller(record: &Record) -> String {
   match &record.event {
     Event::Call {
@@ -69,6 +85,7 @@ fn caller(record: &Record) -> String {
 
 /// Waits until core logged `what` `count` times: a signal sent straight to core reached it and was
 /// dropped there.
+#[cfg(unix)]
 async fn logged(what: &str, count: usize) {
   let deadline = Instant::now() + WAIT;
   while harness::log().matches(what).count() < count {
@@ -219,23 +236,6 @@ fn s11c_cancel_backend_phases() {
     s.core.disconnect();
     s.ended_by_user().await;
 
-    let mut remember = identity(AuthMethod::Password);
-    remember.remember_sign_in = true;
-    s.save(remember).await;
-    s.connect_and_wait().await;
-    s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
-    s.disconnect_and_wait().await;
-
-    s.core.connect(NAME);
-    s.until("the saved sign-in in use", |c| c.step == Some(Step::UsingSavedSignIn))
-      .await;
-    s.core.disconnect();
-    s.ended_by_user().await;
-    assert!(
-      s.stored().await.saved_sign_in.is_some(),
-      "a cancel dropped the saved sign-in"
-    );
-
     s.connect_and_wait().await;
     s.disconnect_and_wait().await;
     assert!(
@@ -270,6 +270,7 @@ fn s12a_sso_retry() {
   });
 }
 
+#[cfg(unix)]
 #[test]
 fn s12b_render_recovery() {
   isolated("s12b_render_recovery", Some("error-71-then-success.jsonl"), || async {
@@ -350,6 +351,7 @@ fn s14_session_ended() {
 }
 
 /// The fake `org.freedesktop.Notifications` server: records each `Notify` and hands out ids from 1.
+#[cfg(unix)]
 #[derive(Default, Clone)]
 struct Desktop {
   shown: Arc<Mutex<Vec<Shown>>>,
@@ -357,6 +359,7 @@ struct Desktop {
   markup: Arc<AtomicBool>,
 }
 
+#[cfg(unix)]
 #[derive(Debug, Clone)]
 struct Shown {
   id: u32,
@@ -370,6 +373,7 @@ struct Shown {
   urgency: Option<u8>,
 }
 
+#[cfg(unix)]
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Desktop {
   fn get_capabilities(&self) -> Vec<String> {
@@ -417,6 +421,7 @@ impl Desktop {
   }
 }
 
+#[cfg(unix)]
 impl Desktop {
   fn shown(&self) -> Vec<Shown> {
     self.shown.lock().unwrap_or_else(PoisonError::into_inner).clone()
@@ -435,6 +440,7 @@ impl Desktop {
 }
 
 /// The body of a failure can carry text of the backend, which no server may take for markup.
+#[cfg(unix)]
 #[test]
 fn a_notification_body_is_never_markup() {
   isolated("a_notification_body_is_never_markup", None, || async {
@@ -464,12 +470,39 @@ fn a_notification_body_is_never_markup() {
   });
 }
 
+/// Checks the expiry warning and calls its action; returns the id of the warning.
+#[cfg(unix)]
+async fn extend_in_the_warning(desktop: &Desktop, server: &zbus::Connection) -> u32 {
+  let shown = desktop
+    .until("expiring", |n| n.summary.starts_with("SessionExpiring"))
+    .await;
+  assert_eq!(shown.app_name, "GP Client");
+  assert_eq!(shown.app_icon, gp_client_core::APP_ID);
+  assert_eq!(shown.desktop_entry.as_deref(), Some(gp_client_core::APP_ID));
+  assert_eq!(shown.urgency, Some(1));
+  assert_eq!(shown.actions, ["extend", "Extend"]);
+  server
+    .emit_signal(
+      None::<()>,
+      "/org/freedesktop/Notifications",
+      "org.freedesktop.Notifications",
+      "ActionInvoked",
+      &(shown.id, "extend"),
+    )
+    .await
+    .unwrap();
+  shown.id
+}
+
 /// Scenario 15 through the notification task: the expiry warning's Extend action calls
-/// `ExtendSession`, the result replaces the warning, and an automatic extension shows no warning.
+/// `ExtendSession`, the result replaces the warning, and an automatic extension shows no warning. Windows has
+/// no notification server for a test, so there the action is called without one.
 #[test]
 fn s15_session_extension() {
   isolated("s15_session_extension", None, || async {
+    #[cfg(unix)]
     let desktop = Desktop::default();
+    #[cfg(unix)]
     let server = zbus::connection::Builder::session()
       .name("org.freedesktop.Notifications")
       .serve_at("/org/freedesktop/Notifications", desktop.clone())
@@ -477,7 +510,9 @@ fn s15_session_extension() {
       .await
       .unwrap();
     let mut s = Session::start("15-session-extension.jsonl", &[]).await;
+    #[cfg(unix)]
     let notifier = Notifier::start(&s.core);
+    #[cfg(unix)]
     tokio::spawn({
       let mut events = s.core.events();
       async move {
@@ -508,28 +543,17 @@ fn s15_session_extension() {
     };
     assert_eq!(message, "Your session expires in 10 minutes.");
     assert!(can_extend);
-    let shown = desktop
-      .until("expiring", |n| n.summary.starts_with("SessionExpiring"))
-      .await;
-    assert_eq!(shown.app_name, "GP Client");
-    assert_eq!(shown.app_icon, gp_client_core::APP_ID);
-    assert_eq!(shown.desktop_entry.as_deref(), Some(gp_client_core::APP_ID));
-    assert_eq!(shown.urgency, Some(1));
-    assert_eq!(shown.actions, ["extend", "Extend"]);
-    server
-      .emit_signal(
-        None::<()>,
-        "/org/freedesktop/Notifications",
-        "org.freedesktop.Notifications",
-        "ActionInvoked",
-        &(shown.id, "extend"),
-      )
-      .await
-      .unwrap();
+    #[cfg(unix)]
+    let shown = extend_in_the_warning(&desktop, &server).await;
+    #[cfg(windows)]
+    s.core.extend_session();
     s.call("ExtendSession").await;
     s.notice("extended", |n| *n == Notice::SessionExtended).await;
-    let replaced = desktop.until("extended", |n| n.summary == "SessionExtended").await;
-    assert_eq!(replaced.replaces_id, shown.id, "the result did not replace the warning");
+    #[cfg(unix)]
+    {
+      let replaced = desktop.until("extended", |n| n.summary == "SessionExtended").await;
+      assert_eq!(replaced.replaces_id, shown, "the result did not replace the warning");
+    }
 
     s.core.extend_session();
     s.notice("extend failed", |n| matches!(n, Notice::SessionExtendFailed(_)))
@@ -589,12 +613,21 @@ fn s16_backend_restart() {
       tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(s.core.app().borrow().system.gate, Some(BackendGate::Ok));
-    assert_eq!(s.core.app().borrow().system.backend, Some(mock_backend((5, 6))));
+    assert_eq!(s.core.app().borrow().system.backend, Some(mock_backend(MOCK_RANGE)));
     s.connect_and_wait().await;
     s.disconnect_and_wait().await;
+    let notices = s.notices();
+    assert_eq!(
+      notices.iter().filter(|n| matches!(n, Notice::Ended(_))).count(),
+      1,
+      "{notices:?}"
+    );
     s.finish().await;
   });
 }
+
+/// A pipe has no protocol 5.
+const MOCK_RANGE: (u32, u32) = if cfg!(windows) { (6, 6) } else { (5, 6) };
 
 fn mock_backend(protocol: (u32, u32)) -> BackendInfo {
   BackendInfo {
@@ -622,19 +655,23 @@ fn s17_controller_lost() {
       .args(["--exact", "s17_controller_lost", "--nocapture", "--test-threads=1"])
       .env(harness::ROLE_ENV, "gui")
       .stdout(std::process::Stdio::null())
-      .stderr(std::process::Stdio::inherit())
-      .process_group(0);
+      .stderr(std::process::Stdio::inherit());
+    #[cfg(unix)]
+    gui.process_group(0);
+    #[cfg(windows)]
+    gui.stdin(std::process::Stdio::piped());
     let mut gui = gui.spawn().unwrap();
+    // The GUI makes a vault first.
     let connected = mock
       .wait_for(
-        WAIT,
+        harness::VAULT_WAIT + WAIT,
         |r| matches!(&r.event, Event::Signal { body, .. } if body.contains("\"kind\":\"connected\"")),
       )
       .await;
     assert!(connected.is_some(), "the GUI never connected");
     tokio::time::sleep(Duration::from_millis(300)).await;
     let killed = Instant::now();
-    harness::kill_group(gui.id());
+    harness::kill(&mut gui);
     let _ = gui.wait();
     let lost = mock
       .wait_for(WAIT, |r| matches!(r.event, Event::ControllerLost { .. }))
@@ -664,19 +701,6 @@ fn s18_external_disconnect() {
     .await;
     s.finish().await;
   });
-}
-
-async fn gate_is(s: &Session, gate: BackendGate) {
-  let mut app = s.core.app();
-  tokio::time::timeout(WAIT, app.wait_for(|a| a.system.gate == Some(gate)))
-    .await
-    .unwrap_or_else(|_| {
-      panic!(
-        "the gate never became {gate:?}: {:?}",
-        s.core.app().borrow().system.gate
-      )
-    })
-    .unwrap();
 }
 
 /// `backend`: what the gate read keeps of the backend's answer for diagnostics (1.17).
@@ -728,6 +752,7 @@ fn s20b_gate_range_7_7() {
   });
 }
 
+#[cfg(unix)]
 #[test]
 fn s20c_gate_v5_only() {
   isolated("s20c_gate_v5_only", None, || async {
@@ -834,6 +859,7 @@ fn s23_statistics_stop_when_the_attempt_ends() {
 
 /// An update replaces a backend this version refused. A backend leaving starts nothing (1.7); the next
 /// one is checked when it appears, which starts nothing either, and on connect, which may start it.
+#[cfg(unix)]
 #[test]
 fn s20e_gate_read_again_on_a_new_owner_and_on_connect() {
   isolated("s20e_gate_read_again_on_a_new_owner_and_on_connect", None, || async {
@@ -876,6 +902,7 @@ fn s20e_gate_read_again_on_a_new_owner_and_on_connect() {
 
 /// An older backend takes the place of one that left idle: what the gate read said of the first does not
 /// let a proxy go to the second, which the connect itself starts.
+#[cfg(unix)]
 #[test]
 fn a_backend_replaced_while_idle_is_asked_again_for_the_proxy() {
   isolated(
@@ -894,6 +921,8 @@ fn a_backend_replaced_while_idle_is_asked_again_for_the_proxy() {
       s.core.connect(NAME);
       s.until("a refused proxy", |c| c.proxy_refused == Some(ProxyRefusal::Backend))
         .await;
+      // The second backend answers before its record is written.
+      until_activated("a start for the connect", |r| backend_starts(r) >= 2).await;
       assert_eq!(activations(), 2);
       assert_activated_clean();
     },
@@ -902,6 +931,7 @@ fn a_backend_replaced_while_idle_is_asked_again_for_the_proxy() {
 
 /// Backend 1.6.1 exits after 60 s idle. Its leaving is not a reason to start it again, which would
 /// repeat every minute for as long as the app runs; the next connect reads the gate again.
+#[cfg(unix)]
 #[test]
 fn a_refused_backend_that_exits_is_not_started_again() {
   isolated("a_refused_backend_that_exits_is_not_started_again", None, || async {
@@ -928,6 +958,7 @@ fn a_refused_backend_that_exits_is_not_started_again() {
 /// connect or a re-check, the script list after an unlock and after each identity change, and the calls
 /// of an attempt. Each step below therefore makes an exact number of starts, however the dying backend's
 /// last moments and core's reads interleave.
+#[cfg(unix)]
 #[test]
 fn a_backend_that_dies_at_start_is_not_started_again() {
   isolated("a_backend_that_dies_at_start_is_not_started_again", None, || async {
@@ -977,6 +1008,7 @@ fn a_backend_that_dies_at_start_is_not_started_again() {
 /// Re-check after an install (3.1, 6.5): `gpservice --stop-idle` starts no new owner, so only Re-check
 /// reads the gate again, from `Missing` after a first install and from `TooOld` after an update that
 /// replaced a resident 1.6.x process.
+#[cfg(unix)]
 #[test]
 fn recheck_reads_the_gate_after_an_install() {
   isolated("recheck_reads_the_gate_after_an_install", None, || async {
@@ -996,7 +1028,7 @@ fn recheck_reads_the_gate_after_an_install() {
     let system = s.core.app().borrow().system.clone();
     assert_eq!(
       (system.gate, system.backend),
-      (Some(BackendGate::Ok), Some(mock_backend((5, 6))))
+      (Some(BackendGate::Ok), Some(mock_backend(MOCK_RANGE)))
     );
     s.connect_and_wait().await;
     s.disconnect_and_wait().await;
@@ -1019,13 +1051,6 @@ fn recheck_reads_the_gate_after_an_install() {
     assert_eq!(activations(), 3);
     assert_activated_clean();
   });
-}
-
-async fn recheck(s: &Session) -> BackendGate {
-  tokio::time::timeout(WAIT, s.core.check_backend())
-    .await
-    .expect("no re-check answer in time")
-    .unwrap()
 }
 
 /// A refused `Disconnect` leaves the attempt as it was, says so, and the next disconnect goes out.
@@ -1085,11 +1110,13 @@ fn quit_is_bounded_while_a_call_waits() {
   });
 }
 
-/// A certificate read that hangs, as on a mount that stopped answering, ends at once on cancel (1.7:
-/// cancel at any step); Detect gives the file up after its 10 s bound.
-#[test]
-fn a_hanging_certificate_read_ends_on_cancel() {
-  isolated("a_hanging_certificate_read_ends_on_cancel", None, || async {
+/// A file that opens and never gives a byte.
+#[cfg(unix)]
+struct Hanging(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Hanging {
+  fn new() -> Self {
     let fifo = dir().join("cert.fifo");
     assert!(
       std::process::Command::new("mkfifo")
@@ -1098,9 +1125,48 @@ fn a_hanging_certificate_read_ends_on_cancel() {
         .unwrap()
         .success()
     );
+    Self(fifo)
+  }
+
+  fn path(&self) -> String {
+    self.0.display().to_string()
+  }
+}
+
+/// A file that opens and never gives a byte: a pipe whose server is silent, once for each read.
+#[cfg(windows)]
+struct Hanging {
+  path: String,
+  _reads: [tokio::net::windows::named_pipe::NamedPipeServer; 2],
+}
+
+#[cfg(windows)]
+impl Hanging {
+  fn new() -> Self {
+    let path = format!(r"\\.\pipe\{}.cert", harness::pipe_name());
+    let read = || {
+      tokio::net::windows::named_pipe::ServerOptions::new()
+        .create(&path)
+        .unwrap()
+    };
+    let _reads = [read(), read()];
+    Self { path, _reads }
+  }
+
+  fn path(&self) -> String {
+    self.path.clone()
+  }
+}
+
+/// A certificate read that hangs, as on a mount that stopped answering, ends at once on cancel (1.7:
+/// cancel at any step); Detect gives the file up after its 10 s bound.
+#[test]
+fn a_hanging_certificate_read_ends_on_cancel() {
+  isolated("a_hanging_certificate_read_ends_on_cancel", None, || async {
+    let file = Hanging::new();
     let mut s = Session::start("05b-cert-file-unreadable.jsonl", &[]).await;
     let mut files = identity(AuthMethod::CertFile);
-    files.cert_file = fifo.display().to_string();
+    files.cert_file = file.path();
     s.save(files.clone()).await;
     s.core.connect(NAME);
     s.until("preparing", |c| c.phase == Phase::Preparing).await;
@@ -1224,6 +1290,7 @@ fn a_cancel_during_prompt_details_answers_nothing() {
 
 /// The quit cap holds from the first moment: while the bus does not answer core's connection yet, quit
 /// still answers within its 3 s.
+#[cfg(unix)]
 #[test]
 fn quit_is_bounded_while_the_bus_does_not_answer() {
   isolated("quit_is_bounded_while_the_bus_does_not_answer", None, || async {
@@ -1267,12 +1334,14 @@ fn quit_is_bounded_while_the_bus_does_not_answer() {
 /// A fake backend whose first `State()` reply is older than the `StateChanged` it sent just before
 /// that reply, as when the attempt moves between reading the state and sending the reply (3.7); later
 /// replies give the newer state.
+#[cfg(unix)]
 struct Reordering {
   older: String,
   newer: String,
   states: Arc<AtomicUsize>,
 }
 
+#[cfg(unix)]
 #[zbus::interface(name = "io.github.techneut92.GPService2")]
 impl Reordering {
   #[zbus(property)]
@@ -1304,6 +1373,7 @@ impl Reordering {
 /// A state the backend sent before a `State()` reply that says something else may be the newer one:
 /// core reads `State()` again instead of keeping the older reply, here an attempt of another client
 /// shown as connected after it ended.
+#[cfg(unix)]
 #[test]
 fn a_state_sent_ahead_of_an_older_reply_is_read_again() {
   isolated("a_state_sent_ahead_of_an_older_reply_is_read_again", None, || async {
@@ -1377,6 +1447,7 @@ fn a_slow_connect_auth_is_waited_for() {
 /// R2's other half: `StateChanged` that a client which does not own the name sends straight to core,
 /// which the bus delivers whatever core subscribed to, is dropped, also as a flood while `ConnectAuth` is
 /// in flight, which fills the stream's queue and stalls the connection unless it is read during the call.
+#[cfg(unix)]
 #[test]
 fn a_spoofed_state_flood_changes_nothing() {
   isolated("a_spoofed_state_flood_changes_nothing", None, || async {
@@ -1421,6 +1492,7 @@ fn a_spoofed_state_flood_changes_nothing() {
 /// sends straight to core, saying the backend left or a rogue took the name, neither ends the attempt nor
 /// moves the owner whose states core follows. The rogue's `StateChanged` after them, which core logs as
 /// dropped, shows that core read past them.
+#[cfg(unix)]
 #[test]
 fn a_spoofed_owner_change_changes_nothing() {
   isolated("a_spoofed_owner_change_changes_nothing", None, || async {
@@ -1487,32 +1559,23 @@ fn a_spoofed_owner_change_changes_nothing() {
 /// A backend `ConnectAuth` starts can send the attempt's states before its reply, and so before core
 /// reads `State()` of the new owner. Those older states do not undo that reply: an attempt that failed by
 /// then stays this app's failure, and is not taken for another client's attempt and ended without a word.
+#[cfg(unix)]
 #[test]
 fn older_states_do_not_undo_a_state_reply() {
-  isolated("older_states_do_not_undo_a_state_reply", None, || async {
-    let issued = json!({"server": PORTAL, "username": "alice", "hostId": "host-id-0001",
-      "lastGateway": {"name": "EU-West", "address": "gw1.example.com"},
-      "userAuthCookie": "cookie-ABCDEF", "prelogonUserAuthCookie": "cookie-PRELOGON"});
-    let interactive = [
-      password_connect(1, 0),
-      emit(1, connected_state(session_info(), "issued")),
-      expect("TakeIssuedSignIn"),
-      reply(issued, 0),
-      user_disconnect(1),
-    ];
-    activatable(&interactive.join("\n")).await;
+  let setup = Setup {
+    sso_script: Some(SLOW_SIGN_IN_THEN_HANG),
+    ..Setup::default()
+  };
+  isolated_with("older_states_do_not_undo_a_state_reply", setup, || async {
+    activatable(&[expect("Probe"), saml_prompt("saml-request-SENTINEL")].join("\n")).await;
     let mut s = Session::with_mock_elsewhere().await;
-    let mut remember = identity(AuthMethod::Password);
-    remember.remember_sign_in = true;
-    s.save(remember).await;
-    gate_is(&s, BackendGate::Ok).await;
-    s.connect_and_wait().await;
-    s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
-    s.disconnect_and_wait().await;
+    s.save(identity(AuthMethod::Saml)).await;
+    s.core.connect(NAME);
+    until_sso("the sign-in", |r| starts(r) == 1).await;
     let offline = json!({"kind": "disconnected", "reason": {"kind": "failed", "failure": {
       "kind": {"code": "network"}, "detail": "no route to the gateway", "server": "gw1.example.com"}}});
     let failing = [
-      json!({"emit": {"attempt": 1, "state": {"kind": "authenticating", "portal": PORTAL, "step": "savedSignIn"}}})
+      json!({"emit": {"attempt": 1, "state": {"kind": "authenticating", "portal": PORTAL, "step": "gatewayLogin"}}})
         .to_string(),
       json!({"emit": {"attempt": 1, "state": offline}}).to_string(),
       expect("ConnectAuth"),
@@ -1520,7 +1583,6 @@ fn older_states_do_not_undo_a_state_reply() {
     ];
     activatable(&failing.join("\n")).await;
     kill_backend().await;
-    s.core.connect(NAME);
     s.ended("network", failed(FailureKind::Network)).await;
     until_activated("the scenario's end", |r| {
       r.iter().filter(|r| r.event == Event::Finished).count() == 2
@@ -1620,6 +1682,7 @@ fn an_attempt_started_elsewhere_while_preparing_is_shown_after() {
 /// The bus connection closing is the backend leaving: a connected attempt ends as stopped, instead of
 /// showing `Connected` over a tunnel the backend took down once its controller left, the gate says the
 /// backend is missing, and a connect is refused at once.
+#[cfg(unix)]
 #[test]
 fn losing_the_bus_ends_the_attempt() {
   isolated("losing_the_bus_ends_the_attempt", None, || async {
@@ -1656,49 +1719,29 @@ fn losing_the_bus_ends_the_attempt() {
   });
 }
 
-/// A saved sign-in connects with `ConnectAuth` alone, which starts a backend that had exited: the
-/// attempt belongs to the backend that answered, so each such connect gets its `Connected` notice.
+/// A connect starts a backend that had exited. The attempt belongs to the backend that answered, so each
+/// such connect gets its `Connected` notice.
+#[cfg(unix)]
 #[test]
 fn connects_that_start_the_backend_each_notify() {
   isolated("connects_that_start_the_backend_each_notify", None, || async {
-    let issued = json!({"server": PORTAL, "username": "alice", "hostId": "host-id-0001",
-      "lastGateway": {"name": "EU-West", "address": "gw1.example.com"},
-      "userAuthCookie": "cookie-ABCDEF", "prelogonUserAuthCookie": "cookie-PRELOGON"});
-    let interactive = [
+    let round = [
       password_connect(1, 0),
-      emit(1, connected_state(session_info(), "issued")),
-      expect("TakeIssuedSignIn"),
-      reply(issued, 0),
+      emit(1, connected_state(session_info(), "interactive")),
       user_disconnect(1),
     ];
-    activatable(&interactive.join("\n")).await;
+    activatable(&round.join("\n")).await;
     let mut s = Session::with_mock_elsewhere().await;
-    let mut remember = identity(AuthMethod::Password);
-    remember.remember_sign_in = true;
-    s.save(remember).await;
+    s.save(identity(AuthMethod::Password)).await;
     gate_is(&s, BackendGate::Ok).await;
-    s.connect_and_wait().await;
-    s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
-    s.disconnect_and_wait().await;
-    let saved = [
-      expect("ConnectAuth"),
-      reply(json!(1), 0),
-      emit(1, connected_state(session_info(), "saved")),
-      user_disconnect(1),
-    ];
-    activatable(&saved.join("\n")).await;
-    for _ in 0..2 {
-      kill_backend().await;
+    for round in 0..3 {
+      if round > 0 {
+        kill_backend().await;
+      }
       s.connect_and_wait().await;
       s.disconnect_and_wait().await;
     }
     assert_eq!(activations(), 3);
-    let records = activated_records();
-    let probes = records
-      .iter()
-      .filter(|r| matches!(&r.event, Event::Call { member, .. } if member == "GPService2.Probe"))
-      .count();
-    assert_eq!(probes, 1, "a saved connect probed");
     let notices = s.notices_until(3, |n| matches!(n, Notice::Connected { .. })).await;
     let connected = notices.iter().filter(|n| matches!(n, Notice::Connected { .. })).count();
     assert_eq!(connected, 3, "{notices:?}");
@@ -1708,6 +1751,7 @@ fn connects_that_start_the_backend_each_notify() {
 
 /// The backend dies while an answer waits: the attempt ends with `backendStopped`, and nothing after
 /// that starts a new backend.
+#[cfg(unix)]
 #[test]
 fn a_backend_gone_during_an_answer_stays_gone() {
   isolated("a_backend_gone_during_an_answer_stays_gone", None, || async {
@@ -1968,16 +2012,92 @@ fn s12h_session_cookies_reach_the_next_sign_in() {
   );
 }
 
+/// An edit that signs in as before, also under a new name, keeps the session of the identity provider. One for
+/// another user does not.
+#[test]
+fn an_edit_keeps_the_session_cookies_while_the_sign_in_stays_the_same() {
+  const COOKIE: &str = r#"{"name":"idp_session","value":"session-SENTINEL","domain":"idp.example.com","path":"/","secure":true,"httpOnly":true,"sameSite":"none"}"#;
+  let signed_in = format!(
+    r#"[{{"result":{{"result":"success","data":{{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"}},"origins":["https://idp.example.com"],"sessionCookies":[{COOKIE}]}}}}]"#
+  );
+  let script = [signed_in.as_str(); 3].join("\n") + "\n";
+  isolated_with(
+    "an_edit_keeps_the_session_cookies_while_the_sign_in_stays_the_same",
+    Setup {
+      sso_script: Some(&script),
+      ..Setup::default()
+    },
+    || async {
+      let mut scenario = Vec::new();
+      for n in 1..=3 {
+        scenario.extend([
+          expect("Probe"),
+          saml_prompt("saml-request-SENTINEL"),
+          expect("ConnectAuth"),
+          reply(json!(n), 0),
+          emit(n, connected_state(session_info(), "interactive")),
+          user_disconnect(n),
+        ]);
+      }
+      let mut s = Session::start_text(&scenario.join("\n")).await;
+      let first = identity(AuthMethod::Saml);
+      s.save(first.clone()).await;
+      let renamed = Identity {
+        name: "Renamed".into(),
+        hip: !first.hip,
+        ..first.clone()
+      };
+      let another_user = Identity {
+        username: "bob".into(),
+        ..renamed.clone()
+      };
+      let edits = [
+        None,
+        Some((first.name.clone(), renamed)),
+        Some(("Renamed".into(), another_user)),
+      ];
+      for edit in edits {
+        let mut name = first.name.clone();
+        if let Some((before, after)) = edit {
+          name.clone_from(&after.name);
+          s.core.save_identity(Some(before), after).await.unwrap().unwrap();
+        }
+        s.core.connect(&name);
+        s.connected().await;
+        s.disconnect_and_wait().await;
+      }
+      let handed_over: Vec<_> = sso_starts()
+        .iter()
+        .map(|launch| match launch {
+          SsoRecord::Start {
+            request: Some(request), ..
+          } => request
+            .get("sessionCookies")
+            .and_then(|cookies| cookies.as_array())
+            .map_or(0, Vec::len),
+          other => panic!("{other:?}"),
+        })
+        .collect();
+      assert_eq!(handed_over, [0, 1, 0], "first, after a harmless edit, for another user");
+      s.finish().await;
+    },
+  );
+}
+
 /// What WebKit's web process writes when its DMA-BUF renderer gets no GBM buffer: the window stays blank.
+#[cfg(unix)]
 const GBM_LINE: &str = "(WebKitWebProcess:42): Failed to create GBM buffer of size 280x404: Invalid argument";
+#[cfg(unix)]
 const SIGNED_IN: &str = r#"[{"sleepMs":100},{"result":{"result":"success","data":{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"},"origins":["https://idp.example.com"]}}]"#;
 
 /// A script whose first launch prints the GBM line, then ends with `then`; later launches sign in.
+#[cfg(unix)]
 fn gbm_then(then: &str) -> String {
   format!("[{{\"stderr\":\"{GBM_LINE}\"}},{then}]\n{SIGNED_IN}\n")
 }
 
 /// Two probes, the second for the relaunch, then the connection and its disconnect.
+#[cfg(unix)]
 fn recovered_scenario() -> String {
   [
     expect("Probe"),
@@ -1994,6 +2114,7 @@ fn recovered_scenario() -> String {
 
 /// Two launches: the first with the default graphics, the relaunch with `var`, as attempt 2 with the SAML
 /// request of the second probe.
+#[cfg(unix)]
 fn assert_relaunched_with(var: &str) {
   let launches = sso_starts();
   assert_eq!(launches.len(), 2, "{launches:?}");
@@ -2020,6 +2141,7 @@ fn assert_relaunched_with(var: &str) {
 
 /// Design 2.5: a helper that dies after WebKit's GBM failure is relaunched once with shared-memory
 /// rendering, which is kept after the sign-in.
+#[cfg(unix)]
 #[test]
 fn s12d_gbm_failure_then_a_crash() {
   let script = gbm_then(r#"{"exit":134}"#);
@@ -2043,6 +2165,7 @@ fn s12d_gbm_failure_then_a_crash() {
 
 /// The GBM line alone starts the recovery: the blank window that would stay open is closed by GP Client,
 /// through the helper's stdin.
+#[cfg(unix)]
 #[test]
 fn s12e_gbm_failure_in_a_window_left_open() {
   let script = gbm_then(r#"{"hang":true}"#);
@@ -2069,6 +2192,7 @@ fn s12e_gbm_failure_in_a_window_left_open() {
 /// A blank window the user closes is relaunched once with shared-memory rendering. Closing the relaunch
 /// as well ends the attempt as cancelled, with no third launch, and the setting stays as it was, since
 /// no sign-in showed that it works.
+#[cfg(unix)]
 #[test]
 fn s12f_gbm_failure_then_the_window_closed() {
   let closed = format!("[{{\"stderr\":\"{GBM_LINE}\"}},{{\"result\":{{\"result\":\"cancelled\"}}}}]\n");

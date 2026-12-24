@@ -1,39 +1,50 @@
 use std::collections::BTreeMap;
-use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use futures::StreamExt;
-use gp_protocol::{
-  AuthPrompt, ConnectAuthRequest, DisconnectReason, ProbeReply, ProbeRequest, PromptAnswer, SavedSignIn, ServiceState,
-  TunnelStatistics, VpnState, v5,
-};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use gp_protocol::{DisconnectReason, ServiceState, TunnelStatistics, VpnState};
 use serde_json::{Map, Value};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
-use zbus::fdo::NameOwnerChangedStream;
-use zbus::message::Header;
-use zbus::object_server::SignalEmitter;
 
 use crate::json::{self, Context};
 use crate::pattern::Shaped;
+use crate::project;
 use crate::record::{Event, Record};
 use crate::scenario::{Action, Expect, Interface, Member, MockError, Property, Scenario, Serve, Step, decode_exact};
-use crate::{BUS_NAME, OBJECT_PATH, project};
+
+#[cfg(unix)]
+mod dbus;
+#[cfg(windows)]
+mod pipe;
+
+#[cfg(unix)]
+use dbus::Instance;
+#[cfg(windows)]
+use pipe::Instance;
+
+#[cfg(unix)]
+pub type StartError = zbus::Error;
+#[cfg(windows)]
+pub type StartError = std::io::Error;
 
 const STATE_CHANGED: &str = "GPService2.StateChanged";
+#[cfg(unix)]
 const VPN_STATE_CHANGED: &str = "GPService1.VpnStateChanged";
 
-/// The bus the mock claims the name on.
+/// The bus the mock claims the name on, or its pipe on Windows.
 #[derive(Debug, Clone)]
 pub enum Bus {
   /// `DBUS_SESSION_BUS_ADDRESS`.
+  #[cfg(unix)]
   Session,
   /// A bus address such as `unix:path=/tmp/bus`.
+  #[cfg(unix)]
   Address(String),
+  /// The name of the pipe, without the `\\.\pipe\` before it.
+  #[cfg(windows)]
+  Pipe(String),
 }
 
 /// Receives every record in order, for example to print it, on a thread of its own: a sink that blocks,
@@ -51,9 +62,8 @@ pub struct Mock {
 
 impl Mock {
   /// Claims the bus name and starts the scenario; leading `property` lines apply before the name is
-  /// claimed. Fails with [`zbus::Error::NameTaken`] while another connection owns the name. Needs a
-  /// tokio runtime.
-  pub async fn start(scenario: Scenario, bus: Bus, sink: Option<Sink>) -> zbus::Result<Self> {
+  /// claimed. Fails while another connection owns the name. Needs a tokio runtime.
+  pub async fn start(scenario: Scenario, bus: Bus, sink: Option<Sink>) -> Result<Self, StartError> {
     let Scenario { serve, vars, steps } = scenario;
     let (inbox, inputs) = mpsc::unbounded_channel();
     let shared = Arc::new(Shared::new(bus, serve, sink, inbox));
@@ -206,7 +216,8 @@ struct Props {
 impl Default for Props {
   fn default() -> Self {
     Self {
-      protocol_range: (5, 6),
+      // A pipe has no protocol 5.
+      protocol_range: if cfg!(windows) { (6, 6) } else { (5, 6) },
       version: "1.7.0 (mock)".to_owned(),
       features: None,
       statistics: TunnelStatistics {
@@ -286,10 +297,10 @@ impl Shared {
     }
   }
 
-  fn read(&self, member: Member, header: Option<&Header<'_>>) {
+  fn read(&self, member: Member, sender: Option<String>) {
     self.recorder.record(Event::Call {
       member: member.name().to_owned(),
-      sender: header.and_then(|h| h.sender()).map(ToString::to_string),
+      sender,
       args: Value::Object(Map::new()),
     });
   }
@@ -300,11 +311,10 @@ impl Shared {
     &self,
     generation: u64,
     member: Member,
-    header: &Header<'_>,
+    sender: Option<String>,
     args: Vec<(&str, Value)>,
     invalid: Option<String>,
   ) -> Result<Value, MockError> {
-    let sender = header.sender().map(ToString::to_string);
     let args = Value::Object(args.into_iter().map(|(name, value)| (name.to_owned(), value)).collect());
     self.recorder.record(Event::Call {
       member: member.name().to_owned(),
@@ -336,38 +346,12 @@ impl Shared {
       .unwrap_or_else(|_| Err(MockError::failed("gp-mock-service dropped the call")))
   }
 
-  fn state_json(&self) -> String {
-    serde_json::to_string(&*lock(&self.state)).unwrap_or_default()
-  }
-
-  fn statistics_json(&self) -> String {
+  fn statistics(&self) -> Option<TunnelStatistics> {
     let active = matches!(
       lock(&self.state).state,
       VpnState::Connected { .. } | VpnState::Reconnecting { .. }
     );
-    let statistics = active.then(|| lock(&self.props).statistics);
-    serde_json::to_string(&statistics).unwrap_or_default()
-  }
-
-  async fn emit(&self, conn: &zbus::Connection, state: ServiceState) -> Result<(), String> {
-    let emitter = SignalEmitter::new(conn, OBJECT_PATH).map_err(|err| err.to_string())?;
-    let body = serde_json::to_string(&state).map_err(|err| err.to_string())?;
-    let v5_body = v5_json(&state);
-    *lock(&self.state) = state;
-    if self.serve.v6 {
-      self.signal(STATE_CHANGED, &body);
-      V6::state_changed(&emitter, &body)
-        .await
-        .map_err(|err| err.to_string())?;
-    }
-    if self.serve.v5 && *lock(&self.v5_sent) != v5_body {
-      lock(&self.v5_sent).clone_from(&v5_body);
-      self.signal(VPN_STATE_CHANGED, &v5_body);
-      V5::vpn_state_changed(&emitter, &v5_body)
-        .await
-        .map_err(|err| err.to_string())?;
-    }
-    Ok(())
+    active.then(|| lock(&self.props).statistics)
   }
 
   fn signal(&self, member: &str, body: &str) {
@@ -422,280 +406,6 @@ fn decode<T: Shaped>(raw: &str) -> (Value, Option<String>) {
   }
 }
 
-/// Encodes a scenario reply through its gp-protocol type, so the wire text is the type's own.
-fn encode<T: DeserializeOwned + Serialize>(value: Value) -> Result<String, MockError> {
-  serde_json::from_value::<T>(value)
-    .and_then(|typed| serde_json::to_string(&typed))
-    .map_err(|err| MockError::failed(format!("gp-mock-service: the scenario reply does not fit: {err}")))
-}
-
-/// What the interface objects of one instance hold.
-#[derive(Clone)]
-struct Link {
-  shared: Arc<Shared>,
-  generation: u64,
-}
-
-impl Link {
-  async fn call(
-    &self,
-    member: Member,
-    header: &Header<'_>,
-    args: Vec<(&str, Value)>,
-    invalid: Option<String>,
-  ) -> Result<Value, MockError> {
-    self.shared.call(self.generation, member, header, args, invalid).await
-  }
-}
-
-impl Deref for Link {
-  type Target = Shared;
-
-  fn deref(&self) -> &Shared {
-    &self.shared
-  }
-}
-
-struct V5(Link);
-
-#[zbus::interface(name = "io.github.techneut92.GPService1")]
-impl V5 {
-  async fn connect(&self, #[zbus(header)] header: Header<'_>, request: String) -> Result<(), MockError> {
-    let (request, invalid) = decode::<v5::ConnectRequest>(&request);
-    self
-      .0
-      .call(Member::V5Connect, &header, vec![("request", request)], invalid)
-      .await
-      .map(drop)
-  }
-
-  async fn disconnect(&self, #[zbus(header)] header: Header<'_>) -> Result<(), MockError> {
-    self
-      .0
-      .call(Member::V5Disconnect, &header, Vec::new(), None)
-      .await
-      .map(drop)
-  }
-
-  async fn probe(&self, #[zbus(header)] header: Header<'_>, request: String) -> Result<String, MockError> {
-    let (request, invalid) = decode::<v5::ProbeRequest>(&request);
-    let reply = self
-      .0
-      .call(Member::V5Probe, &header, vec![("request", request)], invalid)
-      .await?;
-    encode::<v5::ProbeReply>(reply)
-  }
-
-  async fn connect_auth(&self, #[zbus(header)] header: Header<'_>, request: String) -> Result<(), MockError> {
-    let (request, invalid) = decode::<v5::ConnectAuthRequest>(&request);
-    self
-      .0
-      .call(Member::V5ConnectAuth, &header, vec![("request", request)], invalid)
-      .await
-      .map(drop)
-  }
-
-  async fn submit_mfa(&self, #[zbus(header)] header: Header<'_>, code: String) -> Result<(), MockError> {
-    let args = vec![("code", Value::String(code))];
-    self.0.call(Member::V5SubmitMfa, &header, args, None).await.map(drop)
-  }
-
-  async fn select_gateway(&self, #[zbus(header)] header: Header<'_>, gateway: String) -> Result<(), MockError> {
-    let args = vec![("gateway", Value::String(gateway))];
-    self
-      .0
-      .call(Member::V5SelectGateway, &header, args, None)
-      .await
-      .map(drop)
-  }
-
-  async fn resend_mfa(&self, #[zbus(header)] header: Header<'_>) -> Result<(), MockError> {
-    self
-      .0
-      .call(Member::V5ResendMfa, &header, Vec::new(), None)
-      .await
-      .map(drop)
-  }
-
-  async fn status(&self, #[zbus(header)] header: Header<'_>) -> String {
-    self.0.read(Member::V5Status, Some(&header));
-    v5_json(&lock(&self.0.state))
-  }
-
-  #[zbus(signal)]
-  async fn vpn_state_changed(emitter: &SignalEmitter<'_>, state: &str) -> zbus::Result<()>;
-}
-
-struct V6(Link);
-
-#[zbus::interface(name = "io.github.techneut92.GPService2")]
-impl V6 {
-  #[zbus(property)]
-  async fn protocol_range(&self, #[zbus(header)] header: Option<Header<'_>>) -> (u32, u32) {
-    self.0.read(Member::V6ProtocolRange, header.as_ref());
-    lock(&self.0.props).protocol_range
-  }
-
-  #[zbus(property)]
-  async fn version(&self, #[zbus(header)] header: Option<Header<'_>>) -> String {
-    self.0.read(Member::V6Version, header.as_ref());
-    lock(&self.0.props).version.clone()
-  }
-
-  #[zbus(property)]
-  async fn features(&self, #[zbus(header)] header: Option<Header<'_>>) -> zbus::fdo::Result<Vec<String>> {
-    self.0.read(Member::V6Features, header.as_ref());
-    lock(&self.0.props)
-      .features
-      .clone()
-      .ok_or_else(|| zbus::fdo::Error::UnknownProperty("Features".into()))
-  }
-
-  async fn probe(&self, #[zbus(header)] header: Header<'_>, request: String) -> Result<String, MockError> {
-    let (request, invalid) = decode::<ProbeRequest>(&request);
-    let reply = self
-      .0
-      .call(Member::V6Probe, &header, vec![("request", request)], invalid)
-      .await?;
-    encode::<ProbeReply>(reply)
-  }
-
-  async fn connect_auth(&self, #[zbus(header)] header: Header<'_>, request: String) -> Result<u64, MockError> {
-    let (request, invalid) = decode::<ConnectAuthRequest>(&request);
-    let reply = self
-      .0
-      .call(Member::V6ConnectAuth, &header, vec![("request", request)], invalid)
-      .await?;
-    reply
-      .as_u64()
-      .ok_or_else(|| MockError::failed("gp-mock-service: the scenario reply is no attempt id"))
-  }
-
-  async fn disconnect(&self, #[zbus(header)] header: Header<'_>) -> Result<(), MockError> {
-    self
-      .0
-      .call(Member::V6Disconnect, &header, Vec::new(), None)
-      .await
-      .map(drop)
-  }
-
-  async fn answer(&self, #[zbus(header)] header: Header<'_>, prompt_id: u64, answer: String) -> Result<(), MockError> {
-    let (answer, invalid) = decode::<PromptAnswer>(&answer);
-    let args = vec![("promptId", Value::from(prompt_id)), ("answer", answer)];
-    self.0.call(Member::V6Answer, &header, args, invalid).await.map(drop)
-  }
-
-  async fn extend_session(&self, #[zbus(header)] header: Header<'_>) -> Result<(), MockError> {
-    self
-      .0
-      .call(Member::V6ExtendSession, &header, Vec::new(), None)
-      .await
-      .map(drop)
-  }
-
-  async fn take_issued_sign_in(&self, #[zbus(header)] header: Header<'_>, attempt: u64) -> Result<String, MockError> {
-    let args = vec![("attempt", Value::from(attempt))];
-    let reply = self.0.call(Member::V6TakeIssuedSignIn, &header, args, None).await?;
-    encode::<Option<SavedSignIn>>(reply)
-  }
-
-  async fn prompt_details(&self, #[zbus(header)] header: Header<'_>, prompt_id: u64) -> Result<String, MockError> {
-    let args = vec![("promptId", Value::from(prompt_id))];
-    let reply = self.0.call(Member::V6PromptDetails, &header, args, None).await?;
-    encode::<AuthPrompt>(reply)
-  }
-
-  async fn state(&self, #[zbus(header)] header: Header<'_>) -> String {
-    self.0.read(Member::V6State, Some(&header));
-    self.0.state_json()
-  }
-
-  async fn statistics(&self, #[zbus(header)] header: Header<'_>) -> String {
-    self.0.read(Member::V6Statistics, Some(&header));
-    self.0.statistics_json()
-  }
-
-  async fn vpnc_scripts(&self, #[zbus(header)] header: Header<'_>) -> Vec<String> {
-    self.0.read(Member::V6VpncScripts, Some(&header));
-    lock(&self.0.props).vpnc_scripts.clone()
-  }
-
-  #[zbus(signal)]
-  async fn state_changed(emitter: &SignalEmitter<'_>, state: &str) -> zbus::Result<()>;
-}
-
-/// One claim of the bus name: the connection and its watch on the controller and the connection.
-struct Instance {
-  conn: zbus::Connection,
-  dbus: zbus::fdo::DBusProxy<'static>,
-  watcher: JoinHandle<()>,
-}
-
-impl Instance {
-  async fn start(shared: &Arc<Shared>, generation: u64) -> zbus::Result<Self> {
-    let link = Link {
-      shared: Arc::clone(shared),
-      generation,
-    };
-    let mut builder = match &shared.bus {
-      Bus::Session => zbus::connection::Builder::session(),
-      Bus::Address(address) => zbus::connection::Builder::address(address.as_str()),
-    };
-    if shared.serve.v5 {
-      builder = builder.serve_at(OBJECT_PATH, V5(link.clone()));
-    }
-    if shared.serve.v6 {
-      builder = builder.serve_at(OBJECT_PATH, V6(link));
-    }
-    let conn = builder
-      .name(BUS_NAME)
-      .allow_name_replacements(false)
-      .replace_existing_names(false)
-      .build()
-      .await?;
-    let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
-    let owners = dbus.receive_name_owner_changed().await?;
-    shared.live.store(generation, Ordering::SeqCst);
-    let watcher = tokio::spawn(watch(Arc::clone(shared), conn.clone(), owners, generation));
-    let unique_name = conn.unique_name().map(ToString::to_string).unwrap_or_default();
-    shared.recorder.record(Event::Ready { unique_name });
-    Ok(Self { conn, dbus, watcher })
-  }
-
-  /// Leaves the bus: the name is free when this returns, and the unique name goes with the connection.
-  async fn stop(self) {
-    let conn = self.conn.clone();
-    drop(self);
-    // Errors only mean the connection is already gone, and the name with it.
-    let _ = conn.release_name(BUS_NAME).await;
-    let _ = conn.close().await;
-  }
-}
-
-impl Drop for Instance {
-  fn drop(&mut self) {
-    self.watcher.abort();
-  }
-}
-
-async fn watch(shared: Arc<Shared>, conn: zbus::Connection, mut owners: NameOwnerChangedStream, generation: u64) {
-  tokio::select! {
-    () = conn.closed() => {}
-    () = watch_controller(&shared, &mut owners, generation) => {}
-  }
-  shared.lost(generation);
-}
-
-async fn watch_controller(shared: &Shared, owners: &mut NameOwnerChangedStream, generation: u64) {
-  while let Some(signal) = owners.next().await {
-    let Ok(args) = signal.args() else { continue };
-    if args.new_owner().is_none() && shared.controller_left(args.name().as_str()) {
-      // The runner holds the receiver for as long as the mock runs.
-      let _ = shared.inbox.send(Input::ControllerLost { generation });
-    }
-  }
-}
-
 struct Runner {
   shared: Arc<Shared>,
   vars: BTreeMap<String, String>,
@@ -712,9 +422,14 @@ struct Runner {
 
 impl Runner {
   async fn run(mut self, steps: Vec<Step>, stop: oneshot::Receiver<()>) {
+    let shared = Arc::clone(&self.shared);
     tokio::select! {
       () = self.play(steps) => {}
-      _ = stop => {}
+      () = async {
+        let _ = stop.await;
+        // Before the calls that wait are dropped, so that the pipe answers none of them.
+        shared.live.store(0, Ordering::SeqCst);
+      } => {}
     }
     self.leave().await;
   }
@@ -776,7 +491,7 @@ impl Runner {
           .resolve(&state)
           .and_then(|state| decode_exact::<ServiceState>(&state, "ServiceState"));
         let emitted = match (state, &self.instance) {
-          (Ok(state), Some(instance)) => self.shared.emit(&instance.conn, state).await,
+          (Ok(state), Some(instance)) => instance.emit(&self.shared, state).await,
           (Ok(_), None) => Err("the service is off the bus".to_owned()),
           (Err(err), _) => Err(err),
         };
@@ -900,11 +615,8 @@ impl Runner {
   /// A caller that left the bus while its call waited for the reply became the controller only after
   /// its `NameOwnerChanged`, so the watch did not report it; it is lost at once.
   async fn check_controller(&mut self, name: &str) {
-    let (Some(instance), Ok(bus_name)) = (&self.instance, zbus::names::BusName::try_from(name)) else {
-      return;
-    };
-    // An error means the service lost the bus, which `watch` reports.
-    if matches!(instance.dbus.name_has_owner(bus_name).await, Ok(false)) && self.shared.controller_left(name) {
+    let Some(instance) = &self.instance else { return };
+    if !instance.has(name).await && self.shared.controller_left(name) {
       self.lost_seen = true;
     }
   }
@@ -933,7 +645,11 @@ mod tests {
   async fn inputs_of_an_instance_that_left_fail_without_a_violation() {
     let (inbox, inputs) = mpsc::unbounded_channel();
     let serve = Serve { v5: true, v6: true };
-    let shared = Arc::new(Shared::new(Bus::Session, serve, None, inbox));
+    #[cfg(unix)]
+    let bus = Bus::Session;
+    #[cfg(windows)]
+    let bus = Bus::Pipe(String::new());
+    let shared = Arc::new(Shared::new(bus, serve, None, inbox));
     shared.live.store(2, Ordering::SeqCst);
     let mut runner = Runner {
       shared: Arc::clone(&shared),

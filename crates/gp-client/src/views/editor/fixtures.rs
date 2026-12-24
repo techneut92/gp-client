@@ -9,9 +9,10 @@ use gp_client_core::CertInfo;
 use gp_client_core::identity::{AuthMethod, GatewayModeSetting, Identity, RekeySetting, StoredGateway};
 use gp_client_core::protocol::FailureKind;
 use gp_client_core::vault::VaultError;
-use gpui_kit::{point, px};
+use gpui_kit::point;
 
 use crate::store::{EditorState, UiState};
+use crate::theme::px;
 use crate::views::editor::form;
 use crate::views::editor::session::{Hint, Log, Session, Tab};
 
@@ -48,7 +49,7 @@ fn card(name: &str, ask_cert: bool, ask_pin: bool) -> Identity {
     portal: PORTAL.to_owned(),
     module_path: MODULE.to_owned(),
     cert_id: "03".to_owned(),
-    cert_manufacturer: "piv_II".to_owned(),
+    cert_manufacturer: if cfg!(windows) { "" } else { "piv_II" }.to_owned(),
     pin: if ask_pin { "".into() } else { "S3cr3t-PIN-4711".into() },
     ask_cert,
     ask_pin,
@@ -88,6 +89,23 @@ fn vault(name: &str) -> Option<Identity> {
 
 /// The certificates a reader with a PIV card shows: authentication valid, signature expired.
 fn certs() -> Vec<CertInfo> {
+  if cfg!(windows) {
+    let cert = |id: &str, issuer: &str, expiry: &str| CertInfo {
+      id: id.to_owned(),
+      name: "Jane Doe".to_owned(),
+      issuer: issuer.to_owned(),
+      expiry: expiry.to_owned(),
+      ..CertInfo::default()
+    };
+    return vec![
+      // As long as those of a real authority, whose number shows where two are alike.
+      CertInfo {
+        serial: "1f00005f029a3c61d27be48f05000000005f02".to_owned(),
+        ..cert("01", "Example Organization Issuing CA 02", "2099-06-30")
+      },
+      cert("03", "Example Old CA", "2020-01-31"),
+    ];
+  }
   let cert = |id: &str, slot: &str, expiry: &str| CertInfo {
     manufacturer: "piv_II".to_owned(),
     id: id.to_owned(),
@@ -97,6 +115,7 @@ fn certs() -> Vec<CertInfo> {
     model: "YubiKey 5".to_owned(),
     slot: slot.to_owned(),
     expiry: expiry.to_owned(),
+    ..CertInfo::default()
   };
   vec![
     cert("01", "PIV Authentication", "2099-06-30"),

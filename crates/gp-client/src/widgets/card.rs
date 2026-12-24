@@ -4,14 +4,14 @@
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  Animation, AnimationExt as _, AnyElement, App, Div, ElementId, IntoElement, ParentElement, RenderOnce, Rgba,
-  SharedString, Styled, Transformation, Window, div, percentage, px, relative,
+  Animation, AnimationExt as _, AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement,
+  RenderOnce, Rgba, SharedString, Styled, Transformation, Window, div, percentage, relative,
 };
 
 use super::button::CopyButton;
 use super::icons::{self, Icon};
 use crate::theme::tokens::*;
-use crate::theme::{fonts, motion};
+use crate::theme::{fonts, motion, px, text_px};
 
 /// `.card`: the panel every main-window block sits in.
 pub fn card() -> Div {
@@ -29,7 +29,7 @@ pub fn label(text: impl Into<SharedString>) -> Div {
   let text: SharedString = text.into();
   div()
     .mb(px(8.))
-    .text_size(px(11.))
+    .text_size(text_px(11.))
     .font_weight(W600)
     .text_color(FAINT)
     .child(text.to_uppercase())
@@ -62,17 +62,25 @@ impl DetailRow {
 #[derive(IntoElement)]
 pub struct DetailCard {
   rows: Vec<DetailRow>,
+  tight: bool,
 }
 
 impl DetailCard {
   pub fn new(rows: Vec<DetailRow>) -> Self {
-    Self { rows }
+    Self { rows, tight: false }
+  }
+
+  /// Lower rows, for a card with many of them that has to fit in the window.
+  pub fn tight(mut self, tight: bool) -> Self {
+    self.tight = tight;
+    self
   }
 }
 
 impl RenderOnce for DetailCard {
   fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
     let last = self.rows.len().saturating_sub(1);
+    let row = |row| detail_row(row).when(self.tight, |this| this.py(px(8.)));
     div()
       .w_full()
       .bg(PANEL)
@@ -86,7 +94,7 @@ impl RenderOnce for DetailCard {
           .rows
           .into_iter()
           .enumerate()
-          .map(|(i, row)| detail_row(row).when(i != last, |this| this.border_b_1().border_color(LINE2))),
+          .map(|(i, detail)| row(detail).when(i != last, |this| this.border_b_1().border_color(LINE2))),
       )
   }
 }
@@ -98,7 +106,7 @@ pub fn detail_row(row: DetailRow) -> Div {
     .justify_between()
     .gap(px(12.))
     .py(px(11.))
-    .text_size(px(12.5))
+    .text_size(text_px(12.5))
     .child(div().flex_none().text_color(MUTED).child(row.key))
     .child(
       div()
@@ -122,12 +130,17 @@ pub fn tile(key: impl Into<SharedString>, value: impl Into<SharedString>, value_
     .rounded(px(14.))
     .px(px(14.))
     .py(px(13.))
-    .child(div().text_size(px(10.5)).text_color(FAINT).child(key.to_uppercase()))
+    .child(
+      div()
+        .text_size(text_px(10.5))
+        .text_color(FAINT)
+        .child(key.to_uppercase()),
+    )
     .child(
       div()
         .mt(px(5.))
         .truncate()
-        .text_size(px(15.))
+        .text_size(text_px(15.))
         .font_weight(W620)
         .font_features(tabular_nums())
         .text_color(value_color)
@@ -145,7 +158,7 @@ pub fn chip(text: impl Into<SharedString>) -> Div {
     .bg(WHITE_A05)
     .border_1()
     .border_color(LINE)
-    .text_size(px(11.5))
+    .text_size(text_px(11.5))
     .text_color(TEXT_SOFT)
     .child(text.into())
 }
@@ -161,7 +174,7 @@ pub fn note(head: impl Into<SharedString>, text: impl Into<SharedString>) -> Div
     .border_color(hexa(0x54a8ff, 0.18))
     .child(
       div()
-        .text_size(px(12.5))
+        .text_size(text_px(12.5))
         .font_weight(W600)
         .text_color(TEXT_SOFT)
         .child(head.into()),
@@ -169,7 +182,7 @@ pub fn note(head: impl Into<SharedString>, text: impl Into<SharedString>) -> Div
     .child(
       div()
         .mt(px(4.))
-        .text_size(px(12.))
+        .text_size(text_px(12.))
         .line_height(relative(1.5))
         .text_color(MUTED)
         .child(text.into()),
@@ -182,7 +195,7 @@ pub fn section(title: impl Into<SharedString>, desc: Option<SharedString>) -> Di
     .w_full()
     .child(
       div()
-        .text_size(px(16.))
+        .text_size(text_px(16.))
         .font_weight(W680)
         .text_color(TEXT_HEADING)
         .child(title.into()),
@@ -192,7 +205,7 @@ pub fn section(title: impl Into<SharedString>, desc: Option<SharedString>) -> Di
         div()
           .mt(px(5.))
           .mb(px(18.))
-          .text_size(px(12.5))
+          .text_size(text_px(12.5))
           .text_color(MUTED)
           .child(desc),
       ),
@@ -204,7 +217,7 @@ pub fn section(title: impl Into<SharedString>, desc: Option<SharedString>) -> Di
 pub fn help(text: impl Into<SharedString>) -> Div {
   div()
     .mt(px(10.))
-    .text_size(px(12.))
+    .text_size(text_px(12.))
     .line_height(relative(1.5))
     .text_color(TEXT_HELP)
     .child(text.into())
@@ -218,7 +231,7 @@ pub fn formlog(text: impl Into<SharedString>, error: bool) -> Div {
     .min_h(px(15.))
     .mt(px(4.))
     .text_center()
-    .text_size(px(11.5))
+    .text_size(text_px(11.5))
     .text_color(if error { RED } else { FAINT })
     .when(!text.is_empty(), |this| this.child(text))
 }
@@ -275,7 +288,7 @@ impl RenderOnce for TermCard {
           )
           .child(
             div()
-              .text_size(px(11.5))
+              .text_size(text_px(11.5))
               .font_family(fonts::MONO_FAMILY)
               .text_color(TEXT_HELP)
               .child(self.label),
@@ -310,7 +323,7 @@ pub fn term_step(
         .bg(ACCENT_A13)
         .border_1()
         .border_color(hexa(0x54a8ff, 0.28))
-        .text_size(px(11.5))
+        .text_size(text_px(11.5))
         .font_weight(W700)
         .text_color(STEP_NUM)
         .child(number.to_string()),
@@ -322,7 +335,7 @@ pub fn term_step(
         .child(
           div()
             .mb(px(7.))
-            .text_size(px(12.5))
+            .text_size(text_px(12.5))
             .font_weight(W550)
             .text_color(STEP_LABEL)
             .child(label.into()),
@@ -355,7 +368,7 @@ pub fn command_row(
         .rounded(px(9.))
         .px(px(11.))
         .py(px(9.))
-        .text_size(px(12.))
+        .text_size(text_px(12.))
         .line_height(relative(1.5))
         .font_family(fonts::MONO_FAMILY)
         .text_color(CODE_TEXT)
@@ -373,7 +386,7 @@ pub fn term_note(text: impl Into<SharedString>) -> Div {
     .pt(px(11.))
     .px(px(2.))
     .pb(px(4.))
-    .text_size(px(11.5))
+    .text_size(text_px(11.5))
     .line_height(relative(1.5))
     .text_color(TEXT_HELP)
     .child(div().mt(px(2.)).child(icons::icon(Icon::Info, 14., 1.8, TEXT_HELP)))
@@ -413,7 +426,7 @@ pub fn spinner(id: impl Into<ElementId>, color: Rgba, cx: &App) -> AnyElement {
         .left_0()
         .size_full()
         .rounded_full()
-        .border_2()
+        .border(px(2.))
         .border_color(Rgba { a: 0.25, ..color }),
     )
     .child(div().absolute().top_0().left_0().child(arc))
@@ -486,7 +499,7 @@ impl RenderOnce for UpdateRow {
       div()
         .whitespace_nowrap()
         .rounded_full()
-        .text_size(px(11.))
+        .text_size(text_px(11.))
         .font_weight(W600)
         .text_color(color)
         .when(padded, |this| this.px(px(9.)).py(px(3.)))
@@ -494,7 +507,9 @@ impl RenderOnce for UpdateRow {
         .child(text)
     });
     let spinner = self.spinning.then(|| spinner(self.id.clone(), YELLOW, cx));
+    let selector = self.id.clone();
     div()
+      .debug_selector(move || selector.to_string())
       .flex()
       .items_center()
       .gap(px(12.))
@@ -517,7 +532,7 @@ impl RenderOnce for UpdateRow {
           .min_w_0()
           .child(
             div()
-              .text_size(px(13.))
+              .text_size(text_px(13.))
               .font_weight(W600)
               .text_color(TEXT)
               .child(self.title),
@@ -525,7 +540,7 @@ impl RenderOnce for UpdateRow {
           .child(
             div()
               .mt(px(2.))
-              .text_size(px(11.5))
+              .text_size(text_px(11.5))
               .font_features(tabular_nums())
               .text_color(MUTED)
               .child(self.version),
@@ -569,7 +584,7 @@ pub fn status_box(text: impl Into<SharedString>, status: Status) -> Div {
     .border_1()
     .border_color(border)
     .bg(bg)
-    .text_size(px(12.))
+    .text_size(text_px(12.))
     .line_height(relative(1.5))
     .text_color(color)
     .child(text.into())

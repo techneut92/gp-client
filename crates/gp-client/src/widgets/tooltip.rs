@@ -2,11 +2,11 @@
 
 use gpui_kit::{
   AnyView, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled,
-  Window, div, px,
+  Window, div,
 };
 
-use crate::theme::shadow;
 use crate::theme::tokens::{MENU_BG, TEXT_SOFT, hexa};
+use crate::theme::{px, shadow, text_px};
 
 pub struct Tooltip {
   text: SharedString,
@@ -30,7 +30,7 @@ impl Render for Tooltip {
       .border_1()
       .border_color(hexa(0xffffff, 0.1))
       .shadow(shadow::menu())
-      .text_size(px(12.))
+      .text_size(text_px(12.))
       .text_color(TEXT_SOFT)
       .child(self.text.clone())
   }

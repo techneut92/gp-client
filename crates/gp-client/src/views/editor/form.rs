@@ -103,7 +103,6 @@ pub(crate) fn for_save(draft: &Identity) -> Option<Identity> {
     identity.username.clear();
     identity.password = Secret::default();
   }
-  identity.remember_sign_in = draft.remember_sign_in && !draft.as_gateway;
   identity.proxy = Secret::new(draft.proxy.expose().trim());
   if !draft.has_proxy() {
     identity.proxy_username = Secret::default();
@@ -251,7 +250,7 @@ pub(crate) fn invalid(draft: &Identity, scripts: Option<&[String]>, rekey: bool)
       .map(|error| format!("{}: {error}", i18n::settings_lbl_proxy()))
   };
   let script =
-    || script_error(&draft.vpnc_script, scripts).map(|error| format!("{}: {error}", i18n::settings_lbl_vpnc_script()));
+    || script_error(draft.script(), scripts).map(|error| format!("{}: {error}", i18n::settings_lbl_vpnc_script()));
   numeric_errors(draft, rekey)
     .into_iter()
     .next()
@@ -339,8 +338,11 @@ fn joined(parts: &[&str]) -> String {
     .join(" \u{b7} ")
 }
 
-/// A certificate's menu label: the common name, then the device and its PIV slot.
+/// A certificate's menu label: the common name, then the device and its PIV slot when they are known.
 pub(crate) fn cert_label(cert: &CertInfo) -> String {
+  if cert.from_windows() {
+    return cert.cn().to_owned();
+  }
   let device = [cert.model.as_str(), cert.slot_code()]
     .into_iter()
     .filter(|part| !part.is_empty())
@@ -349,29 +351,59 @@ pub(crate) fn cert_label(cert: &CertInfo) -> String {
   joined(&[cert.cn(), &device])
 }
 
-/// A certificate's sub-line: the slot's purpose and the expiry when known.
+/// What tells a certificate from another one of its holder: the slot's purpose, on Windows the end of its serial number
+/// where two are alike. Those that an authority gives out together begin the same.
+pub(crate) fn cert_origin(cert: &CertInfo) -> String {
+  if !cert.from_windows() {
+    return cert.slot.clone();
+  }
+  let from = cert.serial.len().saturating_sub(8);
+  match cert.serial.get(from..) {
+    Some(end) if !end.is_empty() => i18n::manager_cert_serial(end),
+    _ => String::new(),
+  }
+}
+
+/// Who issued a certificate that Windows listed.
+pub(crate) fn cert_issuer(cert: &CertInfo) -> Option<String> {
+  (cert.from_windows() && !cert.issuer.is_empty()).then(|| i18n::manager_issued_by(&cert.issuer))
+}
+
+/// A certificate's sub-line: its origin and the expiry when known. The issuer comes last, where a narrow line ends.
 pub(crate) fn cert_sub(cert: &CertInfo) -> String {
   let expires = if cert.expiry.is_empty() {
     String::new()
   } else {
     i18n::manager_expires(&cert.expiry)
   };
-  joined(&[&cert.slot, &expires])
+  joined(&[&cert_origin(cert), &expires, &cert_issuer(cert).unwrap_or_default()])
 }
 
-/// The stored certificate when the scan does not list it (M1): its token and id.
+/// The chosen certificate. A module of Linux says nothing about one that Windows listed.
+pub(crate) fn choose_cert(draft: &mut Identity, cert: &CertInfo) {
+  draft.cert_id = cert.id.clone();
+  draft.cert_manufacturer = cert.manufacturer.clone();
+  if cert.from_windows() {
+    draft.module_path.clear();
+  }
+}
+
+/// The stored certificate when the scan does not list it (M1): its token and id, on Windows what to do.
 pub(crate) fn missing_cert_sub(draft: &Identity) -> String {
+  if cfg!(windows) {
+    return i18n::manager_cert_missing_windows().to_owned();
+  }
   joined(&[&draft.cert_manufacturer, &draft.cert_id])
 }
 
 /// Whether "Forget sign-in" has something to forget.
 pub(crate) fn sign_in_saved(draft: &Identity) -> bool {
-  draft.saved_sign_in.is_some() || !draft.sso_origins.is_empty()
+  !draft.sso_origins.is_empty()
 }
 
 #[cfg(test)]
 mod tests {
-  use gp_client_core::identity::{RekeySetting, StoredSignIn};
+  use gp_client_core::identity::RekeySetting;
   use gp_client_core::system::BackendInfo;
 
   use super::*;
@@ -510,21 +542,6 @@ mod tests {
         ("", "", "")
       );
     }
-  }
-
-  #[test]
-  fn remember_sign_in_is_off_for_a_gateway() {
-    let draft = Identity {
-      name: "a".into(),
-      remember_sign_in: true,
-      ..blank(None)
-    };
-    assert!(for_save(&draft).expect("named").remember_sign_in);
-    let gateway = Identity {
-      as_gateway: true,
-      ..draft
-    };
-    assert!(!for_save(&gateway).expect("named").remember_sign_in);
   }
 
   #[test]
@@ -726,6 +743,15 @@ mod tests {
         Some("Only scripts in /etc/vpnc, /usr/libexec/vpnc-scripts can be used")
       );
     });
+  }
+
+  #[test]
+  #[cfg_attr(windows, ignore = "Windows has no VPNC script")]
+  fn a_script_that_is_not_listed_blocks_save_after_a_number() {
+    let allowed = vec![
+      "/etc/vpnc/vpnc-script".to_owned(),
+      "/usr/libexec/vpnc-scripts/vpnc-script".to_owned(),
+    ];
     let mut draft = Identity {
       vpnc_script: "/tmp/evil".into(),
       ..blank(None)
@@ -745,6 +771,16 @@ mod tests {
       );
     });
     assert_eq!(invalid(&blank(None), Some(&allowed), false), None);
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn a_script_from_another_system_never_blocks_save() {
+    let draft = Identity {
+      vpnc_script: "/tmp/evil".into(),
+      ..proxied("http://proxy.example.com:3128", "", "")
+    };
+    assert_eq!(invalid(&draft, Some(&[]), true), None);
   }
 
   #[test]
@@ -794,14 +830,38 @@ mod tests {
     });
   }
 
+  #[cfg(windows)]
   #[test]
-  fn forget_shows_with_a_saved_sign_in_or_sso_origins() {
+  fn a_certificate_of_windows_names_its_issuer_and_no_slot() {
+    let cert = CertInfo {
+      id: "5ab7e6f2-0000-4000-8000-000000000001".into(),
+      name: "Doe, Jane \"JD\"".into(),
+      issuer: "Example CA".into(),
+      expiry: "2027-03-01".into(),
+      ..CertInfo::default()
+    };
+    let twin = CertInfo {
+      serial: "1f00005f029a3c61d27be48f05000000005f02".into(),
+      ..cert.clone()
+    };
+    with_locale(Locale::En, || {
+      assert_eq!(cert_label(&cert), "Doe, Jane \"JD\"");
+      assert_eq!(cert_sub(&cert), "expires 2027-03-01 \u{b7} issued by Example CA");
+      assert_eq!(
+        cert_sub(&twin),
+        "serial number ending in 00005f02 \u{b7} expires 2027-03-01 \u{b7} issued by Example CA"
+      );
+    });
+    let mut draft = blank(Some("/usr/lib64/opensc-pkcs11.so"));
+    choose_cert(&mut draft, &cert);
+    assert_eq!((draft.cert_id, draft.module_path), (cert.id, String::new()));
+  }
+
+  #[test]
+  fn forget_shows_after_a_single_sign_on() {
     let mut draft = blank(None);
     assert!(!sign_in_saved(&draft));
     draft.sso_origins = vec!["https://idp.example.com".into()];
-    assert!(sign_in_saved(&draft));
-    draft.sso_origins.clear();
-    draft.saved_sign_in = Some(StoredSignIn::default());
     assert!(sign_in_saved(&draft));
   }
 }

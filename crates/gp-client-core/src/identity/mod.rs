@@ -75,10 +75,6 @@ pub struct Identity {
   pub proxy_username: Secret,
   #[serde(skip_serializing_if = "is_unset")]
   pub proxy_password: Secret,
-  #[serde(skip_serializing_if = "is_false")]
-  pub remember_sign_in: bool,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub saved_sign_in: Option<StoredSignIn>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub last_cert: Option<LastCert>,
   #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -166,8 +162,6 @@ impl Default for Identity {
       proxy: Secret::default(),
       proxy_username: Secret::default(),
       proxy_password: Secret::default(),
-      remember_sign_in: false,
-      saved_sign_in: None,
       last_cert: None,
       sso_origins: Vec::new(),
       sso_forget_pending: false,
@@ -221,45 +215,6 @@ impl From<StoredGateway> for protocol::Gateway {
     Self {
       name: g.name,
       address: g.address,
-    }
-  }
-}
-
-/// The portal cookies of a remembered sign-in (design 3.3, 6.3 rule 7).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct StoredSignIn {
-  pub server: String,
-  pub username: String,
-  pub host_id: String,
-  pub last_gateway: StoredGateway,
-  pub user_auth_cookie: Secret,
-  pub prelogon_user_auth_cookie: Option<Secret>,
-  /// Unix seconds.
-  pub saved_at: u64,
-}
-
-impl StoredSignIn {
-  pub fn from_wire(sign_in: protocol::SavedSignIn, saved_at: u64) -> Self {
-    Self {
-      server: sign_in.server,
-      username: sign_in.username,
-      host_id: sign_in.host_id,
-      last_gateway: sign_in.last_gateway.into(),
-      user_auth_cookie: sign_in.user_auth_cookie,
-      prelogon_user_auth_cookie: sign_in.prelogon_user_auth_cookie,
-      saved_at,
-    }
-  }
-
-  pub fn to_wire(&self) -> protocol::SavedSignIn {
-    protocol::SavedSignIn {
-      server: self.server.clone(),
-      username: self.username.clone(),
-      host_id: self.host_id.clone(),
-      last_gateway: self.last_gateway.clone().into(),
-      user_auth_cookie: self.user_auth_cookie.clone(),
-      prelogon_user_auth_cookie: self.prelogon_user_auth_cookie.clone(),
     }
   }
 }
@@ -439,9 +394,25 @@ impl Identity {
     self.auth_view == AUTH_VIEW_BROWSER
   }
 
-  /// The stored smart-card certificate as a PKCS#11 URI without PIN or module.
+  /// The script that sets up the network. Empty on Windows, where the service does that itself.
+  pub fn script(&self) -> &str {
+    if cfg!(windows) { "" } else { &self.vpnc_script }
+  }
+
+  /// The stored smart-card certificate as a PKCS#11 URI without PIN or module, on Windows its container.
   pub fn cert_uri(&self) -> Option<String> {
     (!self.cert_id.is_empty()).then(|| pkcs11::cert_uri(&self.cert_manufacturer, &self.cert_id))
+  }
+
+  /// Removes the remembered PIN when it is `refused`, so that the user is asked. Says whether it was.
+  #[cfg(windows)]
+  pub(crate) fn forget_pin(&mut self, refused: &Secret) -> bool {
+    let ours = !refused.expose().is_empty() && self.pin == *refused;
+    if ours {
+      self.pin = Secret::default();
+      self.ask_pin = true;
+    }
+    ours
   }
 
   /// The numeric fields in use whose stored value is outside its range (G10); they are still sent
@@ -456,6 +427,7 @@ impl Identity {
 
   pub fn summary(&self, allowed_vpnc_scripts: Option<&[String]>) -> IdentitySummary {
     let method = self.auth_method();
+    let script = self.script();
     IdentitySummary {
       name: self.name.clone(),
       portal: self.portal.clone(),
@@ -473,7 +445,7 @@ impl Identity {
         cert_manufacturer: self.cert_manufacturer.clone(),
       }),
       vpnc_script_rejected: allowed_vpnc_scripts
-        .is_some_and(|allowed| !self.vpnc_script.is_empty() && !allowed.contains(&self.vpnc_script)),
+        .is_some_and(|allowed| !script.is_empty() && !allowed.iter().any(|a| a == script)),
       tunnel_rekey: self.tunnel_options().rekey,
       proxy: self.proxy_kind(),
     }
@@ -481,6 +453,12 @@ impl Identity {
 
   pub fn has_proxy(&self) -> bool {
     !self.proxy.expose().trim().is_empty()
+  }
+
+  /// Whether the proxy asks for a login that the sign-in window cannot give: WebView2 has none for SOCKS5.
+  pub(crate) fn sign_in_window_refuses_proxy(&self) -> bool {
+    let login = !self.proxy_username.expose().is_empty();
+    cfg!(windows) && login && matches!(self.proxy_kind(), Ok(Some(ProxyKind::Socks5)))
   }
 
   /// The proxy for the probe, the connect and the sign-in window; `None` for an identity without one. An
@@ -510,7 +488,7 @@ impl Identity {
       no_dtls: self.no_dtls,
       no_xmlpost: self.no_xmlpost,
       local_hostname: non_empty(&self.local_hostname),
-      vpnc_script: non_empty(&self.vpnc_script),
+      vpnc_script: non_empty(self.script()),
       dns_domains: self.dns_domains.clone(),
       hip: self.hip,
       gateway_ip: self.gateway_ip(),
@@ -533,15 +511,18 @@ impl Identity {
     (stored == "native").then_some(TunnelEngine::Native)
   }
 
-  /// The reported client; an empty User-Agent means the default (M14).
+  /// The reported client; an empty User-Agent means the default (M14). On Windows the system is always
+  /// Windows, also for an identity that was made elsewhere, and a stored version, which can be that of
+  /// another system, stays out: the service then reports its own.
   pub fn client_profile(&self) -> ClientProfile {
     ClientProfile {
       os: match self.os.as_str() {
+        _ if cfg!(windows) => ClientOs::Windows,
         "Windows" => ClientOs::Windows,
         "Mac" => ClientOs::Mac,
         _ => ClientOs::Linux,
       },
-      os_version: non_empty(&self.os_version),
+      os_version: non_empty(&self.os_version).filter(|_| !cfg!(windows)),
       user_agent: non_empty(&self.user_agent),
       client_version: non_empty(&self.client_version),
     }
@@ -567,32 +548,28 @@ impl Identity {
     self.sso_origins.drain(..excess);
   }
 
+  /// Whether both sign in at the same portal as the same user, with the same method and certificate.
+  pub(crate) fn signs_in_like(&self, other: &Self) -> bool {
+    self.portal == other.portal
+      && self.username == other.username
+      && self.auth_method == other.auth_method
+      && self.cert_id == other.cert_id
+      && self.cert_manufacturer == other.cert_manufacturer
+      && self.cert_file == other.cert_file
+      && self.key_file == other.key_file
+  }
+
   /// Prepares an edited identity for storing over `stored`: the fields core writes come from the
-  /// stored copy, and the remembered sign-in and the fixed gateway go when what they belong to changed.
-  /// A new identity starts without any of them.
+  /// stored copy, and the fixed gateway goes with another portal. A new identity starts without any of them.
   pub(crate) fn reconcile(&mut self, stored: Option<&Identity>) {
     let old = stored.cloned().unwrap_or_default();
-    self.saved_sign_in = old.saved_sign_in;
     self.last_cert = old.last_cert;
     self.sso_origins = old.sso_origins;
     self.sso_forget_pending = old.sso_forget_pending;
     self.gateway_fixed = old.gateway_fixed;
     self.rest = old.rest;
-    let sign_in_target_changed = self.portal != old.portal
-      || self.username != old.username
-      || self.auth_method != old.auth_method
-      || self.cert_id != old.cert_id
-      || self.cert_manufacturer != old.cert_manufacturer
-      || self.cert_file != old.cert_file
-      || self.key_file != old.key_file;
-    if sign_in_target_changed {
-      self.saved_sign_in = None;
-    }
     if self.portal != old.portal {
       self.gateway_fixed = None;
-    }
-    if !self.remember_sign_in {
-      self.saved_sign_in = None;
     }
     if self.gateway_mode == GatewayModeSetting::Fixed.as_str() && self.gateway_fixed.is_none() {
       self.set_gateway_mode(GatewayModeSetting::Ask);
@@ -620,6 +597,20 @@ mod tests {
       key_password: Secret::new("hunter2-pw"),
       ..Identity::default()
     }
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn only_the_refused_pin_is_forgotten() {
+    let mut identity = sample();
+    assert!(
+      !identity.forget_pin(&Secret::new("000000")),
+      "the user stored another one since"
+    );
+    assert_eq!((identity.pin.expose(), identity.ask_pin), ("S3cr3t-PIN-4711", false));
+    assert!(identity.forget_pin(&Secret::new("S3cr3t-PIN-4711")));
+    assert_eq!((identity.pin.expose(), identity.ask_pin), ("", true));
+    assert!(!identity.forget_pin(&Secret::default()), "nothing is stored");
   }
 
   fn proxied(proxy: &str, username: &str, password: &str) -> Identity {
@@ -676,18 +667,8 @@ mod tests {
     identity
       .rest
       .insert("later_secret".into(), Value::String("S3cr3t-PIN-4711".into()));
-    identity.saved_sign_in = Some(StoredSignIn {
-      user_auth_cookie: Secret::new("cookie-ABCDEF"),
-      ..StoredSignIn::default()
-    });
     let debug = format!("{identity:?} {:?}", identity.summary(None));
-    for canary in [
-      "S3cr3t-PIN-4711",
-      "hunter2-pw",
-      "cookie-ABCDEF",
-      "proxy-user",
-      "proxy-pw",
-    ] {
+    for canary in ["S3cr3t-PIN-4711", "hunter2-pw", "proxy-user", "proxy-pw"] {
       assert!(!debug.contains(canary), "{canary} in {debug}");
     }
   }
@@ -807,6 +788,20 @@ mod tests {
     assert_eq!(open.summary(None).proxy, Ok(Some(ProxyKind::Socks5)));
   }
 
+  #[test]
+  fn only_a_socks5_login_is_refused_for_the_window_of_windows() {
+    for (address, username, refuses) in [
+      ("socks5://proxy.example.com:1080", "jdoe", true),
+      ("socks5://proxy.example.com:1080", "", false),
+      ("http://proxy.example.com:3128", "jdoe", false),
+      ("", "jdoe", false),
+    ] {
+      let identity = proxied(address, username, "");
+      let refused = identity.sign_in_window_refuses_proxy();
+      assert_eq!(refused, refuses && cfg!(windows), "{address:?} {username:?}");
+    }
+  }
+
   /// A stored proxy that cannot be used is an error, never an identity without a proxy.
   #[test]
   fn a_proxy_that_cannot_be_used_is_an_error() {
@@ -849,6 +844,27 @@ mod tests {
     assert_eq!(identity.tunnel_options().vpnc_script, None);
   }
 
+  #[cfg(windows)]
+  #[test]
+  fn an_identity_of_another_system_reports_windows_and_sends_no_part_of_that_system() {
+    for os in ["Linux", "Mac", ""] {
+      let mut identity = Identity {
+        os: os.into(),
+        os_version: "Fedora 44".into(),
+        vpnc_script: "/etc/vpnc/vpnc-script".into(),
+        rekey_policy: "minutes".into(),
+        ..proxied("http://proxy.example.com:3128", "", "")
+      };
+      identity.rest.insert("tunnel_engine".into(), "openconnect".into());
+      let profile = identity.client_profile();
+      assert_eq!((profile.os, profile.os_version), (ClientOs::Windows, None), "{os:?}");
+      let tunnel = identity.tunnel_options();
+      assert_eq!((tunnel.vpnc_script, tunnel.engine), (None, None));
+      assert_eq!(tunnel.rekey, Some(TunnelRekey::Seconds(3600)));
+      assert!(!identity.summary(Some(&[])).vpnc_script_rejected);
+    }
+  }
+
   #[test]
   fn summary_reads_chips_and_the_script_flag() {
     let identity = Identity {
@@ -864,18 +880,13 @@ mod tests {
     assert_eq!(summary.auth_method, AuthMethod::SmartCard);
     assert_eq!(summary.cert_file_name.as_deref(), Some("me.pem"));
     assert_eq!(summary.smart_card.unwrap().cert_id, "03");
-    assert!(summary.vpnc_script_rejected);
+    assert_eq!(summary.vpnc_script_rejected, !cfg!(windows));
     assert!(!identity.summary(None).vpnc_script_rejected);
   }
 
   #[test]
   fn reconcile_keeps_core_fields_and_drops_what_no_longer_matches() {
     let stored = Identity {
-      remember_sign_in: true,
-      saved_sign_in: Some(StoredSignIn {
-        server: "vpn.example.com".into(),
-        ..StoredSignIn::default()
-      }),
       gateway_mode: "fixed".into(),
       gateway_fixed: Some(StoredGateway {
         name: "EU".into(),
@@ -892,38 +903,30 @@ mod tests {
     };
 
     let mut stale_copy = Identity {
-      saved_sign_in: None,
       sso_origins: Vec::new(),
       mtu: 1300,
       ..stored.clone()
     };
     stale_copy.reconcile(Some(&stored));
-    assert_eq!(stale_copy.saved_sign_in, stored.saved_sign_in);
     assert_eq!(stale_copy.sso_origins, stored.sso_origins);
-    assert_eq!(stale_copy.mtu, 1300);
+    assert_eq!(
+      (stale_copy.mtu, &stale_copy.gateway_fixed),
+      (1300, &stored.gateway_fixed)
+    );
 
     let mut new_portal = Identity {
       portal: "other.example.com".into(),
       ..stored.clone()
     };
     new_portal.reconcile(Some(&stored));
-    assert_eq!(new_portal.saved_sign_in, None);
     assert_eq!(new_portal.gateway_fixed, None);
     assert_eq!(new_portal.gateway_mode(), GatewayModeSetting::Ask);
     assert_eq!(new_portal.last_cert, stored.last_cert);
 
-    let mut switched_off = Identity {
-      remember_sign_in: false,
-      ..stored.clone()
-    };
-    switched_off.reconcile(Some(&stored));
-    assert_eq!(switched_off.saved_sign_in, None);
-    assert_eq!(switched_off.gateway_fixed, stored.gateway_fixed);
-
     let mut copy = stored.clone();
     copy.name = "Copy".into();
     copy.reconcile(None);
-    assert!(copy.saved_sign_in.is_none() && copy.gateway_fixed.is_none() && copy.last_cert.is_none());
+    assert!(copy.gateway_fixed.is_none() && copy.last_cert.is_none());
     assert!(copy.sso_origins.is_empty());
     assert_eq!(copy.tunnel_options(), stored.tunnel_options());
     assert_eq!(copy.gateway_mode(), GatewayModeSetting::Ask);

@@ -10,14 +10,19 @@ use gp_client_core::session::{ProbeOutcome, ProxyRefusal};
 use gp_client_core::system::BackendInfo;
 use gp_client_core::vault::VaultError;
 use gp_client_core::{CertInfo, Held};
-use gpui_kit::{AnyWindowHandle, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui_kit::{AnyWindowHandle, Entity, Modifiers, TestAppContext, VisualTestContext, point};
 
 use super::session::{Hint, Log, Tab};
 use super::{Pick, Text, actions, form};
 use crate::editor_fixtures;
 use crate::i18n::{self, Locale, with_locale};
-use crate::store::headless::{Core, english, start};
+use crate::store::headless::{Core, english, real_text, start};
 use crate::store::{EditorState, Store};
+#[cfg(windows)]
+use crate::theme::motion::T_IDN_SLIDE;
+use crate::theme::tokens::COMPACT;
+use crate::theme::{exact, px};
+use crate::widgets::header::HEIGHT;
 use crate::windows::{self, Surface};
 
 const MODULE: &str = "/usr/lib64/pkcs11/opensc-pkcs11.so";
@@ -52,8 +57,13 @@ fn certificate(id: &str) -> CertInfo {
 
 /// Opens the editor as `windows::open_editor` does, or on a capture fixture's state.
 fn open(identity: Option<&str>, fixture: Option<&str>, cx: &mut TestAppContext) -> Harness {
+  open_in(Locale::En, identity, fixture, cx)
+}
+
+/// `open` in a language. It is the one of this thread only, so the caller draws within `with_locale` too.
+fn open_in(locale: Locale, identity: Option<&str>, fixture: Option<&str>, cx: &mut TestAppContext) -> Harness {
   let core = start(english(), cx);
-  with_locale(Locale::En, || {
+  with_locale(locale, || {
     cx.update(|cx| match fixture {
       Some(name) => {
         let ui = editor_fixtures::ui(name).unwrap_or_else(|| panic!("no fixture {name}"));
@@ -285,7 +295,11 @@ fn the_smart_card_rows_reveal_in_order(cx: &mut TestAppContext) {
     h.editor(|e| e.session.scanning),
     "choosing the smart card scans the module (M22)"
   );
-  assert!(h.drawn("dropdown-editor-module"));
+  assert_eq!(
+    h.drawn("dropdown-editor-module"),
+    !cfg!(windows),
+    "Windows has no module"
+  );
   assert!(h.drawn("switch-editor-store-cert"));
   assert!(!h.drawn("editor-reveal-certificate"), "Store certificate starts off");
 
@@ -320,7 +334,12 @@ fn a_scan_of_another_module_is_dropped_and_a_missing_certificate_stays(cx: &mut 
     (Pick::Cert.choices(e), Pick::Cert.selected(draft))
   });
   let missing = choices.last().expect("choices");
-  with_locale(Locale::En, || assert_eq!(missing.label, "Not present"));
+  let label = if cfg!(windows) {
+    "Not found in Windows"
+  } else {
+    "Not present"
+  };
+  with_locale(Locale::En, || assert_eq!(missing.label, label));
   assert_eq!(Some(missing.value.to_string()), selected, "M1");
   assert!(h.drawn("editor-cert-detail"));
 
@@ -337,6 +356,49 @@ fn a_scan_of_another_module_is_dropped_and_a_missing_certificate_stays(cx: &mut 
   assert_eq!(certs, Some(vec![certificate("01")]));
 }
 
+#[cfg(windows)]
+#[gpui_kit::test]
+fn a_card_on_windows_needs_no_module(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-new-auth"), cx);
+  h.update(|e| e.session.certs = None);
+  h.click("dropdown-editor-method");
+  h.click("editor-method-option-1");
+  h.next("scan_certs").answer_certs(Vec::new());
+  h.settle();
+  h.click("switch-editor-store-cert");
+  assert!(h.drawn("editor-no-certs"), "it says what to do");
+  assert!(!h.drawn("editor-reveal-store-pin"));
+
+  // The button answers once the block has opened.
+  h.vcx.executor().advance_clock(T_IDN_SLIDE);
+  draw(&mut h.vcx);
+  h.click("button-editor-rescan");
+  let listed = |container: &str| CertInfo {
+    id: container.into(),
+    name: "Jane Doe".into(),
+    issuer: "Example CA".into(),
+    ..CertInfo::default()
+  };
+  h.next("scan_certs").answer_certs(vec![listed("one"), listed("two")]);
+  h.settle();
+  draw(&mut h.vcx);
+  assert!(!h.drawn("editor-no-certs"));
+  assert!(h.drawn("editor-cert-detail"));
+  assert_eq!(h.draft().cert_uri().as_deref(), Some("one"));
+  h.click("dropdown-editor-cert");
+  h.click("editor-cert-option-1");
+  let draft = h.draft();
+  assert_eq!(
+    (
+      draft.cert_id.as_str(),
+      draft.cert_manufacturer.as_str(),
+      draft.module_path.as_str()
+    ),
+    ("two", "", "")
+  );
+}
+
+#[cfg(unix)]
 #[gpui_kit::test]
 fn picking_the_chosen_module_again_keeps_the_stored_certificate(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-auth-card-expired"), cx);
@@ -562,7 +624,8 @@ fn dns_entries_become_chips_and_bad_tokens_stay(cx: &mut TestAppContext) {
 fn numbers_and_the_script_are_checked_from_the_first_render(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-connection-invalid"), cx);
   assert!(h.drawn("editor-numeric-error"));
-  assert!(h.drawn("editor-script-error"));
+  let script = ["editor-script", "editor-script-error"].map(|selector| h.drawn(selector));
+  assert_eq!(script, [!cfg!(windows); 2], "Windows has no script");
   assert_eq!(form::numeric_errors(&h.draft(), false).len(), 2);
 
   h.click("rail-details");
@@ -593,10 +656,8 @@ fn numbers_and_the_script_are_checked_from_the_first_render(cx: &mut TestAppCont
   assert_eq!(h.draft().mtu, 1400);
   assert_eq!(form::numeric_errors(&h.draft(), false).len(), 1);
   h.update(|e| e.draft.as_mut().expect("a form").reconnect_timeout = 30);
-  assert_eq!(
-    footer(&mut h).as_deref(),
-    Some("VPNC script: Only scripts in /etc/vpnc, /usr/libexec/vpnc-scripts can be used")
-  );
+  let refused = "VPNC script: Only scripts in /etc/vpnc, /usr/libexec/vpnc-scripts can be used";
+  assert_eq!(footer(&mut h).as_deref(), (!cfg!(windows)).then_some(refused));
   h.update(|e| e.draft.as_mut().expect("a form").vpnc_script.clear());
   assert_eq!(footer(&mut h), None);
   h.click("button-editor-save");
@@ -783,6 +844,7 @@ fn detect_never_goes_past_the_proxy(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+#[cfg_attr(windows, ignore = "Windows has no VPNC script")]
 fn save_checks_the_script_with_the_backend_first(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-auto"), cx);
   h.update(|e| e.draft.as_mut().expect("a form").vpnc_script = "/etc/vpnc/vpnc-script".into());
@@ -808,6 +870,45 @@ fn save_checks_the_script_with_the_backend_first(cx: &mut TestAppContext) {
   save.answer_vault(Ok(()));
   h.settle();
   assert!(!h.editor_open());
+}
+
+/// An identity made on Linux: the form shows none of what only Linux has, and a save keeps it without a
+/// question to the backend.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn the_parts_of_linux_are_not_shown_and_survive_a_save(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-proxy"), cx);
+  h.update(|e| {
+    e.session.scripts = Some(Vec::new());
+    let draft = e.draft.as_mut().expect("a form");
+    draft.os = "Linux".into();
+    draft.os_version = "Fedora 44".into();
+    draft.vpnc_script = "/etc/vpnc/vpnc-script".into();
+    draft.proxy = "http://proxy.example.com:3128".into();
+    draft.rest.insert("tunnel_engine".into(), "openconnect".into());
+  });
+  h.backend(&[features::TUNNEL_ENGINE, features::PROXY]);
+  for selector in [
+    "dropdown-editor-os",
+    "editor-os-version",
+    "editor-dns-chrome",
+    "editor-proxy-error",
+    "editor-script",
+    "editor-script-error",
+  ] {
+    assert!(!h.drawn(selector), "{selector}");
+  }
+  h.click("dropdown-editor-rekey");
+  h.click("editor-rekey-option-3");
+  h.click("button-editor-save");
+  let save = h.next("save_identity");
+  let (_, identity) = save.saved().expect("an identity");
+  assert_eq!(identity.rekey_policy(), RekeySetting::Minutes);
+  assert_eq!(
+    [&identity.os_version, &identity.os, &identity.vpnc_script],
+    ["Fedora 44", "Linux", "/etc/vpnc/vpnc-script"]
+  );
+  assert_eq!(identity.rest["tunnel_engine"], "openconnect");
 }
 
 #[test]
@@ -979,15 +1080,72 @@ fn another_identity_while_dirty_takes_a_second_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn sign_in_rows_follow_the_gateway_switch(cx: &mut TestAppContext) {
+fn a_single_sign_on_can_be_forgotten_also_for_a_gateway(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-auth-saml"), cx);
-  assert!(h.drawn("switch-editor-remember"));
+  h.update(|e| e.draft.as_mut().expect("a form").as_gateway = true);
   h.click("button-editor-forget");
   assert_eq!(h.sent(), ["forget_sign_in"]);
+}
 
-  h.update(|e| e.draft.as_mut().expect("a form").as_gateway = true);
-  assert!(!h.drawn("switch-editor-remember"));
-  assert!(!h.drawn("button-editor-forget"));
+/// In every language, also where a label takes two lines.
+#[test]
+fn the_three_numbers_of_the_connection_stand_in_one_line() {
+  for locale in Locale::ALL {
+    with_locale(locale, || {
+      let mut h = open_in(locale, None, Some("editor-new-connection-end"), &mut real_text());
+      let fields = ["editor-mtu", "editor-reconnect", "editor-dpd"].map(|id| h.vcx.debug_bounds(id).expect("drawn"));
+      for field in fields {
+        assert_eq!(field.top(), fields[0].top(), "{locale:?}: {fields:?}");
+        assert_eq!(field.bottom(), fields[0].bottom(), "{locale:?}: {fields:?}");
+      }
+    });
+  }
+}
+
+#[test]
+fn the_note_beside_a_secret_stays_within_its_column() {
+  for locale in Locale::ALL {
+    for fixture in ["editor-auth-cert-file", "editor-auth-card", "editor-auth-password"] {
+      with_locale(locale, || {
+        let mut h = open_in(locale, None, Some(fixture), &mut real_text());
+        let [label, note] = ["secret-label", "secret-note"].map(|id| h.vcx.debug_bounds(id).expect("drawn"));
+        assert!(
+          note.right() <= label.right(),
+          "{locale:?} {fixture}: {note:?} {label:?}"
+        );
+      });
+    }
+  }
+}
+
+#[test]
+fn the_title_and_the_line_below_it_keep_apart_inside_the_header() {
+  let mut cx = real_text();
+  let mut h = open(None, Some("editor-new-connection-end"), &mut cx);
+  let [title, sub] = ["editor-title", "editor-sub"].map(|id| h.vcx.debug_bounds(id).expect("drawn"));
+  let apart = if COMPACT { exact(3.) } else { px(1.) };
+  assert_eq!(sub.top() - title.bottom(), apart);
+  let (above, below) = (title.top(), px(HEIGHT) - sub.bottom());
+  assert!(above > exact(3.) && below > exact(3.), "{title:?} {sub:?}");
+}
+
+/// The full design gives both a size of their own, which agree at 100 %.
+#[test]
+fn a_button_is_as_high_as_the_field_beside_it() {
+  let mut h = open(None, Some("editor-auth-card"), &mut real_text());
+  let scales: &[f32] = if COMPACT { &[1., 1.25, 1.5, 1.75, 2.] } else { &[1.] };
+  for scale in scales {
+    h.vcx.simulate_scale_factor_change(*scale);
+    draw(&mut h.vcx);
+    for pair in [
+      ["dropdown-editor-method", "button-editor-detect"],
+      ["dropdown-editor-cert", "button-editor-rescan"],
+    ] {
+      let [field, button] = pair.map(|id| h.vcx.debug_bounds(id).expect("drawn"));
+      let [field, button] = [field, button].map(|place| (place.top(), place.bottom()));
+      assert_eq!(field, button, "{pair:?} at {scale}");
+    }
+  }
 }
 
 #[gpui_kit::test]
@@ -1031,6 +1189,7 @@ fn a_restored_offset_gives_way_to_the_scrollbar_and_the_store_follows(cx: &mut T
 }
 
 /// Parity scenario 5: Browse asks the desktop portal's file chooser, a fake one on a private bus.
+#[cfg(unix)]
 mod portal {
   use std::collections::{HashMap, VecDeque};
   use std::sync::{Arc, Mutex, PoisonError};

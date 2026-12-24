@@ -6,13 +6,13 @@ use gpui_kit::base::{Button as BaseButton, Transition, transition};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement,
-  Styled, Window, div, px, relative,
+  Styled, Window, div, relative,
 };
 
 use super::icons::{self, Icon};
 use super::{Handler, Mark as _, focus_handle, focus_ring, keyboard_focused, tooltip};
 use crate::theme::tokens::*;
-use crate::theme::{gradient, motion, shadow};
+use crate::theme::{gradient, motion, px, shadow, text_px};
 
 /// What a toggle does with its new value.
 pub type OnToggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -171,7 +171,7 @@ impl RenderOnce for SwitchRow {
       .min_w_0()
       .child(
         div()
-          .text_size(px(13.))
+          .text_size(text_px(13.))
           .font_weight(W500)
           .text_color(TEXT_SOFT)
           .child(self.title),
@@ -180,7 +180,7 @@ impl RenderOnce for SwitchRow {
         this.child(
           div()
             .mt(px(2.))
-            .text_size(px(11.5))
+            .text_size(text_px(11.5))
             .line_height(relative(LINE_HEIGHT_TEXT))
             .text_color(FAINT)
             .child(desc),
@@ -239,7 +239,7 @@ impl OptinRow {
     self
   }
 
-  /// No keyring: the row fades and the switch and info button stop.
+  /// No keyring: the row or its switch fades, and the switch and info button stop.
   pub fn disabled(mut self, disabled: bool) -> Self {
     self.disabled = disabled;
     self
@@ -270,7 +270,7 @@ impl RenderOnce for OptinRow {
         .rounded_full()
         .border_1()
         .border_color(LINE)
-        .text_size(px(10.))
+        .text_size(text_px(10.))
         .font_weight(W700)
         .text_color(MUTED)
         .cursor_pointer()
@@ -284,7 +284,7 @@ impl RenderOnce for OptinRow {
       .mt(px(3.))
       .flex()
       .items_center()
-      .text_size(px(11.5))
+      .text_size(text_px(11.5))
       .line_height(relative(1.5))
       .text_color(if on { GREEN_SOFT } else { FAINT })
       .when(on, |this| {
@@ -302,7 +302,7 @@ impl RenderOnce for OptinRow {
       .bg(if on { ACCENT_A06 } else { FIELD })
       .border_1()
       .border_color(if on { hexa(0x54a8ff, 0.5) } else { LINE })
-      .when(self.disabled, |this| this.opacity(0.5))
+      .when(self.disabled && !COMPACT, |this| this.opacity(0.5))
       .child(
         div()
           .flex_1()
@@ -314,7 +314,7 @@ impl RenderOnce for OptinRow {
               .gap(px(7.))
               .child(
                 div()
-                  .text_size(px(13.))
+                  .text_size(text_px(13.))
                   .font_weight(W600)
                   .text_color(TEXT_SOFT)
                   .child(self.label),
@@ -323,17 +323,18 @@ impl RenderOnce for OptinRow {
           )
           .child(help),
       )
-      .child(in_faded_row(self.switch, self.disabled))
+      .child(in_optin_row(self.switch, self.disabled))
   }
 }
 
-/// The switch of a row that fades as a whole when disabled: it stops with the row but is not dimmed a
-/// second time (1.6.1's `.vault-optin.disabled` fades the row and changes only the switch's cursor).
-fn in_faded_row(switch: Switch, row_disabled: bool) -> Switch {
+/// The switch of an [`OptinRow`], which stops with it. A disabled row of the full design fades as a whole,
+/// so its switch is not dimmed a second time (1.6.1's `.vault-optin.disabled` changes only the cursor). In
+/// the compact design only the switch fades: the line that says why has to stay readable.
+fn in_optin_row(switch: Switch, row_disabled: bool) -> Switch {
   if row_disabled {
     Switch {
       disabled: true,
-      dim: false,
+      dim: COMPACT,
       ..switch
     }
   } else {
@@ -409,7 +410,7 @@ impl RenderOnce for CheckRow {
       .px(px(4.))
       .py(px(6.))
       .rounded(px(8.))
-      .text_size(px(12.5))
+      .text_size(text_px(12.5))
       .text_color(if checked { TEXT_SOFT } else { MUTED })
       .when(disabled, |this| this.opacity(0.5).cursor_not_allowed())
       .when(!disabled, |this| {

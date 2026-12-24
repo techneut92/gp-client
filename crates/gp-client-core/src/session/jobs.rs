@@ -16,6 +16,8 @@ use zeroize::Zeroizing;
 use super::snapshot::{Challenge, CoreEvent, GatewaySignInPrompt, Step};
 use super::{Notice, ProxyRefusal};
 use crate::backend::{Backend, CallError};
+#[cfg(windows)]
+use crate::cards::CardCertificate;
 use crate::config::SsoGraphics;
 use crate::identity::{AuthMethod, Identity, LastCert};
 use crate::paths;
@@ -25,12 +27,16 @@ use crate::protocol::{
   Gateway, ProbeReply, ProbeRequest, PromptAnswer, Secret, SecretBytes, SsoMode, Target,
 };
 use crate::runtime::CoreState;
-use crate::sso::browser::{self, HandlerEnv, Loopback, Page};
+use crate::sso::browser::{self, Loopback, Page};
+use crate::sso::handler::{self, HandlerEnv};
 use crate::sso::helper::{self, Ended, OneHelper};
 use crate::sso::{self, Launch, Next, Prompt, Tries, failed, failure};
 
 /// How long one certificate or key file may take to read: a file on a mount that hangs is unreadable.
 const FILE_READ_LIMIT: Duration = Duration::from_secs(10);
+
+/// How often the PIN prompt looks at the certificates that Windows lists.
+const CARD_POLL: Duration = Duration::from_secs(2);
 
 /// What the user hands a running job.
 pub(super) enum Input {
@@ -62,10 +68,19 @@ pub(super) enum JobEnd {
   ProxyRefused(ProxyRefusal),
 }
 
-/// An end before `ConnectAuth`.
+/// An end without a request or an answer for the backend.
 enum Stopped {
   Ended(DisconnectReason),
   ProxyRefused(ProxyRefusal),
+}
+
+impl From<Stopped> for JobEnd {
+  fn from(stopped: Stopped) -> Self {
+    match stopped {
+      Stopped::Ended(reason) => Self::Ended(reason),
+      Stopped::ProxyRefused(refusal) => Self::ProxyRefused(refusal),
+    }
+  }
 }
 
 impl From<DisconnectReason> for Stopped {
@@ -87,8 +102,6 @@ impl From<CallError> for Stopped {
 
 pub(super) struct Prepared {
   pub request: ConnectAuthRequest,
-  /// The credential is the saved sign-in.
-  pub saved: bool,
   /// The SSO origins pending to be forgotten were sent, and cleared in the vault.
   pub forgot: bool,
 }
@@ -129,31 +142,18 @@ impl JobCtx {
     let _ = self.core.events.send(CoreEvent::Notify(notice));
   }
 
-  pub(super) async fn prepare(mut self, identity: Identity, use_saved: bool) {
-    let end = match self.prepared(identity, use_saved).await {
-      Ok(end) => end,
-      Err(Stopped::Ended(reason)) => JobEnd::Ended(reason),
-      Err(Stopped::ProxyRefused(refusal)) => JobEnd::ProxyRefused(refusal),
-    };
+  pub(super) async fn prepare(mut self, identity: Identity) {
+    let end = self.prepared(identity).await.unwrap_or_else(JobEnd::from);
     self.send(JobEvent::Done(end));
   }
 
-  async fn prepared(&mut self, mut identity: Identity, use_saved: bool) -> Result<JobEnd, Stopped> {
+  async fn prepared(&mut self, mut identity: Identity) -> Result<JobEnd, Stopped> {
     let mut target = target(&identity).map_err(|e| Stopped::ProxyRefused(ProxyRefusal::Stored(e)))?;
     if target.proxy.is_some() {
       // A backend without the feature ends the attempt here, before anything is asked for.
       self.call(self.backend.takes_proxy()).await?;
     }
     target.client_certificate = self.client_certificate(&identity).await?;
-    if use_saved
-      && identity.remember_sign_in
-      && let Some(saved) = &identity.saved_sign_in
-    {
-      let credential = AuthCredential::SavedSignIn {
-        sign_in: saved.to_wire(),
-      };
-      return Ok(ready(&identity, target, credential, true, false));
-    }
     let pending = identity.sso_forget_pending;
     let mut tries = Tries::default();
     let mut reply = self.probe(&target).await?;
@@ -167,7 +167,7 @@ impl JobCtx {
             username: identity.username.clone(),
             password: identity.password.clone(),
           };
-          return Ok(ready(&identity, target, credential, false, false));
+          return Ok(ready(&identity, target, credential, false));
         }
         ProbeReply::Prompt {
           prompt:
@@ -186,7 +186,7 @@ impl JobCtx {
       match self.sign_in(&mut identity, &portal, None, prompt, &mut tries).await? {
         Signed::Credential(credential) => {
           let forgot = pending && !identity.sso_forget_pending;
-          return Ok(ready(&identity, target, credential, false, forgot));
+          return Ok(ready(&identity, target, credential, forgot));
         }
         Signed::Fresh => reply = self.probe(&target).await?,
       }
@@ -225,7 +225,7 @@ impl JobCtx {
         retry: Some(tries),
         forgot,
       },
-      Err(reason) => JobEnd::Ended(reason),
+      Err(stopped) => stopped.into(),
     };
     self.send(JobEvent::Done(end));
   }
@@ -246,6 +246,9 @@ impl JobCtx {
 
   async fn client_certificate(&mut self, identity: &Identity) -> Result<Option<ClientCertificate>, DisconnectReason> {
     match identity.auth_method() {
+      #[cfg(windows)]
+      AuthMethod::SmartCard => self.card(identity).await.map(Some),
+      #[cfg(unix)]
       AuthMethod::SmartCard => {
         let (uri, pin) = if identity.pin.expose().is_empty() || identity.ask_pin || identity.ask_cert {
           self.pin(identity).await?
@@ -269,43 +272,99 @@ impl JobCtx {
     }
   }
 
+  /// The certificate of a smart card with its PIN. It asks when Windows no longer lists the certificate, and for a
+  /// remembered PIN that the card refused.
+  #[cfg(windows)]
+  async fn card(&mut self, identity: &Identity) -> Result<ClientCertificate, DisconnectReason> {
+    let mut remembered = identity
+      .cert_uri()
+      .filter(|_| !identity.pin.expose().is_empty() && !identity.ask_pin && !identity.ask_cert)
+      .filter(|_| self.core.card_pins().refused(&identity.pin).is_none())
+      .map(|container| (container, identity.pin.clone()));
+    loop {
+      let (container, pin) = match remembered.take() {
+        Some(remembered) => remembered,
+        None => {
+          let (container, pin) = self.pin(identity).await?;
+          (container, Secret::new(pin.as_str()))
+        }
+      };
+      if let Some(card) = find_card(&self.core, &container).await {
+        let request = card_request(&self.core, card, &pin).map_err(|failure| DisconnectReason::Failed { failure })?;
+        self.core.card_pins().give(pin);
+        return Ok(request);
+      }
+    }
+  }
+
   /// The PIN prompt; the certificate scan fills it while it waits.
   async fn pin(&mut self, identity: &Identity) -> Result<(String, Zeroizing<String>), DisconnectReason> {
     let stored = identity.cert_uri();
-    let card = stored
+    let mut card = stored
       .as_deref()
       .and_then(|uri| uri_attribute(uri, "manufacturer"))
       .unwrap_or_else(|| identity.cert_manufacturer.clone());
-    let module = identity.module_path.rsplit('/').next().unwrap_or_default().to_owned();
+    let mut module = identity.module_path.rsplit('/').next().unwrap_or_default().to_owned();
+    if cfg!(windows) {
+      // Those of an identity that was made on Linux.
+      card.clear();
+      module.clear();
+    }
     let mut certs: Vec<CertInfo> = Vec::new();
     let module_path = identity.module_path.clone();
-    let mut scan =
-      (!module_path.is_empty()).then(|| tokio::task::spawn_blocking(move || pkcs11::enumerate(&module_path)));
-    let show = |certs: &[CertInfo]| Challenge::Pin {
-      card: card.clone(),
-      module: module.clone(),
-      certs: certs.to_vec(),
-      preselect: preselect(stored.as_deref(), identity.last_cert.as_ref(), certs),
+    let core = Arc::clone(&self.core);
+    let start_scan = || {
+      let (core, module) = (Arc::clone(&core), module_path.clone());
+      tokio::task::spawn_blocking(move || core.certificates(&module))
     };
-    self.local(None, Some(show(&certs)));
+    let mut scan = (cfg!(windows) || !module_path.is_empty()).then(start_scan);
+    let missing = |certs: &[CertInfo]| {
+      cfg!(windows)
+        && stored
+          .as_ref()
+          .is_some_and(|stored| !certs.iter().any(|c| c.uri() == *stored))
+    };
+    let show = |certs: &[CertInfo]| {
+      let missing = missing(certs);
+      let stored = stored.as_deref().filter(|_| !missing);
+      Challenge::Pin {
+        card: card.clone(),
+        module: module.clone(),
+        certs: certs.to_vec(),
+        preselect: preselect(stored, identity.last_cert.as_ref(), certs),
+        missing,
+      }
+    };
+    // The list of Windows takes no time, and an empty one says what to do.
+    let mut shown = cfg!(unix);
+    if shown {
+      self.local(None, Some(show(&certs)));
+    }
     loop {
       tokio::select! {
         biased;
         () = self.cancel.cancelled() => return Err(DisconnectReason::User),
         scanned = async { scan.as_mut().expect("guarded").await }, if scan.is_some() => {
           scan = None;
-          certs = scanned
-            .ok()
-            .and_then(|r| r.inspect_err(|e| tracing::warn!("pkcs11-tool not run: {e}")).ok())
-            .unwrap_or_default();
-          self.local(None, Some(show(&certs)));
+          let found = scanned.unwrap_or_default();
+          if !cfg!(windows) || !shown || found != certs {
+            shown = true;
+            certs = found;
+            self.local(None, Some(show(&certs)));
+          }
         }
+        // Someone may put the card in only now.
+        () = tokio::time::sleep(CARD_POLL), if cfg!(windows) && scan.is_none() => scan = Some(start_scan()),
         input = self.inputs.recv() => match input {
           None => return Err(DisconnectReason::User),
           Some(Input::Pin { pin, cert_uri }) => {
             let uri = if cert_uri.is_empty() { stored.clone() } else { Some(cert_uri) };
             let uri = uri.ok_or_else(|| failed(FailureKind::Internal, "no smart-card certificate chosen"))?;
-            if identity.ask_cert {
+            // The window lets nobody go on without one of the list.
+            if cfg!(windows) && !certs.iter().any(|c| c.uri() == uri) {
+              continue;
+            }
+            if identity.ask_cert || missing(&certs) {
               let last = last_cert(&uri, &certs);
               write_back(&self.core, identity, move |stored| {
                 let changed = stored.last_cert.as_ref() != Some(&last);
@@ -334,8 +393,15 @@ impl JobCtx {
     gateway: Option<(u64, Gateway)>,
     prompt: Prompt,
     tries: &mut Tries,
-  ) -> Result<Signed, DisconnectReason> {
+  ) -> Result<Signed, Stopped> {
     let browser = identity.browser_sign_in() && prompt.supports_browser;
+    if !browser && identity.sign_in_window_refuses_proxy() {
+      return Err(Stopped::ProxyRefused(if prompt.supports_browser {
+        ProxyRefusal::SignInWindow
+      } else {
+        ProxyRefusal::SignInWindowOnly
+      }));
+    }
     if identity.browser_sign_in() && !prompt.supports_browser && !tries.browser_unsupported_shown {
       tries.browser_unsupported_shown = true;
       self.notify(Notice::BrowserSignInUnsupported);
@@ -373,11 +439,8 @@ impl JobCtx {
       }
     }
     match run {
-      Run::Cancelled => Err(DisconnectReason::User),
-      Run::Abnormal(_) => Err(failed(
-        FailureKind::SignInCrashed,
-        "the sign-in helper ended abnormally",
-      )),
+      Run::Cancelled => Err(DisconnectReason::User.into()),
+      Run::Abnormal(_) => Err(failed(FailureKind::SignInCrashed, "the sign-in helper ended abnormally").into()),
       Run::Result(result, _) => match sso::finish(result) {
         Next::Continue { credential, origins } => {
           self.record_origins(identity, origins).await;
@@ -394,7 +457,7 @@ impl JobCtx {
           if reason == gp_sso::contract::RetryReason::UserRequested {
             tries.forget = origins;
           } else if tries.auto_retried {
-            return Err(failed(FailureKind::SignInLoadFailed, "the sign-in page failed again"));
+            return Err(failed(FailureKind::SignInLoadFailed, "the sign-in page failed again").into());
           } else {
             tries.auto_retried = true;
           }
@@ -403,7 +466,7 @@ impl JobCtx {
         }
         Next::End { reason, origins } => {
           self.record_origins(identity, origins).await;
-          Err(reason)
+          Err(reason.into())
         }
       },
     }
@@ -545,15 +608,19 @@ impl JobCtx {
   }
 
   async fn browser(&mut self, prompt: &Prompt) -> Run {
+    #[cfg(windows)]
+    let _links = handler::WhileWaiting(self.core.env.links.as_ref());
     let env = HandlerEnv {
       flatpak: self.core.env.flatpak,
       current_desktop: &self.core.env.current_desktop,
       config_dir: self.core.env.host_config_dir.as_deref(),
+      #[cfg(windows)]
+      links: self.core.env.links.as_ref(),
     };
     let handler = tokio::select! {
       biased;
       () = self.cancel.cancelled() => return Run::Cancelled,
-      handler = browser::register(&env) => handler,
+      handler = handler::register(&env) => handler,
     };
     let page = Page::new(prompt.saml_method, prompt.saml_request.clone());
     let server = match Loopback::start(page, browser::WAIT).await {
@@ -625,16 +692,15 @@ fn crash(run: &Run) -> Option<&[String]> {
   }
 }
 
-fn ready(identity: &Identity, target: Target, credential: AuthCredential, saved: bool, forgot: bool) -> JobEnd {
+fn ready(identity: &Identity, target: Target, credential: AuthCredential, forgot: bool) -> JobEnd {
   JobEnd::Ready(Box::new(Prepared {
     request: ConnectAuthRequest {
       target,
       credential,
       gateway: identity.gateway_mode_wire(),
-      remember_sign_in: identity.remember_sign_in && !identity.as_gateway,
+      remember_sign_in: false,
       tunnel: identity.tunnel_options(),
     },
-    saved,
     forgot,
   }))
 }
@@ -653,6 +719,38 @@ pub(super) fn target(identity: &Identity) -> Result<Target, ProxyError> {
       SsoMode::Embedded
     },
     proxy: identity.proxy_options()?,
+  })
+}
+
+#[cfg(windows)]
+pub(super) async fn find_card(core: &Arc<CoreState>, container: &str) -> Option<CardCertificate> {
+  let (core, container) = (Arc::clone(core), container.to_owned());
+  tokio::task::spawn_blocking(move || core.env.cards.find(&container))
+    .await
+    .ok()?
+    .inspect_err(|e| tracing::warn!("the certificates of Windows not read: {e}"))
+    .ok()?
+}
+
+/// The certificate of a smart card as a request carries it. A PIN that a card refused goes no further, also when it is
+/// typed again.
+#[cfg(windows)]
+pub(super) fn card_request(
+  core: &CoreState,
+  card: CardCertificate,
+  pin: &Secret,
+) -> Result<ClientCertificate, Failure> {
+  if let Some(kind) = core.card_pins().refused(pin) {
+    return Err(failure(
+      kind.clone(),
+      "a card refused this PIN before, so it gets it again only after a restart of GP Client",
+    ));
+  }
+  let chain: Result<_, _> = card.chain.into_iter().map(SecretBytes::new).collect();
+  Ok(ClientCertificate::SmartCard {
+    container: card.container,
+    chain: chain.map_err(|_| failure(FailureKind::Internal, "a certificate of the smart card is too large"))?,
+    pin: (!pin.expose().is_empty()).then(|| pin.clone()),
   })
 }
 

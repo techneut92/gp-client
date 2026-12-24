@@ -14,13 +14,14 @@ use std::collections::HashMap;
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::{
   AnyView, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Global, InteractiveElement, IntoElement,
-  KeyBinding, ParentElement, Pixels, Point, Render, ScrollHandle, SharedString, Styled, Subscription, Window, div, px,
+  KeyBinding, ParentElement, Pixels, Point, Render, ScrollHandle, SharedString, Styled, Subscription, Window, div,
 };
 
 use crate::i18n;
 use crate::store::{self, SettingsTab};
 use crate::theme;
-use crate::theme::tokens::{ACCENT_SOFT, TEXT, W650};
+use crate::theme::tokens::{ACCENT_SOFT, COMPACT, TEXT, W650};
+use crate::theme::{px, text_px};
 use crate::widgets::card;
 use crate::widgets::header::{Header, WindowButton, WindowKind};
 use crate::widgets::icons::{self, Icon};
@@ -178,7 +179,7 @@ fn header() -> Header {
     .child(icons::icon(Icon::GearSettings, 15., 1.9, ACCENT_SOFT))
     .child(
       div()
-        .text_size(px(14.5))
+        .text_size(text_px(14.5))
         .font_weight(W650)
         .text_color(TEXT)
         .child(i18n::settings_title()),
@@ -288,6 +289,13 @@ impl Render for SettingsView {
       SettingsTab::About => self.about_tab(&app, &run, window, cx),
     };
     let handle = self.scroll.get(&tab).cloned().unwrap_or_default();
+    // The footnote of the identities has a margin of its own. With less below it in the compact design, a list
+    // that just fits gets no scroll bar for empty space.
+    let bottom = if COMPACT && tab == SettingsTab::Identities {
+      6.
+    } else {
+      28.
+    };
     let pane = div()
       .relative()
       .flex_1()
@@ -298,7 +306,7 @@ impl Render for SettingsView {
           ElementId::Name(format!("settings-pane-{}", tab_value(tab)).into()),
           &handle,
         )
-        .child(div().px(px(22.)).pt(px(20.)).pb(px(28.)).child(content)),
+        .child(div().px(px(22.)).pt(px(20.)).pb(px(bottom)).child(content)),
       )
       .child(Toast::new("settings-saved", &self.toast));
     div()

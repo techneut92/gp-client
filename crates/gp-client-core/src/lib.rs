@@ -2,22 +2,42 @@
 
 pub mod config;
 pub mod identity;
+#[cfg_attr(windows, path = "windows/notify.rs")]
 pub mod notify;
 pub mod paths;
 pub mod ping;
 pub mod session;
+#[cfg_attr(windows, path = "windows/single_instance.rs")]
 pub mod single_instance;
 pub mod sso;
 pub mod system;
 pub mod vault;
 
+#[cfg_attr(windows, path = "windows/autostart.rs")]
 mod autostart;
 mod backend;
+#[cfg(windows)]
+#[path = "windows/cards.rs"]
+mod cards;
+#[cfg(windows)]
+#[path = "windows/edition.rs"]
+mod edition;
 mod handle;
 mod import;
+#[cfg(windows)]
+#[path = "windows/installer.rs"]
+mod installer;
 mod keyring;
+#[cfg_attr(
+  windows,
+  allow(dead_code, reason = "Windows lists the certificates itself, see `cards`")
+)]
 mod pkcs11;
 mod runtime;
+#[cfg(windows)]
+#[path = "windows/service.rs"]
+mod service;
+#[cfg(unix)]
 mod tiling;
 
 pub use gp_protocol as protocol;
@@ -26,6 +46,8 @@ pub use handle::CoreHandle;
 pub use handle::{Held, Sent};
 pub use import::ImportError;
 pub use pkcs11::CertInfo;
+#[cfg(windows)]
+pub use runtime::Trust;
 pub use runtime::{Bus, Core, CoreOptions};
 pub use zeroize::Zeroizing;
 

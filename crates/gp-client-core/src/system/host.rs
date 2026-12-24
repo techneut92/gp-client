@@ -27,10 +27,19 @@ pub(crate) trait Host: Send + Sync {
   /// `/.flatpak-info`; `None` outside the Flatpak.
   fn flatpak_info(&self) -> Option<String>;
   fn exe(&self) -> Option<PathBuf>;
+  /// The name of the system where no probe is needed to read it.
+  fn os_name(&self) -> Option<String> {
+    None
+  }
   /// Runs `argv` on the host with `input` on its stdin, else none, and waits for it. Blocking.
   fn run(&self, argv: &[String], input: Option<&str>) -> io::Result<Output>;
   /// Starts `argv` on the host without waiting.
   fn spawn(&self, argv: &[String]) -> io::Result<()>;
+  /// Runs the installer at `path` and gives its exit code. Blocking, for as long as its user takes.
+  #[cfg(windows)]
+  fn run_installer(&self, path: &Path) -> io::Result<Option<i32>> {
+    Command::new(path).status().map(|status| status.code())
+  }
 }
 
 /// Commands go through `flatpak-spawn --host` inside the Flatpak.
@@ -46,6 +55,10 @@ impl RealHost {
   }
 
   fn command(&self, argv: &[String]) -> io::Result<Command> {
+    // Every command is one of a Linux host.
+    if cfg!(windows) {
+      return Err(io::ErrorKind::Unsupported.into());
+    }
     let argv = on_host(self.flatpak, argv);
     let (program, args) = argv
       .split_first()
@@ -68,6 +81,11 @@ impl Host for RealHost {
 
   fn exe(&self) -> Option<PathBuf> {
     std::env::current_exe().ok()
+  }
+
+  #[cfg(windows)]
+  fn os_name(&self) -> Option<String> {
+    crate::edition::name()
   }
 
   fn run(&self, argv: &[String], input: Option<&str>) -> io::Result<Output> {
@@ -136,6 +154,14 @@ impl Default for Detected {
 /// Blocking: one host command, and one more for where this app came from: inside the Flatpak its
 /// origin, and for a native package on a host where a repository carries GP Client, that repository.
 pub(crate) fn detect(host: &dyn Host) -> Detected {
+  if let Some(name) = host.os_name() {
+    return Detected {
+      os_name: Some(name),
+      #[cfg(windows)]
+      running_as: windows(host.exe(), std::env::var_os("ProgramFiles").map(PathBuf::from)),
+      ..Detected::default()
+    };
+  }
   let probe = host.run(&[SHELL.to_owned(), String::from("-c"), PROBE.to_owned()], None);
   let release = match probe {
     Ok(output) if output.status.success() => parse_os_release(&String::from_utf8_lossy(&output.stdout)),
@@ -208,6 +234,22 @@ fn running_as(host: &dyn Host, kind: Option<InstallKind>) -> RunningAs {
   let mut install = parse_flatpak_info(&info);
   install.origin = origin(host, &install);
   RunningAs::Flatpak(install)
+}
+
+/// The installer has one folder below `programs`. It would not replace a copy that somebody made elsewhere.
+#[cfg(windows)]
+fn windows(exe: Option<PathBuf>, programs: Option<PathBuf>) -> RunningAs {
+  let Some(folder) = exe.as_deref().and_then(Path::parent) else {
+    return RunningAs::Other;
+  };
+  let installed = programs.map(|programs| programs.join("GP Client"));
+  if installed.is_some_and(|installed| folder.as_os_str().eq_ignore_ascii_case(installed)) {
+    RunningAs::Installer
+  } else if (folder.ends_with("debug") || folder.ends_with("release")) && folder.iter().any(|name| name == "target") {
+    RunningAs::Source
+  } else {
+    RunningAs::Other
+  }
 }
 
 /// A package's source is left to its package manager.
@@ -361,7 +403,10 @@ fn origin_of(remote: &str, url: Option<&str>, branch: Option<&str>) -> FlatpakOr
 /// A host for tests that answers each command as told and records them (design 7.2).
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod fake {
+  #[cfg(unix)]
   use std::os::unix::process::ExitStatusExt;
+  #[cfg(windows)]
+  use std::os::windows::process::ExitStatusExt;
   use std::sync::{Mutex, PoisonError};
 
   use super::*;
@@ -402,6 +447,8 @@ pub(crate) mod fake {
   pub struct FakeHost {
     pub flatpak_info: Option<String>,
     pub exe: Option<PathBuf>,
+    /// Of a Windows, which has no probe.
+    pub os_name: Option<String>,
     pub answers: Mutex<Vec<(Vec<String>, Answer)>>,
     pub calls: Mutex<Vec<Call>>,
   }
@@ -444,6 +491,10 @@ pub(crate) mod fake {
       self.exe.clone()
     }
 
+    fn os_name(&self) -> Option<String> {
+      self.os_name.clone()
+    }
+
     fn run(&self, argv: &[String], input: Option<&str>) -> io::Result<Output> {
       self.record(argv, input);
       let answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
@@ -452,7 +503,10 @@ pub(crate) mod fake {
         .rfind(|(start, _)| starts(argv, start))
         .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
       Ok(Output {
+        #[cfg(unix)]
         status: std::process::ExitStatus::from_raw(answer.code << 8),
+        #[cfg(windows)]
+        status: std::process::ExitStatus::from_raw(answer.code.cast_unsigned()),
         stdout: answer.stdout.clone().into_bytes(),
         stderr: answer.stderr.clone().into_bytes(),
       })
@@ -484,6 +538,7 @@ mod tests {
     );
   }
 
+  #[cfg(unix)]
   #[test]
   fn a_host_command_gets_its_input_on_stdin() {
     let host = RealHost { flatpak: false };
@@ -495,6 +550,37 @@ mod tests {
     assert_eq!(String::from_utf8_lossy(&output.stderr), "done\n");
     let output = host.run(&words(&[SHELL, "-c", "cat"]), None).unwrap();
     assert_eq!(output.stdout, b"");
+  }
+
+  /// Windows has no shell to ask: the app takes the name from the registry.
+  #[cfg(windows)]
+  #[test]
+  fn the_real_host_names_this_windows_and_no_package_manager() {
+    let detected = detect(&RealHost { flatpak: false });
+    assert!(detected.os_name.is_some());
+    assert_eq!(
+      (detected.os_name, detected.install_kind),
+      (crate::edition::name(), None)
+    );
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn only_the_app_in_the_folder_of_the_installer_comes_from_it() {
+    for (exe, running_as) in [
+      (r"C:\Program Files\GP Client\gp-client.exe", RunningAs::Installer),
+      (r"c:\program files\gp client\gp-client.exe", RunningAs::Installer),
+      (
+        r"C:\target\x86_64-pc-windows-msvc\release\gp-client.exe",
+        RunningAs::Source,
+      ),
+      (r"C:\src\gp-client\target\release\gp-client.exe", RunningAs::Source),
+      (r"C:\src\gp-client\target\debug\gp-client.exe", RunningAs::Source),
+      (r"C:\release\gp-client.exe", RunningAs::Other),
+    ] {
+      let programs = Some(PathBuf::from(r"C:\Program Files"));
+      assert_eq!(windows(Some(exe.into()), programs), running_as, "{exe}");
+    }
   }
 
   #[test]

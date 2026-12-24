@@ -99,6 +99,7 @@ impl CoreHandle {
     }
   }
 
+  #[cfg_attr(windows, allow(dead_code, reason = "nothing on Windows calls it yet"))]
   pub(crate) fn runtime(&self) -> &tokio::runtime::Handle {
     &self.runtime
   }

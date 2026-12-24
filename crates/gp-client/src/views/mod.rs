@@ -68,6 +68,20 @@ pub(crate) mod pinned {
   /// The wall clock, in Unix ms.
   pub(crate) static NOW_MS: OnceLock<u64> = OnceLock::new();
   pub(crate) static VERSION: OnceLock<&'static str> = OnceLock::new();
+
+  /// Set while the demo draws its pictures, so that no window takes the screen or the keys.
+  #[cfg(feature = "demo")]
+  pub(crate) static UNSEEN: OnceLock<()> = OnceLock::new();
+
+  #[cfg(feature = "demo")]
+  pub(crate) fn unseen(options: gpui_kit::WindowOptions) -> gpui_kit::WindowOptions {
+    let seen = UNSEEN.get().is_none();
+    gpui_kit::WindowOptions {
+      focus: seen,
+      show: seen,
+      ..options
+    }
+  }
 }
 
 /// The wall clock, in Unix ms.
@@ -80,6 +94,8 @@ pub(crate) fn unix_now_ms() -> u64 {
     .duration_since(UNIX_EPOCH)
     .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
+
+pub(crate) const RELEASES_URL: &str = "https://github.com/techneut92/gp-client/releases";
 
 /// This app's version as the windows show it: `v2.0.0`.
 pub(crate) fn app_version() -> String {

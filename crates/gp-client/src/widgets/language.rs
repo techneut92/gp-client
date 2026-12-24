@@ -4,13 +4,14 @@
 
 use gp_client_core::config::LocaleChoice;
 use gpui_kit::{
-  App, AppContext as _, Entity, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
+  App, AppContext as _, Entity, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
 };
 
 use super::dropdown::{Choice, Dropdown, DropdownState};
 use super::icons::{self, Icon};
 use crate::i18n;
 use crate::theme::tokens::FAINT;
+use crate::theme::{px, text_px};
 
 const SYSTEM: &str = "system";
 
@@ -82,7 +83,7 @@ impl RenderOnce for LanguagePicker {
           .flex()
           .items_center()
           .mr(px(22.))
-          .text_size(px(12.))
+          .text_size(text_px(12.))
           .text_color(FAINT)
           .child(
             div()

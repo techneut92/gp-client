@@ -8,13 +8,13 @@ use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyBinding, ParentElement, RenderOnce,
-  SharedString, Styled, Window, div, px, relative,
+  SharedString, Styled, Window, div, relative,
 };
 
 use super::icons::{self, Art, Icon};
 use super::{Mark as _, focus_handle, focus_ring, keyboard_focused, menu};
-use crate::theme::shadow;
 use crate::theme::tokens::*;
+use crate::theme::{exact, px, shadow, text_px};
 
 /// A group of tabs or radio rows: the arrow keys, Home and End move the selection (the rail, the
 /// gateway list).
@@ -29,7 +29,7 @@ pub fn init(cx: &mut App) {
   ]);
 }
 
-pub const WIDTH: f32 = 168.0;
+pub const WIDTH: f32 = if COMPACT { 186.0 } else { 168.0 };
 
 /// One tab: its value, label and icon, and whether it carries the update badge.
 #[derive(Debug, Clone, PartialEq)]
@@ -144,7 +144,12 @@ impl RenderOnce for Rail {
       .entries
       .into_iter()
       .map(|entry| match entry {
-        Entry::Divider => div().h(px(1.)).mx(px(6.)).my(px(8.)).bg(WHITE_A08).into_any_element(),
+        Entry::Divider => div()
+          .h(exact(1.))
+          .mx(px(6.))
+          .my(px(8.))
+          .bg(WHITE_A08)
+          .into_any_element(),
         Entry::Tab(tab) => {
           let focus = focus_iter.next().cloned().expect("one focus handle per tab");
           let active = tab.value == self.active;
@@ -174,7 +179,7 @@ impl RenderOnce for Rail {
             .px(px(11.))
             .py(px(9.))
             .rounded(px(10.))
-            .text_size(px(13.))
+            .text_size(text_px(13.))
             .line_height(relative(LINE_HEIGHT_CONTROL))
             .font_weight(if active { W600 } else { W500 })
             .text_color(color)

@@ -128,7 +128,7 @@ fn clip(text: &str) -> String {
 /// Runs `script` as the host gets it, [`invocation`] with `https_proxy` set to `proxy`, through
 /// `scripts/test-install.sh`: every case without `case`, else that one case. Gives the exit code and
 /// what the harness printed.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn harness(script: &str, proxy: Option<&str>, case: Option<&str>) -> (Option<i32>, String) {
   use std::io::Write;
 
@@ -157,7 +157,7 @@ pub(crate) fn harness(script: &str, proxy: Option<&str>, case: Option<&str>) -> 
   (output.status.code(), printed)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
   use std::os::unix::process::ExitStatusExt;
   use std::process::ExitStatus;

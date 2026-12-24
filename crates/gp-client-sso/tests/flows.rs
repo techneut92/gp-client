@@ -1,28 +1,41 @@
 //! The sign-in helper cases of design 7.7: the real binary on a headless desktop of its own, against a local test
 //! server. Never the network, the user's display or the user's session bus.
+#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 
+#[cfg(target_os = "linux")]
 use std::io::{BufRead, BufReader};
-use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
+#[cfg(target_os = "linux")]
+use std::net::TcpStream;
+use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+#[cfg(target_os = "linux")]
+use std::process::Command;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use gp_protocol::{CertificateReason, Failure, FailureKind, ProxyOptions, SamlMethod, Secret};
 use gp_sso::contract::{
   CompletionSource, MAX_REQUEST_LEN, RetryReason, SameSite, SessionCookie, SsoRequest, SsoResult,
 };
-use gtk4::glib;
 
-use support::desktop::{Backend, Desktop, Key, WmRequest, backends};
-use support::gui;
-use support::helper::{Ended, Helper, LONG, command, command_line, gone, kill, request, web_processes};
+#[cfg(target_os = "linux")]
+use support::desktop::WmRequest;
+use support::desktop::{ANY, Backend, Desktop, Key, backends};
+use support::helper::{Ended, Helper, LONG, request};
+#[cfg(target_os = "linux")]
 use support::network::{NameServer, in_own_network};
+use support::process::command;
+#[cfg(target_os = "linux")]
+use support::process::{command_line, gone, kill, web_processes};
 use support::proxy::{Kind, Policy, Proxy};
 use support::server::{Pki, Request, Response, Server};
+use support::{base64, gui};
 
 const LOCAL: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 1);
 const OTHER: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
@@ -40,7 +53,7 @@ const FIRST_LOAD_BOUND: Duration = Duration::from_secs(30);
 
 fn callback() -> String {
   let document = format!("<html>{STATUS_OK}</html>");
-  format!("globalprotectcallback:{}", glib::base64_encode(document.as_bytes()))
+  format!("globalprotectcallback:{}", base64(&document))
 }
 
 fn page(body: &str) -> Response {
@@ -71,6 +84,26 @@ fn cookie_gated(
   }
 }
 
+/// Whether `data` keeps a cookie with this name on disk.
+#[cfg(target_os = "linux")]
+fn keeps(data: &Path, cookie: &str) -> bool {
+  let jar = std::fs::read_to_string(data.join("cookies")).unwrap_or_default();
+  jar.lines().any(|line| line.contains(&format!("\t{cookie}\t")))
+}
+
+#[cfg(windows)]
+fn keeps(data: &Path, cookie: &str) -> bool {
+  let path = data.join("EBWebView/Default/Network/Cookies");
+  let store = std::cell::OnceCell::new();
+  // WebView2 lets nobody read the file until its last process ended.
+  wait_for("the cookie file", LONG, || match std::fs::read(&path) {
+    Ok(read) => store.set(read).is_ok(),
+    Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+  });
+  let store = store.into_inner().unwrap_or_default();
+  store.windows(cookie.len()).any(|name| name == cookie.as_bytes())
+}
+
 fn success(ended: &Ended, source: CompletionSource) -> Vec<String> {
   match ended.result() {
     SsoResult::Success { data, origins, .. } => {
@@ -97,13 +130,14 @@ fn failure(ended: &Ended) -> Failure {
   }
 }
 
-/// The address once the load that failed with `status` has finished, as the helper last noted it.
+/// The address once the load that failed with `status` has finished, as the helper last noted it. WebView2 says why a load
+/// failed around its end, so there the status is what comes last.
 fn address_after_failure(helper: &Helper, status: &str) -> String {
   wait_for("the failed load to finish", LONG, || {
     helper
       .stderr()
       .split_once(status)
-      .is_some_and(|(_, after)| after.contains("] finished "))
+      .is_some_and(|(_, after)| cfg!(windows) || after.contains("] finished "))
   });
   helper
     .stderr()
@@ -125,6 +159,7 @@ fn run(desktop: &Desktop, server: &Server, data: &Path) -> (Ended, bool) {
   (ended, mapped)
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn version_names_the_toolkits() {
   let mut helper = Helper::bare(&["--version"], b"");
@@ -200,7 +235,7 @@ fn post_binding_posts_its_form_and_reports_every_origin() {
       ended.stderr
     );
     assert!(server.served("/acs") && next.served("/continue"));
-    assert!(!helper.mapped(&desktop), "{backend:?}");
+    assert!(!helper.mapped(&desktop), "{backend:?}\n{}", ended.stderr);
   }
 }
 
@@ -217,7 +252,7 @@ fn completion_in_response_headers() {
     });
     let (ended, mapped) = run(&desktop, &server, &desktop.dir("data"));
     success(&ended, CompletionSource::Headers);
-    assert!(!mapped, "{backend:?}");
+    assert!(!mapped, "{backend:?}\n{}", ended.stderr);
   }
 }
 
@@ -229,7 +264,7 @@ fn completion_in_an_html_comment() {
     let server = Server::http(LOCAL, |_| page(&format!("<p>Done</p><!-- {STATUS_OK} -->")));
     let (ended, mapped) = run(&desktop, &server, &desktop.dir("data"));
     success(&ended, CompletionSource::Body);
-    assert!(!mapped, "{backend:?}");
+    assert!(!mapped, "{backend:?}\n{}", ended.stderr);
   }
 }
 
@@ -324,7 +359,7 @@ fn temporarily_unavailable_retries_on_the_first_attempt() {
       "{:?}",
       ended.elapsed
     );
-    assert!(!mapped, "{backend:?}");
+    assert!(!mapped, "{backend:?}\n{}", ended.stderr);
   }
 }
 
@@ -354,7 +389,7 @@ fn load_failure_retries_on_the_first_attempt() {
       "{}",
       ended.stderr
     );
-    assert!(!helper.mapped(&desktop), "{backend:?}");
+    assert!(!helper.mapped(&desktop), "{backend:?}\n{}", ended.stderr);
   }
 }
 
@@ -410,6 +445,7 @@ fn ignored_tls_errors_complete_with_the_bypass_notice() {
   }
 }
 
+#[cfg(target_os = "linux")]
 fn register_okta_handler(desktop: &Desktop) -> std::path::PathBuf {
   let marker = desktop.dir("okta").join("launched");
   let script = desktop.dir("bin").join("okta-handler");
@@ -442,6 +478,7 @@ fn wait_for(what: &str, timeout: Duration, done: impl Fn() -> bool) {
   }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn new_windows_open_in_place_and_okta_is_handed_off() {
   let _gui = gui();
@@ -566,6 +603,7 @@ fn a_new_window_names_its_server_only_once_its_page_commits() {
   }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn pages_cannot_go_fullscreen() {
   let _gui = gui();
@@ -599,6 +637,7 @@ fn pages_cannot_go_fullscreen() {
   success(&ended, CompletionSource::Callback);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn killed_parent_ends_the_helper() {
   let _gui = gui();
@@ -607,6 +646,7 @@ fn killed_parent_ends_the_helper() {
   }
 }
 
+#[cfg(target_os = "linux")]
 fn killed_parent_on(backend: Backend) {
   let desktop = Desktop::new(backend);
   let server = Server::http(LOCAL, |_| interactive(600_000));
@@ -659,6 +699,7 @@ fn free_ports() -> [u16; 2] {
   listeners.map(|listener| listener.local_addr().unwrap().port())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn web_process_crash_is_reported_and_the_web_process_is_sandboxed() {
   let _gui = gui();
@@ -753,14 +794,12 @@ fn session_only_cookies_reach_the_next_run_through_the_result() {
       ("idp_session", "session-1", LOCAL.to_string())
     );
     assert!(cookie.http_only && !cookie.secure, "{cookie:?}");
-    let jar = std::fs::read_to_string(data.join("cookies")).unwrap_or_default();
-    assert!(!jar.contains("\tidp_session\t"), "{jar}");
+    assert!(!keeps(&data, "idp_session"));
 
     let (again, mapped, stderr) = signed_in(cookies.clone());
     assert!(!mapped, "{backend:?}: the session cookie was not used\n{stderr}");
     assert_eq!(again, cookies, "{backend:?}: the cookie is handed on unchanged");
-    let jar = std::fs::read_to_string(data.join("cookies")).unwrap_or_default();
-    assert!(!jar.contains("\tidp_session\t"), "{jar}");
+    assert!(!keeps(&data, "idp_session"));
 
     let (_, mapped, _) = signed_in(Vec::new());
     assert!(mapped, "{backend:?}: a run without the cookie signed in silently");
@@ -796,6 +835,7 @@ fn forget_origins_removes_only_the_listed_site() {
   }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn reads_a_cookie_jar_written_by_1_6_1() {
   let _gui = gui();
@@ -876,7 +916,7 @@ fn page_data_counts_when_the_headers_hold_none() {
       "/saml" => page(&format!(
         "<img src=\"/slow.png\"><script>addEventListener('load', () => \
          document.body.insertAdjacentHTML('beforeend', atob('{}')))</script>",
-        glib::base64_encode(STATUS_OK.as_bytes())
+        base64(STATUS_OK)
       ))
       .header("saml-auth-status", "1")
       .header("saml-username", "tester")
@@ -886,7 +926,7 @@ fn page_data_counts_when_the_headers_hold_none() {
     });
     let (ended, mapped) = run(&desktop, &server, &desktop.dir("data"));
     success(&ended, CompletionSource::Body);
-    assert!(!mapped, "{backend:?}");
+    assert!(!mapped, "{backend:?}\n{}", ended.stderr);
   }
 }
 
@@ -924,7 +964,7 @@ fn a_post_relaunch_restarts_until_the_identity_provider_page_commits() {
 #[test]
 fn a_stalled_post_on_a_relaunch_fails_after_the_bound_and_stops() {
   let _gui = gui();
-  let desktop = Desktop::with_keyboard(Backend::X11);
+  let desktop = Desktop::with_keyboard(ANY);
   let next = Server::http(LOCAL, |_| Response::redirect(callback()));
   let onward = next.url("/acs");
   let late = FIRST_LOAD_BOUND + Duration::from_secs(2);
@@ -966,7 +1006,7 @@ fn a_stalled_post_on_a_relaunch_fails_after_the_bound_and_stops() {
 #[test]
 fn a_first_attempt_waits_for_a_slow_server() {
   let _gui = gui();
-  let desktop = Desktop::new(Backend::X11);
+  let desktop = Desktop::new(ANY);
   let slow = FIRST_LOAD_BOUND + Duration::from_secs(3);
   let server = Server::http(LOCAL, move |req| match req.route() {
     "/saml" => Response::redirect(callback()).after(slow),
@@ -1070,7 +1110,7 @@ fn a_credentials_prompt_outlasts_the_first_load_bound() {
 #[test]
 fn try_again_after_a_failed_handshake_on_a_relaunch_is_bounded() {
   let _gui = gui();
-  let desktop = Desktop::with_keyboard(Backend::X11);
+  let desktop = Desktop::with_keyboard(ANY);
   let pki = Pki::new();
   let server = Server::https(LOCAL, pki.server(false), |_| Response::held());
   server.fail_handshakes(true);
@@ -1119,7 +1159,7 @@ fn try_again_after_a_failed_handshake_on_a_relaunch_is_bounded() {
 #[test]
 fn a_sign_in_that_ignores_certificate_errors_keeps_nothing() {
   let _gui = gui();
-  let desktop = Desktop::new(Backend::X11);
+  let desktop = Desktop::new(ANY);
   let data = desktop.dir("data");
   let pki = Pki::new();
   let server = Server::https(LOCAL, pki.server(false), |_| {
@@ -1149,11 +1189,17 @@ fn a_sign_in_that_ignores_certificate_errors_keeps_nothing() {
       .iter()
       .all(|req| req.cookie("from_a_checked_sign_in").is_none())
   );
-  let kept: Vec<_> = std::fs::read_dir(&data)
-    .unwrap()
-    .map(|entry| entry.unwrap().file_name())
-    .collect();
-  assert!(kept.is_empty(), "the sign-in kept {kept:?}\n{}", ended.stderr);
+  assert!(
+    !keeps(&data, "idp_session"),
+    "the sign-in kept a cookie\n{}",
+    ended.stderr
+  );
+  #[cfg(target_os = "linux")]
+  assert_eq!(
+    std::fs::read_dir(&data).unwrap().count(),
+    0,
+    "the sign-in kept something"
+  );
   let mut strict = Helper::start(&desktop, &request(SamlMethod::Redirect, server.url("/saml"), &data));
   strict.expect_note("status Tls(Certificate(Untrusted)), row shown", LONG);
   strict.close_stdin();
@@ -1165,13 +1211,12 @@ fn a_sign_in_that_ignores_certificate_errors_keeps_nothing() {
 #[test]
 fn a_sign_in_that_keeps_nothing_still_forgets() {
   let _gui = gui();
-  let desktop = Desktop::new(Backend::X11);
+  let desktop = Desktop::new(ANY);
   let data = desktop.dir("data");
   let server = Server::http(LOCAL, cookie_gated("idp_session", "session-1", LASTING));
-  let jar = || std::fs::read_to_string(data.join("cookies")).unwrap_or_default();
   let (ended, _) = run(&desktop, &server, &data);
   success(&ended, CompletionSource::Callback);
-  assert!(jar().contains("\tidp_session\t"), "{}", jar());
+  assert!(keeps(&data, "idp_session"));
   let mut forget = request(SamlMethod::Redirect, server.url("/saml"), &data);
   forget.ignore_tls_errors = true;
   forget.forget_origins = vec![server.origin()];
@@ -1179,7 +1224,7 @@ fn a_sign_in_that_keeps_nothing_still_forgets() {
   let ended = helper.wait(LONG);
   success(&ended, CompletionSource::Callback);
   assert!(helper.saw("forgot the website data of 127.0.0.1"), "{}", ended.stderr);
-  assert!(!jar().contains("\tidp_session\t"), "{}", jar());
+  assert!(!keeps(&data, "idp_session"));
 }
 
 /// A page behind a decision starts nothing: a script that navigates on is refused, so the address keeps naming the
@@ -1187,7 +1232,7 @@ fn a_sign_in_that_keeps_nothing_still_forgets() {
 #[test]
 fn a_rejected_page_cannot_navigate_on() {
   let _gui = gui();
-  let desktop = Desktop::with_keyboard(Backend::X11);
+  let desktop = Desktop::with_keyboard(ANY);
   let next = Server::http(OTHER, |_| page("<p>Elsewhere</p>"));
   let onward = next.url("/next");
   let server = Server::http(LOCAL, move |_| {
@@ -1221,6 +1266,7 @@ fn a_rejected_page_cannot_navigate_on() {
   );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn downloads_are_refused() {
   let _gui = gui();
@@ -1344,6 +1390,7 @@ fn a_later_server_with_an_expired_certificate_is_named_in_the_address() {
   }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_shown_window_is_not_raised_again() {
   let _gui = gui();
@@ -1403,6 +1450,7 @@ fn a_closed_stderr_never_costs_the_result() {
   assert_eq!(failure(&ended).kind, FailureKind::Internal, "{:?}", output.status);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn test_desktops_leave_no_display_behind() {
   let desktop = Desktop::new(Backend::X11);
@@ -1426,9 +1474,8 @@ fn through(proxy: &Proxy, login: Option<(&str, &str)>, saml_request: impl Into<S
 /// The login is in no argument, environment variable or line of the helper and the processes it starts.
 fn assert_login_kept(helper: &Helper) {
   assert!(!helper.saw("S3cr3t") && !helper.saw("@proxy"), "{}", helper.stderr());
-  let mut pids = web_processes(helper.pid());
-  pids.push(helper.pid());
-  for pid in pids {
+  #[cfg(target_os = "linux")]
+  for pid in web_processes(helper.pid()).into_iter().chain([helper.pid()]) {
     for file in ["cmdline", "environ"] {
       let held = std::fs::read(format!("/proc/{pid}/{file}")).unwrap_or_default();
       assert!(!String::from_utf8_lossy(&held).contains("S3cr3t"), "{pid} {file}");
@@ -1436,12 +1483,20 @@ fn assert_login_kept(helper: &Helper) {
   }
 }
 
+/// Whether the window can log in to such a proxy. WebView2 cannot for SOCKS5, which `windows` checks.
+fn logs_in(kind: Kind) -> bool {
+  cfg!(target_os = "linux") || kind == Kind::Http
+}
+
 #[test]
 fn every_load_goes_through_the_proxy() {
   let _gui = gui();
-  let desktop = Desktop::new(Backend::X11);
+  let desktop = Desktop::new(ANY);
   for kind in [Kind::Http, Kind::Socks5] {
     for login in [None, Some(PROXY_LOGIN)] {
+      if login.is_some() && !logs_in(kind) {
+        continue;
+      }
       let case = format!("{kind:?} {login:?}");
       let server = Server::http(LOCAL, |req| match (req.header("host"), req.route()) {
         (Some("idp.example.com"), "/saml") => page(
@@ -1485,6 +1540,7 @@ fn every_load_goes_through_the_proxy() {
 }
 
 /// The run without a proxy shows that the page makes WebKit look up names.
+#[cfg(target_os = "linux")]
 #[test]
 fn no_name_of_a_page_is_looked_up_past_the_proxy() {
   let _gui = gui();
@@ -1522,10 +1578,10 @@ fn no_name_of_a_page_is_looked_up_past_the_proxy() {
 #[test]
 fn an_https_page_loads_through_the_proxy() {
   let _gui = gui();
-  let desktop = Desktop::new(Backend::X11);
+  let desktop = Desktop::new(ANY);
   let pki = Pki::new();
   let (username, password) = PROXY_LOGIN;
-  for kind in [Kind::Http, Kind::Socks5] {
+  for kind in [Kind::Http, Kind::Socks5].into_iter().filter(|kind| logs_in(*kind)) {
     let server = Server::https(LOCAL, pki.server(false), |_| Response::redirect(callback()));
     let proxy = Proxy::start(kind, Policy::Login(username, password), &server.authority());
     let mut trusted = through(&proxy, Some(PROXY_LOGIN), server.url("/saml"), &desktop.dir("data"));
@@ -1539,7 +1595,7 @@ fn an_https_page_loads_through_the_proxy() {
 #[test]
 fn a_proxy_that_stops_the_load_is_a_page_that_does_not_load() {
   let _gui = gui();
-  let desktop = Desktop::with_keyboard(Backend::X11);
+  let desktop = Desktop::with_keyboard(ANY);
   let pki = Pki::new();
   let server = Server::https(LOCAL, pki.server(false), |_| Response::redirect(callback()));
   let wants = Policy::Login(PROXY_LOGIN.0, PROXY_LOGIN.1);
@@ -1562,6 +1618,9 @@ fn a_proxy_that_stops_the_load_is_a_page_that_does_not_load() {
     ),
   ];
   for (kind, policy, login, sent) in cases {
+    if login.is_some() && !logs_in(kind) {
+      continue;
+    }
     for scheme in ["https", "http"] {
       // An answer of the proxy to a plain http load is a page like any other, unless it asks for a login.
       if scheme == "http" && matches!(policy, Policy::Answer(answer) if !answer.starts_with("407")) {
@@ -1612,7 +1671,7 @@ fn a_proxy_that_stops_the_load_is_a_page_that_does_not_load() {
 #[test]
 fn a_proxy_that_cannot_be_reached_or_used_loads_nothing() {
   let _gui = gui();
-  let desktop = Desktop::new(Backend::X11);
+  let desktop = Desktop::new(ANY);
   let server = Server::http(LOCAL, |_| Response::redirect(callback()));
   let [closed, _] = free_ports();
   let run = |url: String| {
@@ -1647,7 +1706,7 @@ fn a_proxy_that_cannot_be_reached_or_used_loads_nothing() {
 #[test]
 fn a_server_behind_the_proxy_never_gets_its_login() {
   let _gui = gui();
-  let desktop = Desktop::new(Backend::X11);
+  let desktop = Desktop::new(ANY);
   let server = Server::http(LOCAL, |_| {
     page("<p>Sign in</p>")
       .status(401)
@@ -1675,10 +1734,10 @@ fn a_server_behind_the_proxy_never_gets_its_login() {
 #[test]
 fn a_proxy_on_ipv6_gets_its_login() {
   let _gui = gui();
-  let desktop = Desktop::new(Backend::X11);
+  let desktop = Desktop::new(ANY);
   let server = Server::http(LOCAL, |_| Response::redirect(callback()));
   let (username, password) = PROXY_LOGIN;
-  for kind in [Kind::Http, Kind::Socks5] {
+  for kind in [Kind::Http, Kind::Socks5].into_iter().filter(|kind| logs_in(*kind)) {
     let wants = Policy::Login(username, password);
     let Ok(proxy) = Proxy::bind(Ipv6Addr::LOCALHOST.into(), kind, wants, &server.authority()) else {
       eprintln!("skipped: this machine has no IPv6 loopback");
@@ -1828,8 +1887,11 @@ mod flatpak {
         "{backend:?}: the second run was not silent\n{}",
         second.stderr
       );
-      let jar = std::fs::read_to_string(data.join("cookies")).unwrap();
-      assert!(jar.lines().any(|line| line.contains("\tidp_session\t")), "{jar}");
+      assert!(keeps(&data, "idp_session"));
     }
   }
 }
+
+#[cfg(windows)]
+#[path = "flows/windows.rs"]
+mod windows;

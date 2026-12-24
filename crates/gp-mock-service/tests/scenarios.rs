@@ -60,7 +60,8 @@ fn every_fake_helper_script_loads() {
 #[test]
 fn every_scenario_of_the_design_has_a_file() {
   let stems: Vec<String> = files("scenarios").iter().map(|path| stem(path)).collect();
-  for number in 1..=23 {
+  // 10 was a sign-in kept for later connections, which the app no longer has.
+  for number in (1..=23).filter(|&number| number != 10) {
     let prefix = format!("{number:02}");
     assert!(
       stems.iter().any(|stem| stem.starts_with(&prefix)),
@@ -142,7 +143,8 @@ fn timestamps_keep_their_value_within_an_attempt() {
 
 /// Design 7.4 item 7: the gateways of scenario 7 are local, so whether one answers never depends on the
 /// network. The defaults are loopback addresses, and with the test's two listeners and a `Blackhole`
-/// the listeners answer at once while the blackhole is still silent after the 3 s ping timeout.
+/// the listeners answer at once while the blackhole is still silent after the 3 s ping timeout, or on
+/// Windows for more than a second, until its refusal.
 #[tokio::test]
 async fn scenario_7_gateways_are_local_and_the_blackhole_never_answers() {
   const PING_TIMEOUT: Duration = Duration::from_secs(3);
@@ -178,12 +180,18 @@ async fn scenario_7_gateways_are_local_and_the_blackhole_never_answers() {
       .expect("a listener did not answer")
       .unwrap();
   }
-  let silent = tokio::time::timeout(
-    PING_TIMEOUT + Duration::from_millis(500),
-    TcpStream::connect(blackhole.address()),
-  )
-  .await;
+  let limit = if cfg!(windows) {
+    Duration::from_secs(1)
+  } else {
+    PING_TIMEOUT + Duration::from_millis(500)
+  };
+  let mut connect = std::pin::pin!(TcpStream::connect(blackhole.address()));
+  let silent = tokio::time::timeout(limit, &mut connect).await;
   assert!(silent.is_err(), "the blackhole answered: {silent:?}");
+  if cfg!(windows) {
+    let end = tokio::time::timeout(PING_TIMEOUT, connect).await;
+    assert!(!matches!(end, Ok(Ok(_))), "the blackhole took the connection");
+  }
 }
 
 /// Whether a string in `value` uses the variable `name`.
@@ -307,7 +315,6 @@ fn cancelled_in(emit: &Value, answer_in_flight: bool) -> String {
   let trying = !state.get("trying").is_none_or(Value::is_null);
   let step = match (state["kind"].as_str().unwrap(), state["step"].as_str()) {
     ("authenticating", Some("prelogin")) => "CheckingPortal",
-    ("authenticating", Some("savedSignIn")) => "UsingSavedSignIn",
     ("authenticating", Some("portalConfig")) => "GettingGateways",
     ("authenticating" | "connecting", _) if trying => "TryingGateway",
     ("authenticating", Some("gatewayLogin")) => "SigningInToGateway",
@@ -339,7 +346,6 @@ fn scenario_11_cancels_in_every_backend_step_and_phase() {
   }
   for wanted in [
     "CheckingPortal",
-    "UsingSavedSignIn",
     "GettingGateways",
     "SigningInToGateway",
     "SigningInToGateway with the stored password in flight",

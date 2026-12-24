@@ -4,8 +4,8 @@ use tokio::net::{TcpListener, TcpSocket, TcpStream};
 
 /// A loopback address that never answers: a listener with a backlog of 0 whose one queue slot holds a
 /// connection nobody accepts, so Linux drops every further SYN and a connect hangs until the caller
-/// gives up. It needs no network and no routing, and stays silent while the value lives. Scenario 7
-/// takes it as `GW3`.
+/// gives up. Windows refuses it after about 2 s, within the time a ping takes at most. It needs no network
+/// and no routing, and stays silent while the value lives. Scenario 7 takes it as `GW3`.
 pub struct Blackhole {
   address: SocketAddr,
   _listener: TcpListener,

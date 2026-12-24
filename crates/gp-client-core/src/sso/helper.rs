@@ -7,6 +7,7 @@
 //! no copy of them is left behind by a buffer that grew.
 
 use std::collections::VecDeque;
+#[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
@@ -19,6 +20,8 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio_util::sync::CancellationToken;
 use zeroize::{Zeroize, Zeroizing};
 
+#[cfg(windows)]
+use super::job::{GroupId, group_of, kill_group};
 use crate::config::SsoGraphics;
 
 pub(crate) const STDERR_LINES: usize = 200;
@@ -64,19 +67,19 @@ pub(crate) fn command(program: &Path, graphics: SsoGraphics) -> Command {
 #[derive(Default)]
 pub(crate) struct OneHelper(tokio::sync::Mutex<()>);
 
-/// Kills the helper's process group unless it was reaped: also when the run is dropped mid-way.
+/// Kills the helper's process group, on Windows its job, unless it was reaped: also when the run is dropped mid-way.
 struct Group {
-  pgid: Option<i32>,
+  id: Option<GroupId>,
 }
 
 impl Group {
   fn reaped(&mut self) {
-    self.pgid = None;
+    self.id = None;
   }
 
   fn kill(&mut self) {
-    if let Some(pgid) = self.pgid {
-      kill_group(pgid);
+    if let Some(id) = &self.id {
+      kill_group(id);
     }
   }
 }
@@ -87,8 +90,17 @@ impl Drop for Group {
   }
 }
 
+#[cfg(unix)]
+type GroupId = i32;
+
+#[cfg(unix)]
+fn group_of(helper: &Child) -> Option<GroupId> {
+  helper.id().and_then(|pid| i32::try_from(pid).ok())
+}
+
+#[cfg(unix)]
 #[expect(unsafe_code, reason = "killpg(2) on the helper's own process group")]
-fn kill_group(pgid: i32) {
+fn kill_group(&pgid: &GroupId) {
   // SAFETY: killpg takes two integers and touches no memory; `pgid` is the helper's pid, the leader of
   // the group it was spawned into, and the leader is not reaped yet, so the id is still that group's.
   let _ = unsafe { libc::killpg(pgid, libc::SIGKILL) };
@@ -115,8 +127,14 @@ fn request_line(request: &SsoRequest) -> Result<Zeroizing<Vec<u8>>, String> {
 }
 
 /// The exit code, 128 plus the signal for a helper a signal ended, as a shell reports it.
+#[cfg(unix)]
 fn exit_code(status: ExitStatus) -> Option<i32> {
   status.code().or_else(|| status.signal().map(|signal| 128 + signal))
+}
+
+#[cfg(windows)]
+fn exit_code(status: ExitStatus) -> Option<i32> {
+  status.code()
 }
 
 /// How the launch ended, and the exit code of the helper when one was reaped. Waits for `one` first.
@@ -154,15 +172,14 @@ async fn launch(
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
-    .process_group(0)
-    .kill_on_drop(false);
+    .kill_on_drop(cfg!(windows));
+  #[cfg(unix)]
+  command.process_group(0);
   let mut child = match command.spawn() {
     Ok(child) => child,
     Err(e) => return Ended::NotStarted(format!("helper not started: {e}")),
   };
-  let mut group = Group {
-    pgid: child.id().and_then(|pid| i32::try_from(pid).ok()),
-  };
+  let mut group = Group { id: group_of(&child) };
   let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
   else {
     return Ended::NotStarted("helper pipes missing".into());
@@ -259,6 +276,9 @@ async fn stop(child: &mut Child, stdin: ChildStdin, group: &mut Group) -> std::i
     Err(_) => {
       tracing::info!("the sign-in helper did not exit when its input closed; killing its process group");
       group.kill();
+      // Without a job, only the helper itself.
+      #[cfg(windows)]
+      let _ = child.start_kill();
       child.wait().await
     }
   };
@@ -347,56 +367,59 @@ fn keep_line(ring: &Mutex<VecDeque<String>>, line: &[u8], render_failed: Option<
 }
 
 #[cfg(test)]
+pub(crate) fn test_request() -> SsoRequest {
+  use gp_sso::contract::{SsoStrings, UserAgent};
+
+  use crate::protocol::SamlMethod;
+
+  let text = String::new;
+  SsoRequest {
+    v: 1,
+    server: "https://vpn.example.com".into(),
+    gateway: false,
+    saml_method: SamlMethod::Redirect,
+    saml_request: "https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL".into(),
+    user_agent: UserAgent {
+      prefix: "PAN GlobalProtect".into(),
+      projected_default: None,
+    },
+    ignore_tls_errors: false,
+    forget_origins: Vec::new(),
+    attempt: 1,
+    data_dir: "/nonexistent".into(),
+    cache_dir: "/nonexistent".into(),
+    ca_files: Vec::new(),
+    lang: "en".into(),
+    session_cookies: Vec::new(),
+    proxy: None,
+    strings: SsoStrings {
+      window_title: text(),
+      address_loading: text(),
+      status_loading: text(),
+      status_restarting: text(),
+      status_failed: text(),
+      status_rejected: text(),
+      status_tls_handshake: text(),
+      status_tls_identity: text(),
+      status_cert_bypassed: text(),
+      tls_reason_expired: text(),
+      tls_reason_not_yet_valid: text(),
+      tls_reason_untrusted: text(),
+      tls_reason_hostname: text(),
+      tls_reason_invalid: text(),
+      tls_reason_handshake: text(),
+      try_again: text(),
+      cancel: text(),
+    },
+  }
+}
+
+#[cfg(all(test, unix))]
 mod tests {
   use std::time::Instant;
 
-  use gp_sso::contract::{SsoStrings, UserAgent};
-
+  use super::test_request as request;
   use super::*;
-  use crate::protocol::SamlMethod;
-
-  fn request() -> SsoRequest {
-    let text = String::new;
-    SsoRequest {
-      v: 1,
-      server: "https://vpn.example.com".into(),
-      gateway: false,
-      saml_method: SamlMethod::Redirect,
-      saml_request: "https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL".into(),
-      user_agent: UserAgent {
-        prefix: "PAN GlobalProtect".into(),
-        projected_default: None,
-      },
-      ignore_tls_errors: false,
-      forget_origins: Vec::new(),
-      attempt: 1,
-      data_dir: "/nonexistent".into(),
-      cache_dir: "/nonexistent".into(),
-      ca_files: Vec::new(),
-      lang: "en".into(),
-      session_cookies: Vec::new(),
-      proxy: None,
-      strings: SsoStrings {
-        window_title: text(),
-        address_loading: text(),
-        status_loading: text(),
-        status_restarting: text(),
-        status_failed: text(),
-        status_rejected: text(),
-        status_tls_handshake: text(),
-        status_tls_identity: text(),
-        status_cert_bypassed: text(),
-        tls_reason_expired: text(),
-        tls_reason_not_yet_valid: text(),
-        tls_reason_untrusted: text(),
-        tls_reason_hostname: text(),
-        tls_reason_invalid: text(),
-        tls_reason_handshake: text(),
-        try_again: text(),
-        cancel: text(),
-      },
-    }
-  }
 
   fn sh(script: &str) -> Command {
     let mut command = Command::new("sh");

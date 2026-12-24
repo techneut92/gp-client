@@ -413,7 +413,7 @@ pub(crate) fn app_from_repository(kind: InstallKind, ask: impl FnOnce(&[&str]) -
     .is_some_and(|upgrade| ask(upgrade.source).is_some_and(|output| (upgrade.from_repository)(&output)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
   use super::*;
   use crate::system::script::{NO_CURL, SHELL, harness};

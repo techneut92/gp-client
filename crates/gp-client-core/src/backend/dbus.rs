@@ -1,0 +1,645 @@
+//! The backend over D-Bus: `GPService2` calls with JSON in `s`, the signal streams and the one mapping from
+//! D-Bus errors to failures. zbus copies the body of a request into its message and reads a reply into its
+//! own buffer, and frees both without zeroing them; only a sealed memfd in place of `s` would close that (a
+//! protocol change).
+
+use std::collections::HashMap;
+
+use futures::StreamExt;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use zbus::message::{Sequence, Type};
+use zbus::names::{BusName, WellKnownName};
+use zbus::proxy::{CacheProperties, MethodFlags};
+use zbus::wire::DynamicDeserialize;
+use zbus::{Connection, DynamicType, MatchRule, Message, MessageStream, OwnedVariant};
+use zeroize::Zeroizing;
+
+use super::{
+  Activation, BackendEvent, CallError, ERRORS, GateRead, READ_LIMIT, answered_error, encode, failure, internal, parse,
+  read,
+};
+use crate::protocol::{
+  AuthPrompt, ConnectAuthRequest, FailureKind, ProbeReply, ProbeRequest, PromptAnswer, ServiceState, Target,
+  TunnelStatistics,
+};
+use crate::runtime::Bus;
+use crate::system::BackendGate;
+
+const BUS_NAME: &str = "io.github.techneut92.GPService";
+const OBJECT_PATH: &str = "/io/github/techneut92/GPService";
+const INTERFACE: &str = "io.github.techneut92.GPService2";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+const DBUS_ERRORS: &str = "org.freedesktop.DBus.Error.";
+/// The bus driver's name, which no client can send as.
+const DBUS: &str = "org.freedesktop.DBus";
+/// `org.freedesktop.DBus.Error` names that say the backend is gone or never answered.
+const GONE: [&str; 3] = ["NoReply", "ServiceUnknown", "NameHasNoOwner"];
+
+fn bus_name() -> BusName<'static> {
+  BusName::WellKnown(WellKnownName::from_static_str_unchecked(BUS_NAME))
+}
+
+/// The one mapping (design 1.7): the backend's own errors through [`answered_error`], a backend that left
+/// or is not running is `backendStopped`, anything else is `internal` with the error name.
+fn call_error(error: &zbus::Error) -> CallError {
+  let Some((name, description)) = reply_error(error) else {
+    return CallError::Failed(internal(error.to_string()));
+  };
+  let name = name.as_str();
+  if gone(name) {
+    return CallError::Failed(failure(FailureKind::BackendStopped, name));
+  }
+  match name.strip_prefix(ERRORS) {
+    Some(code) => answered_error(code, description),
+    None => CallError::Failed(internal(name)),
+  }
+}
+
+/// The name and description of an error reply: zbus reports a name that `fdo::Error` defines as
+/// `Error::FDO`, any other as `Error::MethodError`.
+fn reply_error(error: &zbus::Error) -> Option<(String, Option<&str>)> {
+  use zbus::DBusError as _;
+  match error {
+    zbus::Error::MethodError(name, description, _) => Some((name.to_string(), description.as_deref())),
+    zbus::Error::FDO(error) => Some((error.name().to_string(), error.description())),
+    _ => None,
+  }
+}
+
+fn gone(name: &str) -> bool {
+  name
+    .strip_prefix(DBUS_ERRORS)
+    .is_some_and(|short| GONE.contains(&short))
+}
+
+fn decode<R: DeserializeOwned + zbus::Type>(member: &str, reply: &Message) -> Result<R, CallError> {
+  reply
+    .body()
+    .deserialize::<R>()
+    .map_err(|e| CallError::Failed(internal(format!("{member}: unexpected reply signature: {e}"))))
+}
+
+/// A place in what this connection received.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Position(Sequence);
+
+/// The two signal streams; `None` for a stream that could not be set up.
+pub(crate) struct Events {
+  signals: Option<MessageStream>,
+  owners: Option<MessageStream>,
+  /// The owner of the bus name, as far as the streams were read.
+  owner: Option<String>,
+}
+
+impl Events {
+  /// The next owner change or state of the owner; `None` when the connection to the bus closed. A wait that
+  /// is dropped loses no event.
+  pub(crate) async fn next(&mut self) -> Option<BackendEvent> {
+    loop {
+      tokio::select! {
+        biased;
+        message = next(&mut self.owners) => {
+          let Some((old, new)) = Backend::owner_change(&message?) else { continue };
+          if !old.is_empty() && self.owner.as_deref() == Some(old.as_str()) {
+            self.owner = None;
+          }
+          if !new.is_empty() {
+            self.owner = Some(new.clone());
+          }
+          return Some(BackendEvent::Owner { old, new });
+        }
+        message = next(&mut self.signals) => {
+          let message = message?;
+          let state = Backend::state_of(&message, self.owner.as_deref());
+          let (Some(owner), Some(state)) = (self.owner.clone(), state) else { continue };
+          return Some(BackendEvent::State {
+            owner,
+            at: Position(message.recv_position()),
+            state,
+          });
+        }
+      }
+    }
+  }
+}
+
+/// `None` at the end: a stream ends only with the connection, which zbus reports as an error first.
+async fn next(stream: &mut Option<MessageStream>) -> Option<Message> {
+  match stream {
+    Some(stream) => stream.next().await?.ok(),
+    None => std::future::pending().await,
+  }
+}
+
+/// The one D-Bus connection of the process (R25), shared by the session actor and the editor's probes.
+#[derive(Clone)]
+pub(crate) struct Backend {
+  conn: Connection,
+  dbus: zbus::fdo::DBusProxy<'static>,
+  service: zbus::Proxy<'static>,
+  properties: zbus::Proxy<'static>,
+}
+
+impl Backend {
+  pub(crate) async fn connect(bus: &Bus) -> zbus::Result<Self> {
+    let conn = match bus {
+      Bus::System => Connection::system().await?,
+      Bus::Session => Connection::session().await?,
+    };
+    let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
+    let service = proxy(&conn, INTERFACE).await?;
+    let properties = proxy(&conn, PROPERTIES).await?;
+    Ok(Self {
+      conn,
+      dbus,
+      service,
+      properties,
+    })
+  }
+
+  /// A gated call that begins something and may start the service: `Probe`, `ConnectAuth`. A proxy in
+  /// `target` goes only to the running backend that said it takes one.
+  async fn starting<B: Serialize + DynamicType>(
+    &self,
+    member: &str,
+    target: &Target,
+    body: &B,
+  ) -> Result<Message, CallError> {
+    let destination = match target.proxy {
+      Some(_) => self.takes_proxy().await?,
+      None => BUS_NAME.to_owned(),
+    };
+    self
+      .conn
+      .call_method(Some(destination.as_str()), OBJECT_PATH, Some(INTERFACE), member, body)
+      .await
+      .map_err(|e| call_error(&e))
+  }
+
+  /// The unique name of the backend, when it lists the feature `proxy`; may start the service. What the gate
+  /// read earlier can be of a backend replaced since.
+  pub(crate) async fn takes_proxy(&self) -> Result<String, CallError> {
+    read("Features", async {
+      let reply = self
+        .conn
+        .call_method(Some(BUS_NAME), OBJECT_PATH, Some(PROPERTIES), "GetAll", &(INTERFACE,))
+        .await
+        .map_err(|e| call_error(&e))?;
+      let owner = reply.header().sender().map(ToString::to_string);
+      answered(decode("Features", &reply)?).takes_proxy(owner)
+    })
+    .await
+  }
+
+  /// A call about the running service with `NO_AUTO_START`: a backend that left stays gone and the
+  /// call fails with `backendStopped` (R7).
+  async fn running<B, R>(&self, member: &str, body: &B) -> Result<R, CallError>
+  where
+    B: Serialize + DynamicType,
+    R: for<'d> DynamicDeserialize<'d>,
+  {
+    self
+      .service
+      .call_with_flags(member, MethodFlags::NO_AUTO_START, body)
+      .await
+      .map_err(|e| call_error(&e))?
+      .ok_or_else(|| CallError::Failed(internal(format!("{member}: no reply"))))
+  }
+
+  async fn running_json<B, T>(&self, member: &str, body: &B) -> Result<T, CallError>
+  where
+    B: Serialize + DynamicType,
+    T: DeserializeOwned,
+  {
+    parse(member, self.running::<_, String>(member, body).await?)
+  }
+
+  pub(crate) async fn probe(&self, request: &ProbeRequest) -> Result<ProbeReply, CallError> {
+    let json = encode(request)?;
+    let reply = self.starting("Probe", &request.target, &(json.as_str(),)).await?;
+    parse("Probe", decode::<String>("Probe", &reply)?)
+  }
+
+  /// The attempt id and the unique name of the backend that took it, which can be one this call
+  /// started.
+  pub(crate) async fn connect_auth(&self, request: &ConnectAuthRequest) -> Result<(u64, Option<String>), CallError> {
+    let json = encode(request)?;
+    let reply = self.starting("ConnectAuth", &request.target, &(json.as_str(),)).await?;
+    let owner = reply.header().sender().map(ToString::to_string);
+    Ok((decode("ConnectAuth", &reply)?, owner))
+  }
+
+  pub(crate) async fn disconnect(&self) -> Result<(), CallError> {
+    self.running("Disconnect", &()).await
+  }
+
+  pub(crate) async fn answer(&self, prompt_id: u64, answer: &PromptAnswer) -> Result<(), CallError> {
+    let json = encode(answer)?;
+    self.running("Answer", &(prompt_id, json.as_str())).await
+  }
+
+  pub(crate) async fn extend_session(&self) -> Result<(), CallError> {
+    self.running("ExtendSession", &()).await
+  }
+
+  pub(crate) async fn prompt_details(&self, prompt_id: u64) -> Result<AuthPrompt, CallError> {
+    self.running_json("PromptDetails", &(prompt_id,)).await
+  }
+
+  /// `State()` of the backend `owner` names. A unique name is never activated, so this starts nothing.
+  /// With the state comes the reply's place in what this connection received: that owner's signals
+  /// received before it are older than the state.
+  pub(crate) async fn state(&self, owner: &str) -> Result<(ServiceState, Position), CallError> {
+    read("State", async {
+      let reply = self
+        .conn
+        .call_method(Some(owner), OBJECT_PATH, Some(INTERFACE), "State", &())
+        .await
+        .map_err(|e| call_error(&e))?;
+      let state = parse("State", decode::<String>("State", &reply)?)?;
+      Ok((state, Position(reply.recv_position())))
+    })
+    .await
+  }
+
+  pub(crate) async fn statistics(&self) -> Result<Option<TunnelStatistics>, CallError> {
+    read("Statistics", self.running_json("Statistics", &())).await
+  }
+
+  /// Ungated, and starts the service: the list is read after an unlock and on the editor's request.
+  pub(crate) async fn vpnc_scripts(&self) -> Result<Vec<String>, CallError> {
+    read("VpncScripts", async {
+      let reply = self
+        .conn
+        .call_method(Some(BUS_NAME), OBJECT_PATH, Some(INTERFACE), "VpncScripts", &())
+        .await
+        .map_err(|e| call_error(&e))?;
+      decode("VpncScripts", &reply)
+    })
+    .await
+  }
+
+  /// The owner changes and states from now on, and the unique name that owns the bus name now.
+  pub(crate) async fn events(&self) -> (Events, Option<String>) {
+    let signals = self.state_changes().await.inspect_err(|e| tracing::error!("{e}")).ok();
+    let owners = self.owner_changes().await.inspect_err(|e| tracing::error!("{e}")).ok();
+    let owner = self.owner().await;
+    let events = Events {
+      signals,
+      owners,
+      owner: owner.clone(),
+    };
+    (events, owner)
+  }
+
+  /// The unique name that owns the bus name, if any; never starts the service.
+  async fn owner(&self) -> Option<String> {
+    self
+      .dbus
+      .get_name_owner(bus_name())
+      .await
+      .ok()
+      .map(|owner| owner.to_string())
+  }
+
+  /// The gate of design 3.1 from the `GPService2` properties: `ProtocolRange` through `negotiate`, and
+  /// `Version` beside it. With [`Activation::Never`], `None` when no backend runs to answer.
+  pub(crate) async fn gate(&self, activation: Activation) -> Option<GateRead> {
+    let owned = self.dbus.name_has_owner(bus_name()).await.unwrap_or(false);
+    if !owned && activation == Activation::Never {
+      return None;
+    }
+    let activatable = owned
+      || self
+        .dbus
+        .list_activatable_names()
+        .await
+        .is_ok_and(|names| names.iter().any(|n| n.as_str() == BUS_NAME));
+    if !activatable {
+      return Some(GateRead::without_info(BackendGate::Missing));
+    }
+    let flags = match activation {
+      Activation::Allowed => Default::default(),
+      Activation::Never => MethodFlags::NO_AUTO_START,
+    };
+    let reply = tokio::time::timeout(
+      READ_LIMIT,
+      self
+        .properties
+        .call_with_flags::<_, _, HashMap<String, OwnedVariant>>("GetAll", flags, &(INTERFACE,)),
+    )
+    .await
+    .unwrap_or_else(|_| Err(zbus::Error::Failure("no reply".into())));
+    match reply {
+      Ok(properties) => Some(answered(properties.unwrap_or_default())),
+      Err(e) => match reply_error(&e) {
+        Some((name, _)) => match name.strip_prefix(DBUS_ERRORS) {
+          Some("UnknownInterface" | "UnknownProperty" | "InvalidArgs" | "UnknownObject" | "UnknownMethod") => {
+            Some(GateRead::without_info(BackendGate::TooOld))
+          }
+          _ if activation == Activation::Never && gone(&name) => None,
+          _ => {
+            tracing::warn!("ProtocolRange not read: {name}");
+            Some(GateRead::without_info(BackendGate::Missing))
+          }
+        },
+        None => {
+          tracing::warn!("ProtocolRange not read: {e}");
+          Some(GateRead::without_info(BackendGate::Missing))
+        }
+      },
+    }
+  }
+
+  /// `StateChanged` the owner of the bus name broadcasts. Any client can also send one straight to this
+  /// connection, and zbus does not check a well-known sender, so [`Backend::state_of`] checks the sender
+  /// against the owner the session knows.
+  async fn state_changes(&self) -> zbus::Result<MessageStream> {
+    let rule = MatchRule::builder()
+      .msg_type(Type::Signal)
+      .sender(BUS_NAME)
+      .interface(INTERFACE)
+      .member("StateChanged")
+      .path(OBJECT_PATH)
+      .build()?;
+    MessageStream::for_match_rule(rule, &self.conn, None).await
+  }
+
+  /// `NameOwnerChanged` for the bus name; [`Backend::owner_change`] takes it from the bus driver only,
+  /// whatever zbus filters.
+  async fn owner_changes(&self) -> zbus::Result<MessageStream> {
+    let rule = MatchRule::builder()
+      .msg_type(Type::Signal)
+      .sender(DBUS)
+      .interface(DBUS)
+      .member("NameOwnerChanged")
+      .arg(0, BUS_NAME)
+      .build()?;
+    MessageStream::for_match_rule(rule, &self.conn, None).await
+  }
+
+  /// The state in a `StateChanged` signal, when the current owner of the bus name sent it: any local
+  /// client can send a signal with this interface.
+  fn state_of(message: &Message, owner: Option<&str>) -> Option<ServiceState> {
+    let header = message.header();
+    let sender = header.sender()?;
+    if Some(sender.as_str()) != owner {
+      tracing::debug!("StateChanged from {sender}, which does not own {BUS_NAME}: ignored");
+      return None;
+    }
+    let text = Zeroizing::new(message.body().deserialize::<String>().ok()?);
+    serde_json::from_str(&text)
+      .inspect_err(|e| tracing::warn!("StateChanged not decoded: {:?}", e.classify()))
+      .ok()
+  }
+
+  /// `(old, new)` owners from a `NameOwnerChanged` the bus sent; empty strings mean none.
+  fn owner_change(message: &Message) -> Option<(String, String)> {
+    let header = message.header();
+    let sender = header.sender()?;
+    if sender.as_str() != DBUS {
+      tracing::debug!("NameOwnerChanged from {sender}, which is not the bus: ignored");
+      return None;
+    }
+    let (name, old, new) = message.body().deserialize::<(String, String, String)>().ok()?;
+    (name == BUS_NAME).then_some((old, new))
+  }
+}
+
+async fn proxy(conn: &Connection, interface: &'static str) -> zbus::Result<zbus::Proxy<'static>> {
+  zbus::proxy::Builder::new(conn)
+    .destination(BUS_NAME)
+    .path(OBJECT_PATH)
+    .interface(interface)
+    .cache_properties(CacheProperties::No)
+    .build()
+    .await
+}
+
+/// The gate from the properties a `GPService2` answered with; a range missing or of another type is a
+/// backend older than 1.7.0, and `Features` missing or of another type is a backend that has none.
+fn answered(mut properties: HashMap<String, OwnedVariant>) -> GateRead {
+  let protocol = properties
+    .remove("ProtocolRange")
+    .and_then(|value| <(u32, u32)>::try_from(value).ok());
+  let version = properties
+    .remove("Version")
+    .and_then(|value| String::try_from(value).ok());
+  let features = properties
+    .remove("Features")
+    .and_then(|value| Vec::<String>::try_from(value).ok())
+    .unwrap_or_default();
+  GateRead::answered(protocol, version, features)
+}
+
+#[cfg(test)]
+mod tests {
+  use serde_json::json;
+
+  use super::*;
+  use crate::protocol::{self, Failure, RejectedField, TunnelEngine};
+  use crate::system::BackendInfo;
+
+  /// The error zbus makes of an error reply named `name`.
+  fn method_error(name: &str, description: Option<&str>) -> zbus::Error {
+    let call = Message::method_call("/", "Ping").build(&()).unwrap();
+    let reply = Message::error(&call.header(), name);
+    let reply = match description {
+      Some(text) => reply.build(&(text,)),
+      None => reply.build(&()),
+    };
+    zbus::Error::from(reply.unwrap())
+  }
+
+  #[test]
+  fn error_mapping() {
+    let denied = call_error(&method_error(
+      "io.github.techneut92.GPService2.Error.NotAuthorized",
+      None,
+    ));
+    assert!(matches!(
+      denied,
+      CallError::Failed(Failure {
+        kind: FailureKind::NotAuthorized,
+        ..
+      })
+    ));
+    assert_eq!(
+      call_error(&method_error(
+        "io.github.techneut92.GPService2.Error.StalePrompt",
+        Some("old")
+      )),
+      CallError::Stale
+    );
+    let failure = Failure {
+      kind: FailureKind::RequestRejected {
+        field: RejectedField::VpncScript,
+      },
+      detail: "not allowlisted".into(),
+      server: None,
+      unsupported: None,
+    };
+    let rejected = method_error(
+      "io.github.techneut92.GPService2.Error.Rejected",
+      Some(&serde_json::to_string(&failure).unwrap()),
+    );
+    assert_eq!(call_error(&rejected), CallError::Failed(failure));
+    let busy = call_error(&method_error(
+      "io.github.techneut92.GPService2.Error.Busy",
+      Some("an attempt runs"),
+    ));
+    assert_eq!(
+      busy,
+      CallError::Failed(internal("io.github.techneut92.GPService2.Error.Busy"))
+    );
+    let denied_v5 = call_error(&method_error("org.freedesktop.DBus.Error.AccessDenied", None));
+    assert_eq!(
+      denied_v5,
+      CallError::Failed(internal("org.freedesktop.DBus.Error.AccessDenied"))
+    );
+    for gone in ["NoReply", "ServiceUnknown", "NameHasNoOwner"] {
+      let name = format!("org.freedesktop.DBus.Error.{gone}");
+      let CallError::Failed(failure) = call_error(&method_error(&name, Some("gone"))) else {
+        panic!("{gone} is not a failure");
+      };
+      assert_eq!(failure.kind, FailureKind::BackendStopped, "{gone}");
+    }
+  }
+
+  #[test]
+  fn the_gate_keeps_version_and_range() {
+    let properties = |range: Option<OwnedVariant>, version: Option<&str>| {
+      let mut map = HashMap::new();
+      if let Some(range) = range {
+        map.insert("ProtocolRange".to_owned(), range);
+      }
+      if let Some(version) = version {
+        map.insert(
+          "Version".to_owned(),
+          OwnedVariant::from(zbus::Str::from(version.to_owned())),
+        );
+      }
+      answered(map)
+    };
+    let range = |min: u32, max: u32| Some(OwnedVariant::try_from(zbus::Structure::from((min, max))).unwrap());
+    let info = |protocol| {
+      Some(BackendInfo {
+        version: "1.7.0 (abc)".into(),
+        protocol,
+        features: Vec::new(),
+      })
+    };
+    assert_eq!(
+      properties(range(5, 6), Some("1.7.0 (abc)")),
+      GateRead {
+        gate: BackendGate::Ok,
+        info: info((5, 6))
+      }
+    );
+    assert_eq!(
+      properties(range(5, 5), Some("1.7.0 (abc)")),
+      GateRead {
+        gate: BackendGate::TooOld,
+        info: info((5, 5))
+      }
+    );
+    assert_eq!(
+      properties(range(7, 7), None),
+      GateRead::without_info(BackendGate::TooNew)
+    );
+    assert_eq!(
+      properties(None, Some("1.7.0 (abc)")),
+      GateRead::without_info(BackendGate::TooOld)
+    );
+    assert_eq!(
+      properties(Some(OwnedVariant::from(6_u32)), Some("1.7.0 (abc)")),
+      GateRead::without_info(BackendGate::TooOld)
+    );
+  }
+
+  #[test]
+  fn features_missing_or_of_another_type_are_none() {
+    let read = |features: Option<OwnedVariant>| {
+      let mut map = HashMap::from([
+        (
+          "ProtocolRange".to_owned(),
+          OwnedVariant::try_from(zbus::Structure::from((5_u32, 6_u32))).unwrap(),
+        ),
+        ("Version".to_owned(), OwnedVariant::from(zbus::Str::from("1.8.0 (abc)"))),
+      ]);
+      map.extend(features.map(|value| ("Features".to_owned(), value)));
+      let read = answered(map);
+      assert_eq!(read.gate, BackendGate::Ok);
+      read.info.unwrap()
+    };
+    let names = |names: &[&str]| OwnedVariant::try_from(zbus::Array::from(names.to_vec())).unwrap();
+    let info = read(Some(names(&["tunnelEngine", "aLaterOne"])));
+    assert_eq!(info.features, ["tunnelEngine", "aLaterOne"]);
+    assert!(info.has(protocol::features::TUNNEL_ENGINE) && !info.has(protocol::features::PROXY));
+    for none in [
+      None,
+      Some(names(&[])),
+      Some(OwnedVariant::from(zbus::Str::from("tunnelEngine"))),
+      Some(OwnedVariant::try_from(zbus::Array::from(vec![1_u32])).unwrap()),
+    ] {
+      let info = read(none);
+      assert!(info.features.is_empty() && !info.has(protocol::features::TUNNEL_ENGINE));
+    }
+  }
+
+  #[test]
+  fn owner_changes_count_only_from_the_bus() {
+    let change = |sender: &str| {
+      let message = Message::signal("/org/freedesktop/DBus", DBUS, "NameOwnerChanged")
+        .sender(sender)
+        .build(&(BUS_NAME, ":1.5", ""))
+        .unwrap();
+      Backend::owner_change(&message)
+    };
+    assert_eq!(change(DBUS), Some((":1.5".to_owned(), String::new())));
+    assert_eq!(change(":1.9"), None);
+  }
+
+  #[test]
+  fn an_engine_of_a_later_backend_leaves_the_state_readable() {
+    use crate::protocol::VpnState;
+    let read = |kind: &str, engine: &str, advised: &str, mtu: serde_json::Value| {
+      let gateway = json!({"name": "EU-West", "address": "gw1.example.com"});
+      let info = json!({
+        "portal": "vpn.example.com", "gateway": gateway, "gateways": [gateway], "establishedAt": 1, "session": null,
+        "tunnel": {"interface": "tun0", "ipv4": null, "ipv6": null, "gatewayIp": "192.0.2.10", "dns": [],
+          "searchDomains": [], "splitDns": [], "includedRoutes": [], "excludedRoutes": [], "mtu": mtu,
+          "truncated": false},
+        "transport": "esp", "skipped": [], "signIn": "interactive", "engine": engine, "advisedEngine": advised
+      });
+      let state = json!({"attempt": 3, "state": {"kind": kind, "retry": 1, "givesUpAt": 0, "info": info}});
+      let message = Message::signal(OBJECT_PATH, INTERFACE, "StateChanged")
+        .sender(":1.5")
+        .build(&(state.to_string(),))
+        .unwrap();
+      Backend::state_of(&message, Some(":1.5"))
+    };
+    let (native, openconnect) = (Some(TunnelEngine::Native), Some(TunnelEngine::Openconnect));
+    for kind in ["connected", "reconnecting"] {
+      for (engine, advised, expected) in [
+        ("openconnect", "native", (openconnect, native)),
+        ("openconnect", "other", (openconnect, None)),
+        ("other", "native", (None, native)),
+        ("other", "other", (None, None)),
+      ] {
+        let state = read(kind, engine, advised, json!(1400)).expect("a state");
+        let (VpnState::Connected { info } | VpnState::Reconnecting { info, .. }) = state.state else {
+          panic!("not {kind}");
+        };
+        assert_eq!((state.attempt, info.tunnel.mtu), (3, 1400));
+        assert_eq!(
+          (info.engine, info.advised_engine),
+          expected,
+          "{kind} {engine} {advised}"
+        );
+      }
+      assert_eq!(read(kind, "other", "other", json!("large")), None);
+    }
+  }
+}

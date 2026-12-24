@@ -15,7 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, EventEmitter, FocusHandle, InteractiveElement,
   IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-  Subscription, Transformation, Window, div, percentage, px, relative,
+  Subscription, Transformation, Window, div, percentage, relative,
 };
 
 use super::field::{self, Field, FieldState};
@@ -23,7 +23,7 @@ use super::icons::{self, Icon};
 use super::scroll::ScrollArea;
 use super::{Mark as _, focus_ring, halo, keyboard_focused, menu};
 use crate::theme::tokens::*;
-use crate::theme::{control_line_height, gradient, motion, shadow};
+use crate::theme::{control_line_height, exact, gradient, motion, px, shadow, text_px};
 
 /// One option: what it stands for, its label, an optional sub-line and, in the identity and
 /// certificate pickers, its icon.
@@ -366,7 +366,6 @@ impl Dropdown {
 }
 
 const SELECT_RADIUS: f32 = RADIUS_SM;
-const SEARCH_HEIGHT: f32 = 33.0;
 const CERTIFICATE_MAX_HEIGHT: f32 = 246.0;
 
 impl RenderOnce for Dropdown {
@@ -462,7 +461,7 @@ impl RenderOnce for Dropdown {
           .gap(px(10.))
           .px(px(12.))
           .py(px(11.))
-          .text_size(px(13.))
+          .text_size(text_px(13.))
           .border_color(if open { FOCUS_BORDER } else { LINE }),
         Look::Identity => this
           .gap(px(12.))
@@ -515,20 +514,17 @@ impl Dropdown {
     } else {
       menu::MAX_HEIGHT
     };
-    let list_max = max_h
-      - 2.0 * menu::PADDING
-      - 2.0
-      - if search.is_some() {
-        SEARCH_HEIGHT + menu::PADDING
-      } else {
-        0.0
-      };
+    // What the padding, the borders and the search field leave of the menu.
+    let mut list_max = px(max_h - 2.0 * menu::PADDING) - exact(2.0);
+    if search.is_some() {
+      list_max -= field::search_height() + px(menu::PADDING);
+    }
 
     let rows: Vec<AnyElement> = if visible.is_empty() {
       vec![
         div()
           .p(px(11.))
-          .text_size(px(12.))
+          .text_size(text_px(12.))
           .text_color(TEXT_HELP)
           .text_center()
           .child(self.empty.clone())
@@ -654,7 +650,7 @@ fn select_row(
         .child(
           div()
             .truncate()
-            .text_size(px(13.))
+            .text_size(text_px(13.))
             .line_height(control_line_height(13.))
             .text_color(MENU_OPTION_TEXT)
             .child(choice.label.clone()),
@@ -663,7 +659,7 @@ fn select_row(
           this.child(
             div()
               .truncate()
-              .text_size(px(11.))
+              .text_size(text_px(11.))
               .line_height(control_line_height(11.))
               .text_color(TEXT_HELP)
               .child(sub),
@@ -709,7 +705,7 @@ fn identity_row(
         .child(
           div()
             .truncate()
-            .text_size(px(13.))
+            .text_size(text_px(13.))
             .line_height(control_line_height(13.))
             .font_weight(W560)
             .child(choice.label.clone()),
@@ -719,7 +715,7 @@ fn identity_row(
             div()
               .mt(px(1.))
               .truncate()
-              .text_size(px(11.))
+              .text_size(text_px(11.))
               .line_height(control_line_height(11.))
               .text_color(FAINT)
               .child(sub),
@@ -748,7 +744,7 @@ fn certificate_row(
         .child(
           div()
             .truncate()
-            .text_size(px(12.5))
+            .text_size(text_px(12.5))
             .line_height(control_line_height(12.5))
             .font_weight(W600)
             .text_color(TEXT)
@@ -759,7 +755,7 @@ fn certificate_row(
             div()
               .mt(px(1.))
               .truncate()
-              .text_size(px(11.))
+              .text_size(text_px(11.))
               .line_height(control_line_height(11.))
               .text_color(MUTED)
               .child(sub),
@@ -799,7 +795,7 @@ fn identity_body(
     .flex()
     .items_center()
     .justify_center()
-    .text_size(px(16.))
+    .text_size(text_px(16.))
     .font_weight(W680)
     .map(|this| {
       if selected.is_some() {
@@ -818,7 +814,7 @@ fn identity_body(
     .child(
       div()
         .truncate()
-        .text_size(px(14.))
+        .text_size(text_px(14.))
         .font_weight(W620)
         .text_color(TEXT)
         .child(name),
@@ -827,7 +823,7 @@ fn identity_body(
       div()
         .mt(px(1.))
         .truncate()
-        .text_size(px(12.))
+        .text_size(text_px(12.))
         .text_color(MUTED)
         .child(portal.unwrap_or_default()),
     );
@@ -849,7 +845,7 @@ fn certificate_body(
     .child(
       div()
         .truncate()
-        .text_size(px(12.5))
+        .text_size(text_px(12.5))
         .font_weight(W600)
         .text_color(TEXT)
         .child(label),
@@ -859,7 +855,7 @@ fn certificate_body(
         div()
           .mt(px(1.))
           .truncate()
-          .text_size(px(11.))
+          .text_size(text_px(11.))
           .text_color(MUTED)
           .child(sub),
       )

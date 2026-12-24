@@ -1,5 +1,6 @@
 # Colour pairs of theme::usage::ALL below their WCAG 2.x minimum (design 7.6). Each keeps the
 # contrast GP Client 1.6.1 has, by the owner's rule; the ratio is measured and may not get lower.
+# "compact = true" marks those that the compact design has too: its lighter greys need none.
 
 [[exception]]
 usage = "editor header globe"
@@ -30,6 +31,7 @@ reason = "1.6.1 look, owner rule"
 usage = ".cert-detail .sep"
 ratio = 1.98
 reason = "1.6.1 look, owner rule"
+compact = true
 
 [[exception]]
 usage = ".note .p"
@@ -55,16 +57,19 @@ reason = "1.6.1 look, owner rule"
 usage = ".btn-action, .id-add-btn, .idn-avatar, .avatar, .banner-icon, .banner-btn, .tray-card .check"
 ratio = 4.18
 reason = "1.6.1 look, owner rule"
+compact = true
 
 [[exception]]
 usage = ".chal-btn:disabled"
 ratio = 2.99
 reason = "1.6.1 look, owner rule"
+compact = true
 
 [[exception]]
 usage = ".switch.on .knob"
 ratio = 2.14
 reason = "1.6.1 look, owner rule"
+compact = true
 
 [[exception]]
 usage = ".lbl, .tile .k"
@@ -75,6 +80,7 @@ reason = "1.6.1 look, owner rule"
 usage = ".chal-dot"
 ratio = 2.22
 reason = "1.6.1 look, owner rule"
+compact = true
 
 [[exception]]
 usage = ".id-list-chev"
@@ -145,23 +151,28 @@ reason = "1.6.1 look, owner rule"
 usage = ".kofi-btn"
 ratio = 3.00
 reason = "1.6.1 look, owner rule"
+compact = true
 
 [[exception]]
 usage = ".kofi-btn:hover"
 ratio = 2.88
 reason = "1.6.1 look, owner rule"
+compact = true
 
 [[exception]]
 usage = ".revolut-btn:hover"
 ratio = 4.50
 reason = "1.6.1 look, owner rule"
+compact = true
 
 [[exception]]
 usage = ".eth-copy"
 ratio = 3.69
 reason = "1.6.1 look, owner rule"
+compact = true
 
 [[exception]]
 usage = ".eth-copy:hover"
 ratio = 3.20
 reason = "1.6.1 look, owner rule"
+compact = true

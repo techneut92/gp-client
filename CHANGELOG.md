@@ -12,6 +12,85 @@ versions **independently** of the backend (which the GUI updates from
 
 ## [Unreleased]
 
+### Added
+- **GP Client builds and opens on Windows 11.** The program carries the C runtime
+  with it. The window opens with the bundled fonts and says that the backend
+  service is missing. Not there yet on Windows: the service. The tray and the
+  notifications are those of Windows. A second start shows the window of the
+  first, the remembered PIN is kept in the Credential Manager, and GP Client
+  starts at sign-in through the `Run` key of the user. Every identity reports this Windows and its version to the gateway,
+  also one that was made on Linux, and the diagnostics leave out what only Linux
+  has. The editor does not show the reported system and its version, the VPNC
+  script and the advice about the DNS of Chrome.
+  One installer brings the app and the service. When the service is missing or too
+  old the window says to run it, and gets it or opens the page with the releases. For a
+  look at every screen without a service there is a program with false data,
+  `demo`, for developers. A release build has no console window and writes its
+  log to `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`.
+  The app can talk to a backend over a named pipe and finds it again when it
+  comes back. One that leaves right after each connection counts as missing.
+  Before it sends anything, it checks that the system or the administrators own
+  the pipe and that Windows runs what serves it as the service of GP Client. When
+  something else has that name, the window says so and what to do, and nothing is
+  sent. There is no service to install yet. A development build takes
+  `--pipe <name>` to talk to a service that an administrator runs in a console; a
+  release build does not have that option.
+  A sign-in with the default browser opens GP Client again at its end: Windows
+  gives it the `globalprotectcallback:` links while such a sign-in waits, and not
+  longer. When another program has them, such as the official GlobalProtect
+  client, it keeps them, and the window asks you to paste the link of the last
+  page.
+- **The built-in sign-in window on Windows.** It shows the page of the identity
+  provider with WebView2, which is a part of Windows 11, and does what the one on
+  Linux does: it opens only when the page needs you, always names the server,
+  remembers the session of the identity provider for the next sign-in, and refuses
+  downloads, permissions and links to other apps. Windows decides which
+  certificates are good. The page loads through the proxy of the identity or not
+  at all. WebView2 cannot log in to a SOCKS5 proxy: for an identity with one, GP
+  Client says so and advises the system browser, or another proxy when the portal
+  does not allow the browser. The window never uses the account of Windows: a
+  server or a proxy that asks for it, with NTLM or Kerberos, gets no answer. When
+  the window cannot open, the message names WebView2, and the diagnostics give its
+  version.
+- **The certificates of a smart card on Windows.** The editor and the question for
+  the PIN list what Windows has of your smart cards, so there is no module to
+  choose. Two certificates with one name show who issued them and until when they
+  are valid, and also the end of their serial number when those are the same.
+  When a certificate is not in Windows, such as that of an identity that was made
+  on Linux, GP Client asks for one and says why, and the identity keeps its own. A
+  remembered PIN that the card refused is forgotten. While the app
+  runs, no card gets a PIN that one refused, since a card locks after a few wrong
+  ones. The service signs in with the card, so the card stays in while you are
+  connected.
+- **A smaller and more readable design on Windows.** The windows, the distances
+  and the icons are three quarters of their size on Linux. Texts shrink less, so
+  the smallest ones stay readable, and the greys of the texts are lighter: each of
+  them now has the contrast that WCAG asks for. The editor, the settings and their
+  side menu are a little larger in proportion, for the texts. In the list of
+  identities a sign-in with a username and password is called "Password", which
+  fits. Nothing changes on Linux.
+- **An installer for Windows 11.** One program installs the app and the service,
+  in English or Dutch. It downloads the network adapter Wintun from its makers,
+  after you accept their licence, and takes the official zip beside it when there
+  is no internet. It warns when another program uses Wintun. An update closes the
+  app and ends a VPN connection. The app opens again at the end, always without
+  the rights of an administrator and not after a silent update, and you connect
+  again yourself. The removal leaves your identities and says where they are.
+- **GP Client updates itself on Windows.** The About tab says when there is a newer
+  release. "Update" downloads its installer, compares it with the `SHA256SUMS` of
+  the release and opens it, and that updates the app and the service. Windows asks
+  for the rights of an administrator, and nothing changes when you stop there.
+  While no release has an installer for Windows, your version counts as the newest.
+
+### Changed
+- **One message for a gateway that the tunnel engine cannot serve.** It gives
+  the reason and no longer advises the openconnect engine. The line above the
+  button now shows what the backend advises to do next
+  ([#51](https://github.com/techneut92/gp-client/issues/51)).
+- **The example in the VPNC script field** is the path of the script that comes
+  with the backend, `/usr/libexec/gpclient/vpnc-script`
+  ([#51](https://github.com/techneut92/gp-client/issues/51)).
+
 ### Removed
 - **The choice of a tunnel engine.** Which engine runs is up to the backend. An
   identity that had chosen openconnect now uses the backend's own engine, also
@@ -26,19 +105,35 @@ versions **independently** of the backend (which the GUI updates from
   engine, and the notice that advised another one is gone. The diagnostics
   still name the engine that runs
   ([#51](https://github.com/techneut92/gp-client/issues/51)).
-
-### Changed
-- **One message for a gateway that the tunnel engine cannot serve.** It gives
-  the reason and no longer advises the openconnect engine. The line above the
-  button now shows what the backend advises to do next
-  ([#51](https://github.com/techneut92/gp-client/issues/51)).
-- **The example in the VPNC script field** is the path of the script that comes
-  with the backend, `/usr/libexec/gpclient/vpnc-script`
-  ([#51](https://github.com/techneut92/gp-client/issues/51)).
+- **The switch "Remember sign-in" of an identity.** It connected with a sign-in that
+  the portal had given before, and the gateway then counted the session from that
+  first sign-in, so it ended sooner after every new connection. Without it a new
+  connection signs in again with the single sign-on session that GP Client keeps
+  while it runs: no page to fill in as long as the identity provider accepts it,
+  and a session of the full length. A gateway that asks for a code asks for it at
+  each connection. What the switch had stored, the cookies of the portal too, goes
+  out of the file with your identities the first time you unlock it. "Forget
+  sign-in" stays, for a sign-in with another account, and is now there for an
+  identity that connects straight to a gateway too.
 
 ### Fixed
 - **The pulse around the dot of the connection state is round.** It was a
   square with round corners.
+- **An edit of an identity no longer ends its single sign-on session.** Every save
+  dropped the session of the identity provider, so the next connection asked for
+  the whole sign-in again. It now goes only when the portal, the user, the method
+  or the certificate changes.
+- **The close button stays in the main window.** In Dutch and Frisian the text
+  "Disconnecting" in the header is so long that it pushed the button out. The
+  header has a word of its own now ("Verbreken", "Ferbrekke"), and any text that
+  is too long is cut there and stays clear of the name of the app.
+- **"Reconnecting" is whole in the header.** The Dutch text was cut there. The header
+  says "Herverbinden" now, and the tray, the tooltip and the title keep the longer
+  text.
+- **Clearer Dutch texts.** What happens when a certificate or PIN is not stored
+  reads as a sentence now, and the setup screen says "hoofd-PIN" everywhere.
+- **Frisian spelling.** "Ûntskoattelje" and "Út" had lost their accent in five
+  texts.
 
 ## [2.1.0] - 2026-12-24
 

@@ -3,22 +3,27 @@
 
 use std::sync::Arc;
 
-use gp_client_core::Sent;
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::protocol::{
   ConnectedInfo, DisconnectReason, Failure, FailureKind, Gateway, SignInUse, SkipReason, SkippedGateway,
   TunnelConfiguration, TunnelTransport,
 };
 use gp_client_core::session::ProxyRefusal;
-use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, IdentitySummary, Phase};
-use gp_client_core::system::{BackendGate, InstallOutcome};
-use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gp_client_core::session::snapshot::{
+  AppSnapshot, Challenge, ConnSnapshot, GatewayRow, IdentitySummary, Latency, Phase, SmartCardRef,
+};
+use gp_client_core::system::{BackendGate, InstallOutcome, Release};
+use gp_client_core::{CertInfo, Sent};
+use gpui_kit::{Entity, Modifiers, TestAppContext, TextRun, VisualTestContext, font};
 
 use super::{MainView, PinError, Secret, SetupError};
-use crate::i18n::{Locale, with_locale};
-use crate::store::headless::{Core, english, start_with};
+use crate::i18n::{self, Locale, with_locale};
+use crate::store::headless::{Core, english, real_text, start_with};
 use crate::store::{GatewayChoice, Install, MainRoute};
+use crate::theme::fonts::UI_FAMILY;
 use crate::theme::motion::{RECHECK_RESET, T_RECHECK_ROTATE};
+use crate::theme::tokens::{COMPACT, LINE_HEIGHT_TEXT};
+use crate::theme::{exact, text_px, text_size};
 use crate::views::SurfaceView;
 use crate::windows::{self, Surface};
 
@@ -106,14 +111,23 @@ fn challenge(challenge: Challenge) -> ConnSnapshot {
 
 /// Opens the main window as a window manager would, active, and draws it.
 fn open(conn: ConnSnapshot, app: AppSnapshot, cx: &mut TestAppContext) -> (Core, VisualTestContext) {
+  open_in(Locale::En, conn, app, cx)
+}
+
+/// `open` in a language. It is the one of this thread only, so the caller draws within `with_locale` too.
+fn open_in(locale: Locale, conn: ConnSnapshot, app: AppSnapshot, cx: &mut TestAppContext) -> (Core, VisualTestContext) {
   let core = start_with(conn, app, cx);
-  let vcx = show(cx);
+  let vcx = show_in(locale, cx);
   (core, vcx)
 }
 
 /// Shows the main window, re-creating it when it is not active as on Wayland, and draws it.
 fn show(cx: &mut TestAppContext) -> VisualTestContext {
-  with_locale(Locale::En, || cx.update(|cx| windows::show(Surface::Main, cx)));
+  show_in(Locale::En, cx)
+}
+
+fn show_in(locale: Locale, cx: &mut TestAppContext) -> VisualTestContext {
+  with_locale(locale, || cx.update(|cx| windows::show(Surface::Main, cx)));
   cx.run_until_parked();
   let window = cx
     .update(|cx| cx.windows())
@@ -254,6 +268,226 @@ fn a_gateway_the_engine_cannot_serve_is_noticed_once_per_connection(cx: &mut Tes
   core.conn.send_replace(ConnSnapshot { seq: 2, ..first });
   draw(&mut vcx);
   assert!(vcx.debug_bounds(NOTICE).is_some());
+}
+
+/// A certificate as Windows lists it.
+fn windows_cert(container: &str) -> CertInfo {
+  CertInfo {
+    id: container.into(),
+    name: "Alice Example".into(),
+    issuer: "Example CA".into(),
+    expiry: "2099-06-30".into(),
+    ..CertInfo::default()
+  }
+}
+
+/// The list of a question for a PIN that can be answered: without one Windows has nothing to use.
+fn usual_certs() -> Vec<CertInfo> {
+  if cfg!(windows) {
+    vec![windows_cert("one")]
+  } else {
+    Vec::new()
+  }
+}
+
+/// Every language, with the text as wide as on the screen.
+fn in_every_language(test: impl Fn(Locale, &mut TestAppContext)) {
+  for locale in Locale::ALL {
+    with_locale(locale, || test(locale, &mut real_text()));
+  }
+}
+
+/// The scales that Windows offers for a screen, up to 225 %.
+const SCALES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25];
+const NOTHING: [f32; SCALES.len()] = [0.; SCALES.len()];
+
+/// What the main window has to scroll for at each of [`SCALES`]. Every length is rounded to the pixels of
+/// the screen, so the sum differs a little between them.
+fn hidden(vcx: &mut VisualTestContext) -> [f32; SCALES.len()] {
+  SCALES.map(|scale| {
+    vcx.simulate_scale_factor_change(scale);
+    draw(vcx);
+    let view = view(vcx);
+    f32::from(view.read_with(vcx, |view, _| view.scroll.max_offset().y))
+  })
+}
+
+/// With an update to install.
+fn update() -> AppSnapshot {
+  let mut app = unlocked();
+  app.updates.app = Some(Ok(Release {
+    version: "99.0.0".into(),
+    url: String::new(),
+  }));
+  app
+}
+
+/// Beside all the buttons that the header can have, in the design of this system.
+#[test]
+fn no_state_is_cut_in_the_header() {
+  let ended = ConnSnapshot {
+    ended: Some(DisconnectReason::Dropped {
+      retries: 1,
+      failure: None,
+    }),
+    ..ConnSnapshot::default()
+  };
+  let phases = [
+    Phase::Authenticating,
+    Phase::Connected,
+    Phase::Disconnecting { cancelling: false },
+    Phase::Reconnecting {
+      retry: 1,
+      gives_up_at: 0,
+    },
+  ];
+  let states = phases.map(|phase| ConnSnapshot { phase, ..connected() });
+  let states: Vec<_> = states.into_iter().chain([ConnSnapshot::default(), ended]).collect();
+  in_every_language(|locale, cx| {
+    let (core, mut vcx) = open_in(locale, ConnSnapshot::default(), update(), cx);
+    for conn in &states {
+      core.conn.send_replace(conn.clone());
+      let word = i18n::status_short(conn);
+      for scale in SCALES {
+        vcx.simulate_scale_factor_change(scale);
+        draw(&mut vcx);
+        let place = vcx.debug_bounds("status-text").expect("the state");
+        let needs = vcx.update(|window, _| {
+          let run = TextRun {
+            font: font(UI_FAMILY),
+            ..window.text_style().to_run(word.len())
+          };
+          let shaped = window
+            .text_system()
+            .shape_line(word.into(), text_px(11.5), &[run], None);
+          shaped.width()
+        });
+        // A length is drawn in whole pixels of the screen.
+        assert!(
+          place.size.width + exact(1. / scale) >= needs,
+          "{locale:?} {word} at {scale}: {place:?} for {needs:?}"
+        );
+      }
+    }
+  });
+}
+
+#[test]
+fn the_notice_and_the_update_banner_leave_the_connection_in_a_window_of_full_height() {
+  in_every_language(|locale, cx| {
+    let (_core, mut vcx) = open_in(locale, skipped(Some("no common TLS version")), update(), cx);
+    assert_eq!(hidden(&mut vcx), NOTHING, "{locale:?}: nothing to scroll to");
+  });
+}
+
+/// The fullest screens before a connection: a card that is not there, a script that is not allowed, an update.
+#[test]
+fn a_full_identity_fits_in_a_window_of_full_height() {
+  let mut card = unlocked();
+  card.identities[0].auth_method = AuthMethod::SmartCard;
+  card.identities[0].smart_card = Some(SmartCardRef {
+    module_path: String::new(),
+    cert_id: "03".into(),
+    cert_manufacturer: String::new(),
+  });
+  let mut script = unlocked();
+  script.identities[0].vpnc_script_rejected = true;
+  for (case, app) in [("card", &card), ("script", &script), ("update", &update())] {
+    in_every_language(|locale, cx| {
+      let (_core, mut vcx) = open_in(locale, ConnSnapshot::default(), app.clone(), cx);
+      view(&mut vcx).update(&mut vcx, |view, cx| {
+        if let Some(chips) = view.local.chips.as_mut() {
+          chips.found = Some(None);
+        }
+        cx.notify();
+      });
+      assert_eq!(hidden(&mut vcx), NOTHING, "{case} {locale:?}: nothing to scroll to");
+    });
+  }
+}
+
+/// The line below a card's title is cut after its first line in the full design and after its second in the
+/// compact one. The texts of the catalog fit in that, and the card in the window.
+#[test]
+fn the_explanation_on_a_card_fits_in_the_two_lines_of_the_compact_design() {
+  if !COMPACT {
+    return;
+  }
+  let identity = "Main office, smart card";
+  let gateways = ["ams", "fra", "lon", "nyc", "sin"].map(|name| GatewayRow {
+    gateway: Gateway {
+      name: name.into(),
+      address: format!("{name}.example.com"),
+    },
+    latency: Latency::Pending,
+  });
+  let pin = Challenge::Pin {
+    card: "YubiKey 5".into(),
+    module: String::new(),
+    certs: usual_certs(),
+    preselect: None,
+    missing: false,
+  };
+  let gateway = Challenge::Gateway {
+    prompt_id: 1,
+    preferred: String::new(),
+    gateways: gateways.to_vec(),
+  };
+  for card in [&pin, &gateway] {
+    in_every_language(|locale, cx| {
+      let conn = ConnSnapshot {
+        identity: Some(identity.into()),
+        ..challenge(card.clone())
+      };
+      let (_core, mut vcx) = open_in(locale, conn, unlocked(), cx);
+      let size = vcx
+        .debug_bounds("chal-sub")
+        .expect("the card says what it is about")
+        .size;
+      let text = match card {
+        Challenge::Pin { card, .. } => i18n::pin_prompt_device(card),
+        _ => i18n::gw_sub(identity),
+      };
+      let lines = vcx.update(|window, _| {
+        let run = TextRun {
+          font: font(UI_FAMILY),
+          ..window.text_style().to_run(text.len())
+        };
+        let shaped = window
+          .text_system()
+          .shape_text(text.into(), text_px(11.5), &[run], Some(size.width), None);
+        shaped.expect("the text is shaped")[0].wrap_boundaries().len() + 1
+      });
+      let drawn = f32::from(size.height) / (text_size(11.5) * LINE_HEIGHT_TEXT);
+      assert!(lines <= 2, "{locale:?}: {lines} lines");
+      assert_eq!(drawn.round(), lines as f32, "{locale:?}: every line is drawn");
+      assert_eq!(hidden(&mut vcx), NOTHING, "{locale:?}: nothing to scroll to");
+    });
+  }
+}
+
+/// A list that is cut goes on visibly: not between two rows, where it looks complete.
+#[test]
+fn the_fourth_gateway_shows_that_the_list_goes_on() {
+  let gateways = ["ams", "fra", "lon"].map(|name| GatewayRow {
+    gateway: Gateway {
+      name: name.into(),
+      address: format!("{name}.example.com"),
+    },
+    latency: Latency::Pending,
+  });
+  let conn = challenge(Challenge::Gateway {
+    prompt_id: 1,
+    preferred: String::new(),
+    gateways: gateways.to_vec(),
+  });
+  let (_core, mut vcx) = open(conn, unlocked(), &mut real_text());
+  let list = vcx.debug_bounds("gateway-list").expect("the list");
+  let fourth = vcx
+    .debug_bounds("gateway-lon.example.com")
+    .expect("automatic and three gateways");
+  let shown = (list.bottom() - fourth.top()) / fourth.size.height;
+  assert!(shown > 0.4, "{shown} of the fourth row");
 }
 
 /// For a gateway the engine cannot serve the hero gives the reason, and the footer what to do about it.
@@ -434,8 +668,9 @@ fn the_pin_card_asks_for_a_pin_before_it_answers(cx: &mut TestAppContext) {
   let pin = challenge(Challenge::Pin {
     card: "piv_II".into(),
     module: "/usr/lib64/opensc-pkcs11.so".into(),
-    certs: Vec::new(),
+    certs: usual_certs(),
     preselect: None,
+    missing: false,
   });
   let (mut core, mut vcx) = open(pin, unlocked(), cx);
   sent(&mut core.sent);
@@ -448,6 +683,64 @@ fn the_pin_card_asks_for_a_pin_before_it_answers(cx: &mut TestAppContext) {
   let error = view(&mut vcx).read_with(&vcx, |view, _| view.local.pin_error);
   assert_eq!(error, None, "typing cleared the error");
   assert_eq!(text(&mut vcx, Secret::Pin), (String::new(), String::new()));
+}
+
+#[cfg(windows)]
+#[gpui_kit::test]
+fn a_pin_waits_for_a_certificate_that_windows_lists(cx: &mut TestAppContext) {
+  let none = challenge(Challenge::Pin {
+    card: String::new(),
+    module: String::new(),
+    certs: Vec::new(),
+    preselect: None,
+    missing: true,
+  });
+  let (mut core, mut vcx) = open(none, unlocked(), cx);
+  sent(&mut core.sent);
+  type_and_enter(&mut vcx, "pin-field", "123456");
+  let error = view(&mut vcx).read_with(&vcx, |view, _| view.local.pin_error);
+  assert_eq!(error, Some(PinError::PickCert));
+  assert!(sent(&mut core.sent).is_empty(), "there is nothing to sign with");
+}
+
+/// Both lines say why the question is there, in place of the usual one, so they have to fit where that does.
+#[cfg(windows)]
+#[test]
+fn a_question_about_a_certificate_fits_in_every_language() {
+  for (certs, text) in [
+    (vec![], i18n::pin_no_certs_windows as fn() -> &'static str),
+    (vec![windows_cert("one")], i18n::manager_cert_missing_windows),
+  ] {
+    in_every_language(|locale, cx| {
+      let conn = challenge(Challenge::Pin {
+        card: String::new(),
+        module: String::new(),
+        certs: certs.clone(),
+        preselect: None,
+        missing: true,
+      });
+      let (_core, mut vcx) = open_in(locale, conn, unlocked(), cx);
+      let size = vcx.debug_bounds("chal-sub").expect("the card says why").size;
+      let text = text();
+      let lines = vcx.update(|window, _| {
+        let run = TextRun {
+          font: font(UI_FAMILY),
+          ..window.text_style().to_run(text.len())
+        };
+        let shaped = window
+          .text_system()
+          .shape_text(text.into(), text_px(11.5), &[run], Some(size.width), None);
+        shaped.expect("the text is shaped")[0].wrap_boundaries().len() + 1
+      });
+      let drawn = f32::from(size.height) / (text_size(11.5) * LINE_HEIGHT_TEXT);
+      assert_eq!(
+        drawn.round(),
+        lines as f32,
+        "{locale:?}: every line of {text:?} is drawn"
+      );
+      assert_eq!(hidden(&mut vcx), NOTHING, "{locale:?}: nothing to scroll to");
+    });
+  }
 }
 
 #[gpui_kit::test]
@@ -532,7 +825,49 @@ fn re_check_asks_core_for_the_gate(cx: &mut TestAppContext) {
   assert_eq!(backend(&mut vcx), (false, None), "and rests");
 }
 
+/// One installer brings the app and the service, so the screens say to run it, and lead to it: the app gets it itself
+/// when there is a newer release, or opens the page with the releases.
+#[cfg(windows)]
 #[gpui_kit::test]
+fn the_backend_screens_offer_nothing_but_the_installer(cx: &mut TestAppContext) {
+  let (core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
+  assert!(!core.app.borrow().system.install_options.is_empty());
+  for (gate, newer, button) in [
+    (BackendGate::Missing, false, Some("button-get-installer")),
+    (BackendGate::Missing, true, Some("button-update-app")),
+    (BackendGate::TooOld, false, Some("button-get-installer")),
+    (BackendGate::TooOld, true, Some("button-update-app")),
+    (BackendGate::TooNew, false, Some("button-update-app")),
+    (BackendGate::TooNew, true, Some("button-update-app")),
+    (BackendGate::Untrusted, true, None),
+  ] {
+    core.app.send_modify(|app| {
+      app.system.gate = Some(gate);
+      app.updates.app = newer.then(|| {
+        Ok(Release {
+          version: "99.0.0".into(),
+          url: String::new(),
+        })
+      });
+    });
+    draw(&mut vcx);
+    assert!(vcx.debug_bounds("button-recheck").is_some(), "{gate:?}");
+    for id in [
+      "dropdown-system-type",
+      "button-install",
+      "button-copy-all",
+      "button-update-copy",
+    ] {
+      assert!(vcx.debug_bounds(id).is_none(), "{gate:?} {id}");
+    }
+    for id in ["button-get-installer", "button-update-app"] {
+      assert_eq!(vcx.debug_bounds(id).is_some(), button == Some(id), "{gate:?} {id}");
+    }
+  }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "the installer of Windows brings the service")]
 fn an_install_keeps_running_and_shows_its_outcome_in_a_new_window(cx: &mut TestAppContext) {
   let mut app = unlocked();
   app.system.gate = Some(BackendGate::Missing);

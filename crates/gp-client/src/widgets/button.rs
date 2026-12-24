@@ -10,13 +10,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   Animation, AnimationExt as _, AnyElement, App, Background, BoxShadow, ClipboardItem, ElementId, FontWeight,
   InteractiveElement, IntoElement, ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled,
-  Task, Window, div, px,
+  Task, Window, div,
 };
 
 use super::icons::{self, Icon};
 use super::{Handler, Mark as _, focus_handle, focus_ring, keyboard_focused, tooltip};
 use crate::theme::tokens::*;
-use crate::theme::{control_line_height, gradient, motion, shadow};
+use crate::theme::{control_line_height, gradient, motion, px, shadow, text_px};
 
 /// The 1.6.1 class a button draws as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,6 +336,9 @@ impl RenderOnce for Button {
     let focus = focus_handle(&self.id, window, cx);
     let ring = !inactive && keyboard_focused(&focus, window);
     let border = if look.border.is_some() { 1.0 } else { 0.0 };
+    // The compact design gives a field more than its share of the height, for its text. The button beside
+    // it takes the height of their row.
+    let stretches = COMPACT && matches!(self.kind, Kind::Soft | Kind::Icon | Kind::Detect);
     let selector = format!("button-{}", self.id);
     let text = look.text;
 
@@ -364,13 +367,14 @@ impl RenderOnce for Button {
       .px(px(look.pad_x))
       .py(px(look.pad_y))
       .rounded(px(look.radius))
-      .text_size(px(look.size))
+      .text_size(text_px(look.size))
       .line_height(control_line_height(look.size))
       .font_weight(look.weight)
       .text_color(text)
       .when(look.full, |this| this.w_full())
       .when_some(look.width, |this, w| this.w(px(w)))
-      .when_some(look.height, |this, h| this.h(px(h)))
+      .when_some(look.height.filter(|_| !stretches), |this, h| this.h(px(h)))
+      .when_some(look.height.filter(|_| stretches), |this, h| this.min_h(px(h)))
       .when_some(look.bg, |this, bg| this.bg(bg))
       .when_some(look.border, |this, border| this.border_1().border_color(border))
       .when(!look.shadow.is_empty(), |this| this.shadow(look.shadow))
@@ -409,7 +413,8 @@ fn busy_dots(id: &ElementId, color: Rgba, cx: &App) -> impl IntoElement + use<> 
     .flex()
     .items_center()
     .gap(px(5.))
-    .h(px(17.))
+    // The line of the label they stand for.
+    .h(control_line_height(14.5))
     .children((0..3).map(|i| {
       let dot = div().size(px(5.)).rounded_full().bg(color);
       if looping {

@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 use gp_client_core::APP_ID;
 use gpui_kit::{
   AnyWindowHandle, App, Bounds, Global, Size, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-  WindowId, WindowKind, WindowOptions, px, size,
+  WindowId, WindowKind, WindowOptions, size,
 };
 use image::{ImageFormat, RgbaImage};
 
 use crate::store::{self, EditorState, SettingsTab};
+use crate::theme::px;
 use crate::theme::tokens::{EDITOR_SIZE, MAIN_SIZE, SETTINGS_SIZE};
 use crate::views::SurfaceView;
 use crate::{i18n, platform};
@@ -54,7 +55,11 @@ static ICON: LazyLock<Arc<RgbaImage>> = LazyLock::new(|| {
   Arc::new(icon.into_rgba8())
 });
 
+/// `bounds` is smaller than the surface on a screen that is too low for it.
 pub(crate) fn options(surface: Surface, bounds: Bounds<gpui_kit::Pixels>) -> WindowOptions {
+  // Windows keeps a window at its smallest size even where that is larger than the screen, and then the
+  // button at the bottom is out of sight.
+  let smallest = if cfg!(windows) { bounds.size } else { surface.size() };
   WindowOptions {
     window_bounds: Some(WindowBounds::Windowed(bounds)),
     titlebar: None,
@@ -64,7 +69,7 @@ pub(crate) fn options(surface: Surface, bounds: Bounds<gpui_kit::Pixels>) -> Win
     is_resizable: false,
     window_background: WindowBackgroundAppearance::Opaque,
     app_id: Some(APP_ID.to_owned()),
-    window_min_size: Some(surface.size()),
+    window_min_size: Some(smallest),
     window_decorations: Some(WindowDecorations::Client),
     inactive_frame_interval: None,
     icon: Some(ICON.clone()),
@@ -122,7 +127,7 @@ pub(crate) fn show(surface: Surface, cx: &mut App) {
   if let Some(Shown { handle, arriving }) = cx.global::<Windows>().0.get(&surface).copied() {
     let Some(handle) = handle else { return };
     let kept = handle.update(cx, |_, window, _| {
-      if arriving || window.is_window_active() || platform::x11_activate(window) {
+      if arriving || window.is_window_active() || platform::activate(window) {
         return true;
       }
       window.remove_window();
@@ -133,10 +138,12 @@ pub(crate) fn show(surface: Surface, cx: &mut App) {
     }
     cx.global_mut::<Windows>().0.remove(&surface);
   }
-  let bounds = Bounds::centered(None, surface.size(), cx);
-  let opened = gpui_kit::open_window(options(surface, bounds), cx, move |window, cx| {
+  let options = options(surface, Bounds::centered(None, surface.size(), cx));
+  #[cfg(feature = "demo")]
+  let options = crate::views::pinned::unseen(options);
+  let opened = gpui_kit::open_window(options, cx, move |window, cx| {
     window.set_window_title(surface.title());
-    platform::x11_hints(window, surface == Surface::Main);
+    platform::prepare(window, surface == Surface::Main);
     window.on_window_should_close(cx, move |_, cx| {
       closing(surface, cx);
       true
@@ -304,20 +311,26 @@ mod tests {
   use gpui_kit::point;
 
   use super::*;
+  use crate::theme::exact;
+  use crate::theme::tokens::COMPACT;
 
   #[test]
   fn options_follow_1_8_with_the_app_icon() {
-    for (surface, w, h) in [
-      (Surface::Main, 460., 822.),
-      (Surface::Editor, 690., 740.),
-      (Surface::Settings, 640., 720.),
-    ] {
+    let sizes = if COMPACT {
+      [(345., 616.5), (534., 600.), (498., 600.)]
+    } else {
+      [(460., 822.), (690., 740.), (640., 720.)]
+    };
+    for (surface, (w, h)) in [Surface::Main, Surface::Editor, Surface::Settings]
+      .into_iter()
+      .zip(sizes)
+    {
       let bounds = Bounds {
         origin: point(px(10.), px(20.)),
         size: surface.size(),
       };
       let o = options(surface, bounds);
-      assert_eq!(o.window_min_size, Some(size(px(w), px(h))), "{surface:?}");
+      assert_eq!(o.window_min_size, Some(size(exact(w), exact(h))), "{surface:?}");
       assert_eq!(o.window_bounds, Some(WindowBounds::Windowed(bounds)));
       assert!(o.titlebar.is_none());
       assert_eq!(o.window_decorations, Some(WindowDecorations::Client));
@@ -328,6 +341,15 @@ mod tests {
       assert_eq!(o.inactive_frame_interval, None);
       assert_eq!(o.icon.as_deref().map(RgbaImage::dimensions), Some((128, 128)));
     }
+    let low = Bounds {
+      origin: point(px(0.), px(0.)),
+      size: size(px(460.), px(752.)),
+    };
+    let smallest = options(Surface::Main, low).window_min_size;
+    assert_eq!(
+      smallest.map(|size| size.height),
+      Some(px(if cfg!(windows) { 752. } else { 822. }))
+    );
   }
 
   #[test]

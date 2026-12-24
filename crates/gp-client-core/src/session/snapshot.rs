@@ -73,7 +73,6 @@ pub enum Step {
   ContactingService,
   CheckingPortal,
   SigningIn,
-  UsingSavedSignIn,
   GettingGateways,
   SigningInToGateway,
   TryingGateway { name: String, index: u32, total: u32 },
@@ -87,6 +86,8 @@ pub enum Challenge {
     module: String,
     certs: Vec<CertInfo>,
     preselect: Option<String>,
+    /// The certificate of the identity is not in the list, and that is why this is asked. Only on Windows.
+    missing: bool,
   },
   Mfa {
     prompt_id: u64,
@@ -135,8 +136,13 @@ pub enum GatewaySignInPrompt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandlerStatus {
   Registered,
-  Override { file: PathBuf, line: u32 },
+  Override {
+    file: PathBuf,
+    line: u32,
+  },
   LxqtToolMissing,
+  /// Another program has the links, and keeps them: only on Windows.
+  OtherProgram,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

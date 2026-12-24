@@ -45,11 +45,15 @@ pub enum ChallengeAnswer {
   Cancel,
 }
 
-/// Why nothing was sent for an identity with a proxy: it never connects past the proxy.
+/// Why an identity with a proxy goes no further: it never connects past the proxy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyRefusal {
   /// The backend does not list the feature `proxy`: it would drop the proxy and connect without it.
   Backend,
+  /// The proxy is SOCKS5 with a login, which the sign-in window of Windows cannot give.
+  SignInWindow,
+  /// The same, at a portal that does not allow the browser either.
+  SignInWindowOnly,
   /// The stored proxy cannot be used.
   Stored(ProxyError),
 }
@@ -58,6 +62,7 @@ impl fmt::Display for ProxyRefusal {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Backend => f.write_str("the backend does not support a proxy"),
+      Self::SignInWindow | Self::SignInWindowOnly => f.write_str("the sign-in window cannot log in to a SOCKS5 proxy"),
       Self::Stored(error) => error.fmt(f),
     }
   }
@@ -92,7 +97,7 @@ pub enum Notice {
   },
   /// How an attempt ended; never `User` or `Idle`.
   Ended(DisconnectReason),
-  /// The attempt ended before its first call.
+  /// The attempt ended before it connected.
   ProxyRefused(ProxyRefusal),
   /// The lifetime warning fell due and no automatic extension runs; `message` is the gateway's warning,
   /// empty for none. Unix seconds in `expires_at`.
@@ -136,6 +141,7 @@ pub(crate) enum SessionCommand {
   },
   /// A `globalprotectcallback:` URL forwarded by another instance. `reply` is `false` when no sign-in
   /// waits for it or its data is invalid (2.8 step 5, R14); the sender then gets 1.
+  #[cfg_attr(windows, allow(dead_code, reason = "nothing on Windows calls it yet"))]
   Callback {
     url: String,
     reply: oneshot::Sender<bool>,
