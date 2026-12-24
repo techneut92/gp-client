@@ -282,7 +282,7 @@ fn a_pin_that_the_card_refuses_after_a_cancel_goes_to_it_once() {
         let (detected, asked) = tokio::join!(detect(&s, &draft), async {
           let mut conn = s.core.conn();
           let end = conn.wait_for(|c| c.seq == attempt && (asks(c) || c.phase == Phase::Idle));
-          asks(&*tokio::time::timeout(harness::WAIT, end).await.unwrap().unwrap())
+          asks(&tokio::time::timeout(harness::WAIT, end).await.unwrap().unwrap())
         });
         assert_eq!(detected, kind, "Detect gives the PIN to no card");
         assert!(asked, "{pin}: the next connection asks");

@@ -42,13 +42,11 @@ pub fn refuses_pin(failure: &FailureKind) -> bool {
 impl CardPins {
   /// How a card refused `pin` before. Then it goes to no card.
   pub fn refused(&self, pin: &Secret) -> Option<&FailureKind> {
-    let kinds = || {
-      let refused = self.refused.iter().filter(|((_, refused), _)| refused == pin);
-      refused.map(|(_, kind)| kind)
-    };
-    kinds()
-      .find(|kind| **kind == FailureKind::PinIncorrect)
-      .or_else(|| kinds().last())
+    let refused = self.refused.iter().filter(|((_, refused), _)| refused == pin);
+    // The last one, unless a card called it incorrect.
+    refused
+      .map(|(_, kind)| kind)
+      .max_by_key(|kind| **kind == FailureKind::PinIncorrect)
   }
 
   /// Whether the card of this certificate refused the PIN.
@@ -156,7 +154,7 @@ mod tests {
   fn a_look_lasts_until_it_is_dropped() {
     let (pin, other) = (Secret::new("111111"), Secret::new("222222"));
     let mut pins = CardPins::default();
-    let look = pins.look(&pin).ok().expect("a look");
+    let look = pins.look(&pin).expect("a look");
     let over = pins.looking(&pin).expect("it goes on");
     assert!(!over.is_cancelled() && pins.looking(&other).is_none());
     pins.refuse(&("one".into(), pin.clone()), &FailureKind::PinLocked);
