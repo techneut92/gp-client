@@ -25,7 +25,7 @@ use crate::protocol::{
   AuthCredential, AuthPrompt, ClientCertificate, ConnectAuthRequest, DisconnectReason, Failure, FailureKind, FileField,
   Gateway, ProbeReply, ProbeRequest, PromptAnswer, Secret, SecretBytes, SsoMode, Target,
 };
-use crate::runtime::{CoreState, SessionCookies, lock};
+use crate::runtime::{CoreState, CurrentName, SessionCookies, lock};
 use crate::sso::browser::{self, Loopback, Page};
 use crate::sso::handler::{self, HandlerEnv};
 use crate::sso::helper::{self, Ended, OneHelper};
@@ -116,6 +116,7 @@ pub(super) struct JobCtx {
   pub cancel: CancellationToken,
   pub one_helper: Arc<OneHelper>,
   pub cookies: SessionCookies,
+  pub name: CurrentName,
 }
 
 enum Run {
@@ -371,7 +372,7 @@ impl JobCtx {
             }
             if identity.ask_cert || missing(&certs) {
               let last = last_cert(&uri, &certs);
-              write_back(&self.core, identity, move |stored| {
+              write_back(&self.core, &self.name, identity, move |stored| {
                 let changed = stored.last_cert.as_ref() != Some(&last);
                 stored.last_cert = Some(last);
                 changed
@@ -495,7 +496,7 @@ impl JobCtx {
     if origins.is_empty() {
       return;
     }
-    write_back(&self.core, identity, move |stored| {
+    write_back(&self.core, &self.name, identity, move |stored| {
       let before = stored.sso_origins.clone();
       stored.record_sso_origins(&origins);
       stored.sso_origins != before
@@ -601,7 +602,7 @@ impl JobCtx {
     }
     identity.sso_forget_pending = false;
     identity.sso_origins.clear();
-    write_back(&self.core, identity, |stored| {
+    write_back(&self.core, &self.name, identity, |stored| {
       let changed = stored.sso_forget_pending || !stored.sso_origins.is_empty();
       stored.sso_forget_pending = false;
       stored.sso_origins.clear();
@@ -888,16 +889,18 @@ fn last_cert(uri: &str, certs: &[CertInfo]) -> LastCert {
   )
 }
 
-/// A write-back to the stored identity (design 1.7): skipped when it is gone, or when its portal or
-/// username changed since the attempt copied it.
+/// A write-back to the stored identity (design 1.7), also under a new name: skipped when it is gone, or when its
+/// portal or username changed since the attempt copied it.
 pub(super) async fn write_back(
   core: &Arc<CoreState>,
+  name: &CurrentName,
   copy: &Identity,
   change: impl FnOnce(&mut Identity) -> bool + Send + 'static,
 ) {
-  let (name, portal, username) = (copy.name.clone(), copy.portal.clone(), copy.username.clone());
+  let (name, portal, username) = (Arc::clone(name), copy.portal.clone(), copy.username.clone());
   let written = core
     .vault_op(move |vault, _| {
+      let name = lock(&name).clone();
       vault.modify(&name, |stored| {
         stored.portal == portal && stored.username == username && change(stored)
       })

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use anyhow::Context as _;
 use gp_sso::contract::SessionCookie;
@@ -164,6 +164,9 @@ impl Env {
 /// has another sign-in by then.
 pub(crate) type SessionCookies = Arc<Mutex<Vec<SessionCookie>>>;
 
+/// The name that the identity of an attempt has now, for what the attempt writes back to it.
+pub(crate) type CurrentName = Arc<Mutex<String>>;
+
 pub(crate) struct CoreState {
   #[allow(dead_code, reason = "read by the session actor")]
   pub options: CoreOptions,
@@ -180,6 +183,8 @@ pub(crate) struct CoreState {
   /// Per identity, kept while the app runs and never written to disk: the sign-in helper ends after each sign-in, and
   /// its cookie file only keeps cookies with an expiry date.
   session_cookies: Mutex<HashMap<String, SessionCookies>>,
+  /// Those that an attempt still holds; a rename changes them.
+  current_names: Mutex<Vec<Weak<Mutex<String>>>>,
   card_pins: Mutex<CardPins>,
 }
 
@@ -357,6 +362,27 @@ impl CoreState {
   pub(crate) async fn identity(&self, name: &str) -> Result<Identity, VaultError> {
     self.vault.lock().await.identity(name)
   }
+
+  /// The identity of an attempt, and its name from now on.
+  pub(crate) async fn identity_to_connect(&self, name: &str) -> Result<(Identity, CurrentName), VaultError> {
+    // Held to the end: a rename takes the vault too, so the name misses none.
+    let vault = self.vault.lock().await;
+    let identity = vault.identity(name)?;
+    let current = CurrentName::new(Mutex::new(name.to_owned()));
+    let mut names = lock(&self.current_names);
+    names.retain(|name| name.strong_count() > 0);
+    names.push(Arc::downgrade(&current));
+    Ok((identity, current))
+  }
+
+  fn rename_current(&self, before: &str, after: &str) {
+    for name in lock(&self.current_names).iter().filter_map(Weak::upgrade) {
+      let mut name = lock(&name);
+      if *name == before {
+        after.clone_into(&mut name);
+      }
+    }
+  }
 }
 
 pub(crate) struct Started {
@@ -398,6 +424,7 @@ pub(crate) fn build(options: CoreOptions, env: Env, runtime: &tokio::runtime::Ha
     config: Mutex::new(config),
     allowed_vpnc_scripts: Mutex::new(None),
     session_cookies: Mutex::default(),
+    current_names: Mutex::default(),
     card_pins: Mutex::default(),
   });
 
@@ -579,6 +606,7 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
               .identity(before)
               .is_ok_and(|before| before.signs_in_like(&identity));
             vault.save_identity(previous_name.as_deref(), *identity)?;
+            state.rename_current(before, &name);
             if same {
               state.rename_session_cookies(before, name.clone());
             } else {

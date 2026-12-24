@@ -2095,8 +2095,8 @@ fn an_edit_keeps_the_session_cookies_while_the_sign_in_stays_the_same() {
   );
 }
 
-/// The identity is edited while its sign-in window is open. What the sign-in brings stays with an identity that signs in
-/// as before, also under a new name, and with no other.
+/// The identity is edited while its sign-in window is open. What the sign-in brings, the session and the origins that
+/// "Forget sign-in" needs, stays with an identity that signs in as before, also under a new name, and with no other.
 #[test]
 fn an_edit_during_a_sign_in_keeps_its_cookies_only_for_the_same_sign_in() {
   let script = [1_500, 1_500, 1_500, 0].map(signed_in_after).join("\n") + "\n";
@@ -2149,9 +2149,13 @@ fn an_edit_during_a_sign_in_keeps_its_cookies_only_for_the_same_sign_in() {
           starts.count() > launch
         })
         .await;
+        let after = edited.name.clone();
         s.core.save_identity(Some(name.into()), edited).await.unwrap().unwrap();
         assert_eq!(s.conn.borrow().step, Some(Step::SigningIn), "the window is still open");
         s.connected().await;
+        let stored = s.core.identity(&after).await.unwrap().unwrap();
+        let origins: &[&str] = if launch == 0 { &[] } else { &["https://idp.example.com"] };
+        assert_eq!(stored.sso_origins, origins, "launch {launch}");
         s.disconnect_and_wait().await;
       }
       s.core.connect("Renamed");

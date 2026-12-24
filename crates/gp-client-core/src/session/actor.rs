@@ -22,7 +22,7 @@ use crate::protocol::{
   AuthCredential, AuthPrompt, AuthPromptKind, ClientCertificate, ConnectedInfo, DisconnectReason, Extension, Failure,
   FailureKind, Gateway, ProbeReply, PromptAnswer, Secret, ServiceState, TunnelStatistics, VpnState,
 };
-use crate::runtime::{CoreState, SessionCookies};
+use crate::runtime::{CoreState, CurrentName, SessionCookies};
 use crate::sso::helper::OneHelper;
 use crate::sso::{Prompt, Tries};
 use crate::system::BackendGate;
@@ -76,6 +76,7 @@ struct Attempt {
   /// The copy taken at connect; `None` for an attempt found running at the backend.
   identity: Option<Identity>,
   cookies: SessionCookies,
+  name: CurrentName,
   /// The backend's attempt id, once `ConnectAuth` answered.
   id: Option<u64>,
   /// The backend's unique name then.
@@ -99,6 +100,7 @@ impl Attempt {
     Self {
       identity,
       cookies: SessionCookies::default(),
+      name: CurrentName::default(),
       id: None,
       owner: String::new(),
       state: None,
@@ -607,7 +609,7 @@ impl Actor {
     }
     // Before the identity: an edit in between costs a sign-in then, and gives no session to another user.
     let cookies = self.core.session_cookies(&name);
-    let identity = self.core.identity(&name).await;
+    let identity = self.core.identity_to_connect(&name).await;
     self.seq += 1;
     self.identity_name = Some(name);
     self.ended = None;
@@ -619,9 +621,10 @@ impl Actor {
       (_, gate, _) => Err(internal(format!("backend not usable: {gate:?}"))),
     };
     match refused {
-      Ok(identity) => {
+      Ok((identity, name)) => {
         self.attempt = Some(Attempt {
           cookies,
+          name,
           ..Attempt::new(Some(identity.clone()))
         });
         self.start_prepare(identity);
@@ -637,7 +640,8 @@ impl Actor {
   /// One job at a time: a new one stops the one before (2.1).
   fn spawn_job(&mut self, kind: JobKind) -> Option<JobCtx> {
     let backend = self.backend.clone()?;
-    let cookies = Arc::clone(&self.attempt.as_ref()?.cookies);
+    let attempt = self.attempt.as_ref()?;
+    let (cookies, name) = (Arc::clone(&attempt.cookies), Arc::clone(&attempt.name));
     self.discard_job();
     self.generation += 1;
     let (inputs, inputs_rx) = mpsc::unbounded_channel();
@@ -657,6 +661,7 @@ impl Actor {
       cancel,
       one_helper: Arc::clone(&self.one_helper),
       cookies,
+      name,
     })
   }
 
@@ -1056,8 +1061,13 @@ impl Actor {
   }
 
   async fn write_back(&self, change: impl FnOnce(&mut Identity) -> bool + Send + 'static) {
-    if let Some(identity) = self.attempt.as_ref().and_then(|a| a.identity.as_ref()) {
-      write_back(&self.core, identity, change).await;
+    if let Some(Attempt {
+      identity: Some(identity),
+      name,
+      ..
+    }) = &self.attempt
+    {
+      write_back(&self.core, name, identity, change).await;
     }
   }
 
