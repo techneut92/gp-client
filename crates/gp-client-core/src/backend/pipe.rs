@@ -186,7 +186,7 @@ impl Backend {
     let (looks, asked) = mpsc::unbounded_channel();
     let subscriber = Subscriber::default();
     let supervisor = Supervisor {
-      path: single_instance::path(name),
+      name: name.to_owned(),
       trust,
       link: link.clone(),
       subscriber: subscriber.clone(),
@@ -398,7 +398,8 @@ enum Failed {
 
 /// Lives as long as a [`Backend`] does, and is the only writer of the link.
 struct Supervisor {
-  path: String,
+  /// Of the pipe, and of the service that has to serve it.
+  name: String,
   trust: Trust,
   link: watch::Sender<Link>,
   subscriber: Subscriber,
@@ -501,14 +502,14 @@ impl Supervisor {
   async fn look(&self) -> Result<(NamedPipeClient, HelloReply), Failed> {
     let mut pipe = ClientOptions::new()
       .security_qos_flags(SECURITY_IDENTIFICATION)
-      .open(&self.path)
+      .open(single_instance::path(&self.name))
       .map_err(|e| match &self.refused {
         // The service lets in everyone who signed in at this machine.
         _ if single_instance::is(&e, ERROR_ACCESS_DENIED) => Failed::Untrusted("it does not let us in".to_owned()),
         Some(reason) if single_instance::is(&e, ERROR_PIPE_BUSY) => Failed::Untrusted(reason.clone()),
         _ => Failed::Absent(e),
       })?;
-    check(self.trust, SERVICE, &pipe).map_err(Failed::Untrusted)?;
+    check(self.trust, &self.name, &pipe).map_err(Failed::Untrusted)?;
     let hello = tokio::time::timeout(HELLO_LIMIT, hello(&mut pipe))
       .await
       .unwrap_or_else(|_| Err(ErrorKind::TimedOut.into()))
