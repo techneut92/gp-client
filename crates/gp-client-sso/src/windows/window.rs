@@ -859,7 +859,7 @@ impl Flow {
   }
 
   /// The proxy asks for credentials: it gets the login of the request, or the load fails. The request of a server is
-  /// left to the user.
+  /// left to the user, when it is one for a password.
   fn authenticates(self: &Rc<Self>, args: &ICoreWebView2BasicAuthenticationRequestedEventArgs) -> Result<()> {
     if !self.page_runs() {
       note!("a request for credentials after the sign-in stopped was refused");
@@ -867,6 +867,10 @@ impl Flow {
     }
     let target = com!(text(|out| args.Uri(out)));
     let Some(proxy) = self.proxy.as_ref().filter(|proxy| proxy.is_at(&target)) else {
+      if !web::wants_a_password(&com!(text(|out| args.Challenge(out)))) {
+        note!("the server asks for the account of Windows, which it does not get");
+        return com!(args.SetCancel(true));
+      }
       note!("the server asks for credentials");
       self.update(Machine::answered);
       self.present("the page asks for credentials", false);

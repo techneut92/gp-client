@@ -49,8 +49,10 @@ versions **independently** of the backend (which the GUI updates from
   certificates are good. The page loads through the proxy of the identity or not
   at all. WebView2 cannot log in to a SOCKS5 proxy: for an identity with one, GP
   Client says so and advises the system browser, or another proxy when the portal
-  does not allow the browser. When the window cannot open, the message names
-  WebView2, and the diagnostics give its version.
+  does not allow the browser. The window never uses the account of Windows: a
+  server or a proxy that asks for it, with NTLM or Kerberos, gets no answer. When
+  the window cannot open, the message names WebView2, and the diagnostics give its
+  version.
 - **A smaller and more readable design on Windows.** The windows, the distances
   and the icons are three quarters of their size on Linux. Texts shrink less, so
   the smallest ones stay readable, and the greys of the texts are lighter: each of

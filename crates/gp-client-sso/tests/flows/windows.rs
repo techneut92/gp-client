@@ -323,3 +323,31 @@ fn no_packet_of_a_page_goes_past_the_proxy() {
     assert_eq!(sent, 0, "{kind:?}");
   }
 }
+
+/// WebView2 would answer these with the account of Windows, before it asks anybody. Only a proxy asks for them here: when a
+/// server does and WebView2 knows them, Windows opens a dialog of its own on the screen of who runs this.
+#[test]
+fn a_proxy_never_gets_the_account_of_windows() {
+  let _gui = gui();
+  let desktop = Desktop::new(ANY);
+  let server = Server::http(LOCAL, |_| Response::redirect(callback()));
+  let ntlm = "407 Proxy Authentication Required\r\nProxy-Authenticate: NTLM";
+  let negotiate = "407 Proxy Authentication Required\r\nProxy-Authenticate: Negotiate";
+  let all = "407 Proxy Authentication Required\r\nProxy-Authenticate: Negotiate\r\nProxy-Authenticate: NTLM\r\n\
+             Proxy-Authenticate: Basic realm=\"proxy\"";
+  let own = format!("{}:{}", PROXY_LOGIN.0, PROXY_LOGIN.1);
+  for (answer, url, login, private, sent) in [
+    (ntlm, BY_NAME, None, false, vec![]),
+    (negotiate, "https://idp.example.com/saml", None, true, vec![]),
+    (negotiate, BY_NAME, Some(PROXY_LOGIN), false, vec![]),
+    (ntlm, "https://idp.example.com/saml", Some(PROXY_LOGIN), true, vec![]),
+    (all, BY_NAME, Some(PROXY_LOGIN), false, vec![own]),
+  ] {
+    let proxy = Proxy::start(Kind::Http, Policy::Answer(answer), &server.authority());
+    let mut request = through(&proxy, login, url, &desktop.dir("data"));
+    request.ignore_tls_errors = private;
+    let ended = Helper::start(&desktop, &request).wait(LONG);
+    assert!(matches!(ended.result(), SsoResult::Retry { .. }), "{}", ended.stderr);
+    assert_eq!(proxy.seen().logins, sent, "{answer} {url}\n{}", ended.stderr);
+  }
+}

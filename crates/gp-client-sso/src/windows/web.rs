@@ -2,6 +2,7 @@
 //! getters hand over.
 
 use std::cell::Cell;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -23,6 +24,9 @@ use super::frame;
 const START_BOUND: Duration = Duration::from_secs(30);
 /// How long the processes of an earlier sign-in may take to give the data folder free.
 const FOLDER_BOUND: Duration = Duration::from_secs(10);
+/// The logins that a server or a proxy can ask for, each of which takes a name and a password. WebView2 also knows NTLM
+/// and Negotiate, which it answers with the account of Windows without a question, or lets Windows ask for the smart card.
+const LOGINS: [&str; 2] = ["basic", "digest"];
 
 /// A call of WebView2.
 macro_rules! com {
@@ -71,6 +75,36 @@ pub fn wait<T: 'static>(limit: Duration, start: impl FnOnce(Box<dyn FnOnce(T)>) 
   frame::pump_until(limit, || slot.take()).ok_or_else(|| HRESULT::from_win32(ERROR_TIMEOUT.0).into())
 }
 
+/// Whether `challenge`, as a server sent it, is for a login of [`LOGINS`]. Windows opens a dialog of its own for another
+/// one.
+pub fn wants_a_password(challenge: &str) -> bool {
+  let kind = challenge.split_ascii_whitespace().next().unwrap_or_default();
+  LOGINS.iter().any(|login| login.eq_ignore_ascii_case(kind))
+}
+
+/// Leaves WebView2 no other login than [`LOGINS`]. It has no function or argument for this, only a setting in the file that
+/// its processes read when they start and write again with what else they keep there.
+fn limit_logins(folder: &Path) -> Result<()> {
+  let folder = folder.join("EBWebView");
+  let file = folder.join("Local State");
+  let mut state = match std::fs::read(&file) {
+    // WebView2 begins again with a file that it cannot read, so that is no loss here.
+    Ok(text) => serde_json::from_slice(&text).unwrap_or_default(),
+    Err(err) if err.kind() == ErrorKind::NotFound => serde_json::Map::new(),
+    Err(err) => return Err(err.into()),
+  };
+  let logins = serde_json::Value::from(LOGINS.join(","));
+  let auth = state.entry("auth").or_insert_with(|| serde_json::json!({}));
+  if auth["schemes"] == logins {
+    return Ok(());
+  }
+  auth["schemes"] = logins;
+  std::fs::create_dir_all(&folder)?;
+  let new = folder.join("Local State.new");
+  std::fs::write(&new, serde_json::Value::from(state).to_string())?;
+  Ok(std::fs::rename(new, file)?)
+}
+
 /// WebView2 with its data in `folder`, and a view from [`controller`]. The processes of the sign-in before this one can
 /// still hold the folder with other arguments, which end by themselves.
 pub fn start(
@@ -80,6 +114,7 @@ pub fn start(
   parent: HWND,
   private: bool,
 ) -> Result<(ICoreWebView2Environment, ICoreWebView2Controller)> {
+  limit_logins(folder)?;
   let options = CoreWebView2EnvironmentOptions::default();
   com!(options.set_additional_browser_arguments(arguments.to_owned()));
   com!(options.set_language(language.to_owned()));
@@ -140,4 +175,47 @@ pub fn controller(
     com!(environment.CreateCoreWebView2ControllerWithOptions(parent, &options, &handler))
   });
   created??.ok_or_else(missing)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn only_a_password_is_asked_for() {
+    for challenge in ["Basic realm=\"IdP\"", "basic", "Digest realm=\"IdP\", nonce=\"1\""] {
+      assert!(wants_a_password(challenge), "{challenge}");
+    }
+    for challenge in ["NTLM", "Negotiate", "Negotiate YII=", "Kerberos", "BasicX", ""] {
+      assert!(!wants_a_password(challenge), "{challenge}");
+    }
+  }
+
+  /// The file also holds the key of the cookies.
+  #[test]
+  fn the_logins_are_limited_and_the_rest_of_the_file_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("EBWebView/Local State");
+    let after = |before: Option<&str>| {
+      if let Some(before) = before {
+        std::fs::write(&file, before).unwrap();
+      }
+      limit_logins(folder.path()).unwrap();
+      serde_json::from_slice::<serde_json::Value>(&std::fs::read(&file).unwrap()).unwrap()
+    };
+    let limited = serde_json::json!({ "auth": { "schemes": "basic,digest" } });
+    assert_eq!(after(None), limited);
+    assert_eq!(after(Some("no JSON")), limited);
+    assert_eq!(
+      after(Some(
+        r#"{"os_crypt":{"encrypted_key":"a"},"auth":{"schemes":"ntlm","x":1.5},"n":13411111111111111}"#
+      )),
+      serde_json::json!({
+        "os_crypt": { "encrypted_key": "a" },
+        "auth": { "schemes": "basic,digest", "x": 1.5 },
+        "n": 13_411_111_111_111_111_u64,
+      })
+    );
+    assert_eq!(std::fs::read_dir(folder.path().join("EBWebView")).unwrap().count(), 1);
+  }
 }
