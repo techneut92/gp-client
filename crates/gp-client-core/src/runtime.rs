@@ -23,7 +23,7 @@ use crate::keyring::{PinStore, SecretService};
 #[cfg(unix)]
 use crate::pkcs11;
 use crate::pkcs11::CertInfo;
-use crate::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent, ImportState, VaultStatus};
+use crate::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent, ImportState, OtherAdapter, VaultStatus};
 use crate::session::{self, SessionCommand};
 #[cfg(windows)]
 use crate::sso::handler::Links;
@@ -112,6 +112,8 @@ fn runtime() -> anyhow::Result<&'static tokio::runtime::Runtime> {
   Ok(RUNTIME.get_or_init(|| runtime))
 }
 
+pub(crate) type LookForAdapters = Arc<dyn Fn() -> Vec<OtherAdapter> + Send + Sync>;
+
 /// Where core reads and writes outside its own runtime state.
 pub(crate) struct Env {
   pub config_file: PathBuf,
@@ -126,6 +128,8 @@ pub(crate) struct Env {
   pub links: Option<Links>,
   #[cfg(windows)]
   pub cards: Cards,
+  /// The network adapters of others that a tunnel can remove or stop now; `None` where it leaves them alone. Blocks.
+  pub other_adapters: Option<LookForAdapters>,
   /// The folder for the installer of an update, which each update empties.
   #[cfg(windows)]
   pub updates_dir: PathBuf,
@@ -148,6 +152,10 @@ impl Env {
       links: Some(Links::of_a_sign_in()),
       #[cfg(windows)]
       cards: Cards::of_the_user(),
+      #[cfg(unix)]
+      other_adapters: None,
+      #[cfg(windows)]
+      other_adapters: Some(Arc::new(crate::adapters::at_risk)),
       #[cfg(windows)]
       updates_dir: paths::updates_dir().context("no folder for local data")?,
       current_desktop: std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
@@ -307,8 +315,15 @@ impl CoreState {
   }
 
   fn update_selection(&self, change: impl FnOnce(&mut Option<String>)) {
-    if let Err(e) = self.with_config(|store| store.update_selection(change)) {
+    if let Err(e) = self.with_config(|store| store.remember(|c| change(&mut c.selected_identity))) {
       tracing::warn!("selection not saved: {e:?}");
+    }
+  }
+
+  /// Lets a tunnel hit these network adapters of others from now on. Blocking.
+  pub(crate) fn allow_adapters(&self, ids: Vec<String>) {
+    if let Err(e) = self.with_config(|store| store.remember(|c| c.allowed_adapters.extend(ids))) {
+      tracing::warn!("the allowed network adapters not saved: {e:?}");
     }
   }
 
@@ -816,6 +831,7 @@ mod tests {
       links: None,
       #[cfg(windows)]
       cards: Cards::Test(Default::default()),
+      other_adapters: None,
       #[cfg(windows)]
       updates_dir: root.join("updates"),
       current_desktop: "COSMIC".into(),

@@ -421,6 +421,7 @@ fn challenge_key(challenge: &Challenge) -> (u8, u64) {
     Challenge::Gateway { prompt_id, .. } => (3, *prompt_id),
     Challenge::GatewaySignIn { prompt_id, .. } => (4, *prompt_id),
     Challenge::BrowserWait { .. } => (5, 0),
+    Challenge::OtherAdapters { .. } => (6, 0),
   }
 }
 

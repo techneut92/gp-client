@@ -4,8 +4,8 @@
 //! and those of the crates above it use it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::mpsc;
@@ -20,9 +20,9 @@ use crate::CoreHandle;
 #[cfg(windows)]
 use crate::cards::Cards;
 use crate::keyring::PinStore;
-use crate::runtime::{self, Bus, CoreOptions, CoreState, Env};
+use crate::runtime::{self, Bus, CoreOptions, CoreState, Env, LookForAdapters, lock};
 use crate::session::SessionCommand;
-use crate::session::snapshot::AppSnapshot;
+use crate::session::snapshot::{AppSnapshot, OtherAdapter};
 #[cfg(windows)]
 use crate::sso::handler::Links;
 
@@ -141,6 +141,7 @@ fn env(root: &Path) -> Env {
     links: None,
     #[cfg(windows)]
     cards: Cards::Test(TestCards::default()),
+    other_adapters: None,
     #[cfg(windows)]
     updates_dir: root.join("updates"),
     current_desktop: "COSMIC".into(),
@@ -148,6 +149,40 @@ fn env(root: &Path) -> Env {
     flatpak: false,
     pins: Box::new(NoPins),
   }
+}
+
+/// The network adapters of other programs that a tunnel can hit, as a test has them. Each clone is the same list.
+#[derive(Clone, Default)]
+pub struct TestAdapters(Arc<Mutex<Option<Vec<OtherAdapter>>>>);
+
+impl TestAdapters {
+  /// Each with its device instance ID and its name.
+  pub fn set(&self, adapters: &[(&str, &str)]) {
+    let adapters = adapters.iter().map(|(id, name)| OtherAdapter {
+      id: (*id).to_owned(),
+      name: (*name).to_owned(),
+    });
+    *lock(&self.0) = Some(adapters.collect());
+  }
+
+  /// The look at them fails from now on.
+  pub fn fail(&self) {
+    *lock(&self.0) = None;
+  }
+
+  fn look(self) -> LookForAdapters {
+    Arc::new(move || lock(&self.0).clone().expect("the look fails"))
+  }
+}
+
+/// Starts core as the app does, but in `root` and without the keyring, where a tunnel can hit `adapters`.
+#[cfg(unix)]
+pub fn start_with_adapters(root: &Path, options: CoreOptions, adapters: TestAdapters) -> anyhow::Result<CoreHandle> {
+  let env = Env {
+    other_adapters: Some(adapters.look()),
+    ..env(root)
+  };
+  runtime::Core::start_in(options, env)
 }
 
 /// Starts core as the app does, but in `root` and without the keyring and the registry. The tests of the
@@ -158,7 +193,7 @@ pub fn start(root: &Path, options: CoreOptions) -> anyhow::Result<CoreHandle> {
 }
 
 /// [`start`], where a sign-in in the browser ends with links of `scheme`, a name of the test's own, that start this
-/// program with `arguments`, and where Windows lists `cards`.
+/// program with `arguments`, where Windows lists `cards`, and where a tunnel can hit `adapters`.
 #[cfg(windows)]
 pub fn start_with_links(
   root: &Path,
@@ -166,6 +201,7 @@ pub fn start_with_links(
   scheme: &str,
   arguments: &str,
   cards: TestCards,
+  adapters: Option<TestAdapters>,
 ) -> anyhow::Result<CoreHandle> {
   let links = Links {
     scheme: scheme.to_owned(),
@@ -174,6 +210,7 @@ pub fn start_with_links(
   let env = Env {
     links: Some(links),
     cards: Cards::Test(cards),
+    other_adapters: adapters.map(TestAdapters::look),
     ..env(root)
   };
   runtime::Core::start_in(options, env)

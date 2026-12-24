@@ -10,7 +10,7 @@ use gp_client_core::protocol::{
 };
 use gp_client_core::session::ProxyRefusal;
 use gp_client_core::session::snapshot::{
-  AppSnapshot, Challenge, ConnSnapshot, GatewayRow, IdentitySummary, Latency, Phase, SmartCardRef,
+  AppSnapshot, Challenge, ConnSnapshot, GatewayRow, IdentitySummary, Latency, OtherAdapter, Phase, SmartCardRef,
 };
 use gp_client_core::system::{BackendGate, InstallOutcome, Release};
 use gp_client_core::{CertInfo, Sent};
@@ -661,6 +661,36 @@ fn the_mfa_card_answers_once_per_prompt_and_clears_its_field(cx: &mut TestAppCon
   vcx.simulate_keystrokes("enter");
   draw(&mut vcx);
   assert_eq!(sent(&mut core.sent), ["answer"]);
+}
+
+fn other_adapters(names: &[&str]) -> ConnSnapshot {
+  let adapter = |name: &&str| OtherAdapter {
+    id: format!(r"SWD\Wintun\{name}"),
+    name: (*name).into(),
+  };
+  challenge(Challenge::OtherAdapters {
+    adapters: names.iter().map(adapter).collect(),
+  })
+}
+
+#[gpui_kit::test]
+fn the_question_about_other_adapters_goes_on_or_cancels(cx: &mut TestAppContext) {
+  let (mut core, mut vcx) = open(other_adapters(&["Example VPN"]), unlocked(), cx);
+  sent(&mut core.sent);
+  click(&mut vcx, "button-adapters-connect");
+  assert_eq!(sent_detail(&mut core.sent), ["answer allow_adapters"]);
+  click(&mut vcx, "link-adapters-cancel");
+  assert_eq!(sent_detail(&mut core.sent), ["answer cancel"]);
+}
+
+#[test]
+fn the_question_about_other_adapters_fits_in_every_language() {
+  in_every_language(|locale, cx| {
+    let conn = other_adapters(&["Example VPN", "Another VPN with a long name"]);
+    let (_core, mut vcx) = open_in(locale, conn, unlocked(), cx);
+    assert!(vcx.debug_bounds("link-adapters-cancel").is_some(), "{locale:?}");
+    assert_eq!(hidden(&mut vcx), NOTHING, "{locale:?}: nothing to scroll to");
+  });
 }
 
 #[gpui_kit::test]

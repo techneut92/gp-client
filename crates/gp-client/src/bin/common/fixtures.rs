@@ -13,7 +13,7 @@ use gp_client_core::protocol::{
 use gp_client_core::session::ProxyRefusal;
 use gp_client_core::session::snapshot::{
   AppSnapshot, Challenge, ConnSnapshot, GatewayRow, GatewaySignInPrompt, HandlerStatus, IdentitySummary, Latency,
-  Phase, SmartCardRef, Step,
+  OtherAdapter, Phase, SmartCardRef, Step,
 };
 use gp_client_core::system::{
   BackendGate, BackendInfo, FlatpakInstall, FlatpakOrigin, FlatpakScope, InstallKind, InstallOutcome, Release,
@@ -430,6 +430,12 @@ fn main_conn(name: &str) -> Result<ConnSnapshot> {
         file: "/home/alice/.config/mimeapps.list".into(),
         line: 4,
       },
+    }),
+    "adapters" => busy(Challenge::OtherAdapters {
+      adapters: vec![OtherAdapter {
+        id: r"ROOT\NET\0000".into(),
+        name: "Example VPN".into(),
+      }],
     }),
     _ => bail!("no ConnSnapshot fixture {name:?}"),
   })

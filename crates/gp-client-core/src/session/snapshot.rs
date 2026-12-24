@@ -107,6 +107,18 @@ pub enum Challenge {
     paste_error: bool,
     handler: HandlerStatus,
   },
+  /// The tunnel can remove or stop these. Only on Windows.
+  OtherAdapters {
+    adapters: Vec<OtherAdapter>,
+  },
+}
+
+/// A network adapter of another program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherAdapter {
+  /// Its device instance ID.
+  pub id: String,
+  pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

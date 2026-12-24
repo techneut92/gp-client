@@ -38,11 +38,15 @@ const FILE_READ_LIMIT: Duration = Duration::from_secs(10);
 /// How often the PIN prompt looks at the certificates that Windows lists.
 const CARD_POLL: Duration = Duration::from_secs(2);
 
+/// How long a connect waits for the look at the network adapters of others.
+const ADAPTER_LIMIT: Duration = Duration::from_secs(3);
+
 /// What the user hands a running job.
 pub(super) enum Input {
   Pin { pin: Zeroizing<String>, cert_uri: String },
   Paste(String),
   Callback { url: String, reply: oneshot::Sender<bool> },
+  AllowAdapters,
 }
 
 pub(super) enum JobEvent {
@@ -154,6 +158,7 @@ impl JobCtx {
       // A backend without the feature ends the attempt here, before anything is asked for.
       self.call(self.backend.takes_proxy()).await?;
     }
+    self.other_adapters().await?;
     target.client_certificate = self.client_certificate(&identity).await?;
     let pending = identity.sso_forget_pending;
     let mut tries = Tries::default();
@@ -243,6 +248,49 @@ impl JobCtx {
       () = self.cancel.cancelled() => Err(DisconnectReason::User.into()),
       reply = call => Ok(reply?),
     }
+  }
+
+  /// Asks before the tunnel can remove or stop the network adapter of another program, once for each adapter. It is a
+  /// courtesy: without a look it goes on.
+  async fn other_adapters(&mut self) -> Result<(), DisconnectReason> {
+    let Some(look) = self.core.env.other_adapters.clone() else {
+      return Ok(());
+    };
+    let looked = tokio::time::timeout(ADAPTER_LIMIT, tokio::task::spawn_blocking(move || look()));
+    let found = tokio::select! {
+      biased;
+      () = self.cancel.cancelled() => return Err(DisconnectReason::User),
+      found = looked => found,
+    };
+    let Ok(Ok(mut adapters)) = found else {
+      tracing::warn!("no look at the network adapters of other programs, so nothing is asked");
+      return Ok(());
+    };
+    let allowed = self.core.config().allowed_adapters;
+    adapters.retain(|adapter| !allowed.iter().any(|id| id.eq_ignore_ascii_case(&adapter.id)));
+    if adapters.is_empty() {
+      return Ok(());
+    }
+    let ids = adapters.iter().map(|adapter| adapter.id.clone()).collect();
+    self.local(None, Some(Challenge::OtherAdapters { adapters }));
+    loop {
+      tokio::select! {
+        biased;
+        () = self.cancel.cancelled() => return Err(DisconnectReason::User),
+        input = self.inputs.recv() => match input {
+          None => return Err(DisconnectReason::User),
+          Some(Input::AllowAdapters) => break,
+          Some(Input::Callback { reply, .. }) => {
+            let _ = reply.send(false);
+          }
+          Some(Input::Pin { .. } | Input::Paste(_)) => {}
+        },
+      }
+    }
+    self.local(None, None);
+    let core = Arc::clone(&self.core);
+    let _ = tokio::task::spawn_blocking(move || core.allow_adapters(ids)).await;
+    Ok(())
   }
 
   async fn client_certificate(&mut self, identity: &Identity) -> Result<Option<ClientCertificate>, DisconnectReason> {
@@ -369,7 +417,7 @@ impl JobCtx {
           Some(Input::Callback { reply, .. }) => {
             let _ = reply.send(false);
           }
-          Some(Input::Paste(_)) => {}
+          Some(Input::Paste(_) | Input::AllowAdapters) => {}
         },
       }
     }
@@ -663,7 +711,7 @@ impl JobCtx {
               let _ = self.core.events.send(CoreEvent::CallbackRejected);
             }
           },
-          Some(Input::Pin { .. }) => {}
+          Some(Input::Pin { .. } | Input::AllowAdapters) => {}
         },
       }
     }

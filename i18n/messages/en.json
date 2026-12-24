@@ -1,5 +1,8 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
+  "adapters_connect": "Connect anyway",
+  "adapters_sub": "Connecting can remove or stop network adapters of other programs: {names}.",
+  "adapters_title": "Another VPN can stop working",
   "app_name": "GP Client",
   "common_cancel": "Cancel",
   "common_close": "Close",

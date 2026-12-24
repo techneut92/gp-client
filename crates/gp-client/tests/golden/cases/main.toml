@@ -372,6 +372,16 @@ conn = "browser-problem"
 app = "reshoot"
 phase_ms = 300
 
+# Windows only: the tunnel can remove or stop the network adapter of another program.
+
+[[case]]
+name = "adapters"
+window = "main"
+conn = "adapters"
+app = "reshoot"
+phase_ms = 300
+pending_review = true
+
 [[case]]
 name = "disconnecting"
 window = "main"

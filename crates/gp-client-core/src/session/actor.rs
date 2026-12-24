@@ -950,6 +950,7 @@ impl Actor {
       ChallengeAnswer::Cancel => self.disconnect().await,
       ChallengeAnswer::Pin { pin, cert_uri } => self.to_job(Input::Pin { pin, cert_uri }),
       ChallengeAnswer::PastedCallback(url) => self.to_job(Input::Paste(url)),
+      ChallengeAnswer::AllowAdapters => self.to_job(Input::AllowAdapters),
       ChallengeAnswer::Mfa { prompt_id, response } => {
         let answer = PromptAnswer::Mfa {
           response: Secret::new(response.as_str()),

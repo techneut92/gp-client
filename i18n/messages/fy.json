@@ -1,5 +1,8 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
+  "adapters_connect": "Dochs ferbine",
+  "adapters_sub": "Ferbine kin netwurkadapters fan oare programma's fuortsmite of stopje: {names}.",
+  "adapters_title": "In oare VPN kin ophâlde mei wurkjen",
   "app_name": "GP Client",
   "common_cancel": "Annulearje",
   "common_close": "Slute",

@@ -13,6 +13,9 @@ pub mod sso;
 pub mod system;
 pub mod vault;
 
+#[cfg(any(windows, test))]
+#[path = "windows/adapters.rs"]
+mod adapters;
 #[cfg_attr(windows, path = "windows/autostart.rs")]
 mod autostart;
 mod backend;

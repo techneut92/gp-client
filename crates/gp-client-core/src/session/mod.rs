@@ -43,6 +43,8 @@ pub enum ChallengeAnswer {
     password: Zeroizing<String>,
   },
   PastedCallback(String),
+  /// Connect, whatever becomes of the network adapters of others.
+  AllowAdapters,
   Cancel,
 }
 

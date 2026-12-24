@@ -1,11 +1,12 @@
 //! The challenge cards under the compact hero while connecting (ui-main 7.6 to 7.9, 1.18, 5.1): the
-//! smart-card PIN, the MFA response, the gateway picker, the gateway sign-in and the browser wait.
+//! smart-card PIN, the MFA response, the gateway picker, the gateway sign-in, the browser wait and, on Windows, the
+//! network adapters of other programs.
 
 use gp_client_core::CertInfo;
 use gp_client_core::protocol::Gateway;
 use gp_client_core::session::ChallengeAnswer;
 use gp_client_core::session::snapshot::{
-  Challenge, ConnSnapshot, GatewayRow as Row, GatewaySignInPrompt, HandlerStatus, Latency,
+  Challenge, ConnSnapshot, GatewayRow as Row, GatewaySignInPrompt, HandlerStatus, Latency, OtherAdapter,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -48,6 +49,7 @@ impl MainView {
       } => self.gateway_card(conn, *prompt_id, preferred, gateways, cx),
       Challenge::GatewaySignIn { gateway, prompt, .. } => self.sign_in_card(gateway, prompt, cx),
       Challenge::BrowserWait { paste_error, handler } => self.browser_card(*paste_error, handler, cx),
+      Challenge::OtherAdapters { adapters } => self.adapters_card(adapters, cx),
     };
     Some(card)
   }
@@ -437,6 +439,30 @@ impl MainView {
       })
       .child(challenge::links(vec![
         Link::new("browser-cancel", i18n::common_cancel())
+          .on_click(move |window, cx| cancel(window, cx))
+          .into_any_element(),
+      ]))
+      .into_any_element()
+  }
+
+  /// The tunnel can remove or stop `adapters`, so another VPN may stop working.
+  fn adapters_card(&self, adapters: &[OtherAdapter], cx: &mut Context<Self>) -> AnyElement {
+    let names: Vec<&str> = adapters.iter().map(|adapter| adapter.name.as_str()).collect();
+    let answer = |answer: fn() -> ChallengeAnswer| self.act(cx, move |_, _, cx| store::core(cx).answer(answer()));
+    let connect = answer(|| ChallengeAnswer::AllowAdapters);
+    let cancel = answer(|| ChallengeAnswer::Cancel);
+    ChallengeCard::new("chal-adapters", Icon::Warning, i18n::adapters_title())
+      .sub(i18n::adapters_sub(names.join(", ")))
+      .wrap_sub()
+      .child(
+        div().mt(px(16.)).child(
+          Button::new("adapters-connect", Kind::Challenge)
+            .label(i18n::adapters_connect())
+            .on_click(move |window, cx| connect(window, cx)),
+        ),
+      )
+      .child(challenge::links(vec![
+        Link::new("adapters-cancel", i18n::common_cancel())
           .on_click(move |window, cx| cancel(window, cx))
           .into_any_element(),
       ]))
