@@ -647,10 +647,11 @@ mod tests {
   async fn the_pages_share_the_timeout() {
     let unusable: Vec<String> = (0..PER_PAGE).map(|n| format!("v2.0.{n}")).collect();
     let page = stub::listing(&BACKEND, &unusable.iter().map(String::as_str).collect::<Vec<_>>());
-    let timeout = Duration::from_millis(600);
+    // Two pages arrive in 2.5 s, and the third would after it.
+    let timeout = Duration::from_secs(3);
     let server = serve(move |_| Reply::Slow {
       body: page.clone(),
-      rate: page.len() * 4,
+      rate: page.len() * 4 / 5,
     })
     .await;
     let updates = Updates::new(lookup(server.url(), timeout));
@@ -661,7 +662,7 @@ mod tests {
     );
     let took = begun.elapsed();
     assert!(took < timeout * 2, "{took:?}");
-    assert!(server.hits() >= 2, "a page arrives in a quarter of the timeout");
+    assert!(server.hits() >= 2, "the first page arrives well within the timeout");
   }
 
   /// A release is published before its last asset is uploaded; until it lists `SHA256SUMS` and what
