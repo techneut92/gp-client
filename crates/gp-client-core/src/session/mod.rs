@@ -45,13 +45,15 @@ pub enum ChallengeAnswer {
   Cancel,
 }
 
-/// Why nothing was sent for an identity with a proxy: it never connects past the proxy.
+/// Why an identity with a proxy goes no further: it never connects past the proxy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyRefusal {
   /// The backend does not list the feature `proxy`: it would drop the proxy and connect without it.
   Backend,
   /// The identity asks for openconnect, which cannot use a proxy.
   Engine,
+  /// The proxy is SOCKS5 with a login, which the sign-in window of Windows cannot give.
+  SignInWindow,
   /// The stored proxy cannot be used.
   Stored(ProxyError),
 }
@@ -61,6 +63,7 @@ impl fmt::Display for ProxyRefusal {
     match self {
       Self::Backend => f.write_str("the backend does not support a proxy"),
       Self::Engine => f.write_str("the openconnect engine cannot use a proxy"),
+      Self::SignInWindow => f.write_str("the sign-in window cannot log in to a SOCKS5 proxy"),
       Self::Stored(error) => error.fmt(f),
     }
   }
@@ -95,7 +98,7 @@ pub enum Notice {
   },
   /// How an attempt ended; never `User` or `Idle`.
   Ended(DisconnectReason),
-  /// The attempt ended before its first call.
+  /// The attempt ended before it connected.
   ProxyRefused(ProxyRefusal),
   /// The lifetime warning fell due and no automatic extension runs; `message` is the gateway's warning,
   /// empty for none. Unix seconds in `expires_at`.

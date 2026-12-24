@@ -37,6 +37,7 @@ macro_rules! other_on_windows {
 }
 
 other_on_windows! {
+  err_sign_in_crashed => err_sign_in_crashed_windows,
   main_auto_unlock_help => main_auto_unlock_help_windows,
   main_auto_unlock_note => main_auto_unlock_note_windows,
   main_auto_unlock_unavailable => main_auto_unlock_unavailable_windows,
@@ -290,6 +291,7 @@ pub(crate) fn proxy_refused(refusal: &ProxyRefusal) -> &'static str {
   match refusal {
     ProxyRefusal::Backend => err_proxy_backend(),
     ProxyRefusal::Engine => err_proxy_engine(),
+    ProxyRefusal::SignInWindow => err_proxy_sign_in_window(),
     ProxyRefusal::Stored(_) => err_proxy_stored(),
   }
 }
@@ -814,6 +816,7 @@ mod tests {
       Notice::Ended(DisconnectReason::ControllerLost),
       Notice::ProxyRefused(ProxyRefusal::Backend),
       Notice::ProxyRefused(ProxyRefusal::Engine),
+      Notice::ProxyRefused(ProxyRefusal::SignInWindow),
       Notice::ProxyRefused(ProxyRefusal::Stored(ProxyError::Address)),
       expiring("", true),
       expiring("Save your work", false),
@@ -898,6 +901,10 @@ mod tests {
           text(
             "GP Client error",
             "The openconnect engine cannot use a proxy. Choose the Native engine in the settings to connect."
+          ),
+          text(
+            "GP Client error",
+            "The sign-in window cannot log in to a SOCKS5 proxy. Choose the system browser for this identity to connect."
           ),
           text(
             "GP Client error",

@@ -1334,7 +1334,7 @@ fn refused_after_the_sign_in(name: &str, sso: &str) {
       features(&[]),
     ];
     let mut s = Session::start_text(&scenario.join("\n")).await;
-    let address = "socks5://proxy.example.com:1080";
+    let address = "http://proxy.example.com:3128";
     s.save(proxied(AuthMethod::Saml, address, PROXY_USER, PROXY_PASSWORD))
       .await;
     s.core.connect(NAME);

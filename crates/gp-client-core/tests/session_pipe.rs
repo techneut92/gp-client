@@ -18,8 +18,9 @@ use gp_client_core::system::{BackendGate, test_support};
 use gp_client_core::{Bus, CoreOptions, Trust, Zeroizing};
 use gp_mock_service::Event;
 use harness::{
-  NAME, PORTAL, Session, WAIT, connected_state, dir, emit, expect, gate_is, identity, isolated, log, password_connect,
-  password_prompt, pipe_name, recheck, reply, session_info, start_core, user_disconnect,
+  NAME, PORTAL, PROXY_PASSWORD, PROXY_USER, Session, WAIT, connected_state, dir, emit, expect, gate_is, identity,
+  isolated, log, password_connect, password_prompt, pipe_name, recheck, reply, saml_prompt, session_info, sso_starts,
+  start_core, user_disconnect,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -227,6 +228,88 @@ fn a_backend_replaced_while_idle_is_asked_again_for_the_proxy() {
       s.until("a refused proxy", |c| c.proxy_refused == Some(ProxyRefusal::Backend))
         .await;
       assert!(s.calls("Probe").is_empty() && s.calls("ConnectAuth").is_empty());
+      s.finish().await;
+    },
+  );
+}
+
+/// The sign-in window has no login for a SOCKS5 proxy, so it does not open. The browser stays possible.
+#[test]
+fn a_socks5_login_is_refused_for_the_window_and_not_for_the_browser() {
+  isolated(
+    "a_socks5_login_is_refused_for_the_window_and_not_for_the_browser",
+    None,
+    || async {
+      let scenario = [
+        json!({"property": "Features", "value": ["proxy"]}).to_string(),
+        expect("Probe"),
+        saml_prompt("one"),
+        expect("Probe"),
+        saml_prompt("two"),
+      ];
+      let mut s = Session::start_text(&scenario.join("\n")).await;
+      let mut proxied = identity(AuthMethod::Saml);
+      proxied.proxy = Secret::new("socks5://proxy.example.com:1080");
+      proxied.proxy_username = Secret::new(PROXY_USER);
+      proxied.proxy_password = Secret::new(PROXY_PASSWORD);
+      s.save(proxied.clone()).await;
+      gate_is(&s, BackendGate::Ok).await;
+      s.core.connect(NAME);
+      s.until("a refused proxy", |c| {
+        c.proxy_refused == Some(ProxyRefusal::SignInWindow)
+      })
+      .await;
+      assert!(sso_starts().is_empty() && s.calls("ConnectAuth").is_empty());
+
+      proxied.auth_view = "browser".into();
+      s.save(proxied).await;
+      s.core.connect(NAME);
+      s.open_url().await;
+      s.answer(ChallengeAnswer::Cancel);
+      s.ended_by_user().await;
+      s.finish().await;
+    },
+  );
+}
+
+/// The gateway asks for a sign-in of its own when the backend has the attempt, which lets go of it.
+#[test]
+fn a_socks5_login_is_refused_for_the_sign_in_at_a_gateway() {
+  isolated(
+    "a_socks5_login_is_refused_for_the_sign_in_at_a_gateway",
+    None,
+    || async {
+      let gateway = json!({"name": "EU-West", "address": "gw1.example.com"});
+      let scenario = [
+        json!({"property": "Features", "value": ["proxy"]}).to_string(),
+        password_connect(1, 0),
+        emit(
+          1,
+          json!({"kind": "authRequired", "promptId": 1, "portal": PORTAL, "gateway": gateway, "promptKind": "saml",
+          "rejected": false}),
+        ),
+        expect("PromptDetails"),
+        reply(
+          json!({"kind": "saml", "samlRequest": "https://idp.example.com/sso", "samlMethod": "REDIRECT",
+          "supportsBrowser": false}),
+          0,
+        ),
+        user_disconnect(1),
+      ];
+      let mut s = Session::start_text(&scenario.join("\n")).await;
+      let mut proxied = identity(AuthMethod::Password);
+      proxied.proxy = Secret::new("socks5://proxy.example.com:1080");
+      proxied.proxy_username = Secret::new(PROXY_USER);
+      s.save(proxied).await;
+      gate_is(&s, BackendGate::Ok).await;
+      s.core.connect(NAME);
+      let refused = Some(ProxyRefusal::SignInWindow);
+      s.until("a refused proxy", |c| {
+        c.phase == Phase::Idle && c.proxy_refused == refused
+      })
+      .await;
+      assert!(sso_starts().is_empty() && s.calls("Answer").is_empty());
+      assert_eq!(s.calls("Disconnect").len(), 1);
       s.finish().await;
     },
   );

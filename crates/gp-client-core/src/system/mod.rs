@@ -597,15 +597,16 @@ impl System {
       Some(diagnostics::Desktop {
         session_type: session_type.as_deref(),
         name: &self.core.env.current_desktop,
-        toolkit: diagnostics::toolkit(&self.core.options.helper).await,
       })
     };
+    let toolkit = diagnostics::toolkit(&self.core.options.helper).await;
     let app = self.core.app.borrow().clone();
     let conn = self.core.conn.borrow().clone();
     diagnostics::render(&diagnostics::Facts {
       app: &app,
       conn: &conn,
       desktop,
+      toolkit,
     })
   }
 

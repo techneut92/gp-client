@@ -142,8 +142,7 @@ pub enum HandlerStatus {
     line: u32,
   },
   LxqtToolMissing,
-  /// Another program has the links, and keeps them.
-  #[cfg(windows)]
+  /// Another program has the links, and keeps them: only on Windows.
   OtherProgram,
 }
 

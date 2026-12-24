@@ -530,6 +530,12 @@ impl Identity {
     self.has_proxy() && self.tunnel_engine() == EngineSetting::Openconnect
   }
 
+  /// Whether the proxy asks for a login that the sign-in window cannot give: WebView2 has none for SOCKS5.
+  pub(crate) fn sign_in_window_refuses_proxy(&self) -> bool {
+    let login = !self.proxy_username.expose().is_empty();
+    cfg!(windows) && login && matches!(self.proxy_kind(), Ok(Some(ProxyKind::Socks5)))
+  }
+
   /// The proxy for the probe, the connect and the sign-in window; `None` for an identity without one. An
   /// attempt whose proxy cannot be used must not go on without it.
   pub fn proxy_options(&self) -> Result<Option<ProxyOptions>, ProxyError> {
@@ -886,6 +892,20 @@ mod tests {
     let options = open.proxy_options().unwrap().unwrap();
     assert_eq!((options.username, options.password), (None, None));
     assert_eq!(open.summary(None).proxy, Ok(Some(ProxyKind::Socks5)));
+  }
+
+  #[test]
+  fn only_a_socks5_login_is_refused_for_the_window_of_windows() {
+    for (address, username, refuses) in [
+      ("socks5://proxy.example.com:1080", "jdoe", true),
+      ("socks5://proxy.example.com:1080", "", false),
+      ("http://proxy.example.com:3128", "jdoe", false),
+      ("", "jdoe", false),
+    ] {
+      let identity = proxied(address, username, "");
+      let refused = identity.sign_in_window_refuses_proxy();
+      assert_eq!(refused, refuses && cfg!(windows), "{address:?} {username:?}");
+    }
   }
 
   #[test]

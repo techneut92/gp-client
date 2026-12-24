@@ -87,6 +87,8 @@ struct Attempt {
   disconnect_sent: bool,
   /// How the attempt ends when the backend's `Disconnected` arrives, for an end the GUI decided.
   pending_end: Option<DisconnectReason>,
+  /// With `pending_end`: why the proxy ended it.
+  refused: Option<ProxyRefusal>,
   saved: bool,
   saved_retry_done: bool,
   password_sent: bool,
@@ -108,6 +110,7 @@ impl Attempt {
       cancelling: false,
       disconnect_sent: false,
       pending_end: None,
+      refused: None,
       saved: false,
       saved_retry_done: false,
       password_sent: false,
@@ -738,22 +741,38 @@ impl Actor {
           self.send_answer(prompt_id, &answer).await;
         }
       }
-      JobEnd::ProxyRefused(_) if cancelled => self.end_attempt(DisconnectReason::User),
-      JobEnd::ProxyRefused(refusal) => self.refuse_proxy(refusal),
-      JobEnd::Ended(reason) => {
-        let reason = if cancelled { DisconnectReason::User } else { reason };
-        if a.id.is_some() {
-          if !a.cancelling {
-            a.pending_end = Some(reason);
-          }
-          a.cancelling = true;
-          self.disconnect_backend().await;
-        } else {
-          self.end_attempt(reason);
+      JobEnd::ProxyRefused(refusal) => {
+        if !cancelled {
+          tracing::warn!("an identity with a proxy goes no further: {refusal}");
+          a.refused = Some(refusal);
         }
+        self
+          .job_ended(
+            cancelled,
+            DisconnectReason::Failed {
+              failure: internal(refusal.to_string()),
+            },
+          )
+          .await;
       }
+      JobEnd::Ended(reason) => self.job_ended(cancelled, reason).await,
     }
     self.publish();
+  }
+
+  /// The attempt ends, once the backend let go of it when it has it.
+  async fn job_ended(&mut self, cancelled: bool, reason: DisconnectReason) {
+    let Some(a) = &mut self.attempt else { return };
+    let reason = if cancelled { DisconnectReason::User } else { reason };
+    if a.id.is_some() {
+      if !a.cancelling {
+        a.pending_end = Some(reason);
+      }
+      a.cancelling = true;
+      self.disconnect_backend().await;
+    } else {
+      self.end_attempt(reason);
+    }
   }
 
   async fn connect_auth(&mut self, prepared: Prepared) {
@@ -795,15 +814,16 @@ impl Actor {
     }
   }
 
-  /// The attempt ends before the backend took anything of it.
+  /// The attempt ends before the backend took a connection of it.
   fn refuse_proxy(&mut self, refusal: ProxyRefusal) {
-    tracing::warn!("nothing sent for an identity with a proxy: {refusal}");
+    tracing::warn!("an identity with a proxy goes no further: {refusal}");
     let failure = internal(refusal.to_string());
     self.end(DisconnectReason::Failed { failure }, Some(refusal));
   }
 
   fn end_attempt(&mut self, reason: DisconnectReason) {
-    self.end(reason, None);
+    let refusal = self.attempt.as_ref().and_then(|a| a.refused);
+    self.end(reason, refusal);
   }
 
   /// An adopted attempt ends without a notice and leaves no `ended`, which would reveal the window.
@@ -917,6 +937,7 @@ impl Actor {
     a.disconnect_sent = false;
     a.cancelling = stopping;
     a.pending_end = None;
+    a.refused = None;
     if let Some(reply) = self.quit.take() {
       let _ = reply.send(());
     }

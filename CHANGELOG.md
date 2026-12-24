@@ -40,7 +40,8 @@ versions **independently** of the backend (which the GUI updates from
   A sign-in with the default browser opens GP Client again at its end: Windows
   gives it the `globalprotectcallback:` links while such a sign-in waits, and not
   longer. When another program has them, such as the official GlobalProtect
-  client, it keeps them, and you paste the link of the last page.
+  client, it keeps them, and the window asks you to paste the link of the last
+  page.
 - **A smaller and more readable design on Windows.** The windows, the distances
   and the icons are three quarters of their size on Linux. Texts shrink less, so
   the smallest ones stay readable, and the greys of the texts are lighter: each of

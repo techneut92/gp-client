@@ -63,10 +63,19 @@ pub(super) enum JobEnd {
   ProxyRefused(ProxyRefusal),
 }
 
-/// An end before `ConnectAuth`.
+/// An end without a request or an answer for the backend.
 enum Stopped {
   Ended(DisconnectReason),
   ProxyRefused(ProxyRefusal),
+}
+
+impl From<Stopped> for JobEnd {
+  fn from(stopped: Stopped) -> Self {
+    match stopped {
+      Stopped::Ended(reason) => Self::Ended(reason),
+      Stopped::ProxyRefused(refusal) => Self::ProxyRefused(refusal),
+    }
+  }
 }
 
 impl From<DisconnectReason> for Stopped {
@@ -131,11 +140,7 @@ impl JobCtx {
   }
 
   pub(super) async fn prepare(mut self, identity: Identity, use_saved: bool) {
-    let end = match self.prepared(identity, use_saved).await {
-      Ok(end) => end,
-      Err(Stopped::Ended(reason)) => JobEnd::Ended(reason),
-      Err(Stopped::ProxyRefused(refusal)) => JobEnd::ProxyRefused(refusal),
-    };
+    let end = self.prepared(identity, use_saved).await.unwrap_or_else(JobEnd::from);
     self.send(JobEvent::Done(end));
   }
 
@@ -228,7 +233,7 @@ impl JobCtx {
         retry: Some(tries),
         forgot,
       },
-      Err(reason) => JobEnd::Ended(reason),
+      Err(stopped) => stopped.into(),
     };
     self.send(JobEvent::Done(end));
   }
@@ -337,7 +342,7 @@ impl JobCtx {
     gateway: Option<(u64, Gateway)>,
     prompt: Prompt,
     tries: &mut Tries,
-  ) -> Result<Signed, DisconnectReason> {
+  ) -> Result<Signed, Stopped> {
     let browser = identity.browser_sign_in() && prompt.supports_browser;
     if identity.browser_sign_in() && !prompt.supports_browser && !tries.browser_unsupported_shown {
       tries.browser_unsupported_shown = true;
@@ -345,6 +350,8 @@ impl JobCtx {
     }
     let run = if browser {
       self.browser(&prompt).await
+    } else if identity.sign_in_window_refuses_proxy() {
+      return Err(Stopped::ProxyRefused(ProxyRefusal::SignInWindow));
     } else {
       self.helper(identity, server, gateway, &prompt, tries).await?
     };
@@ -376,11 +383,8 @@ impl JobCtx {
       }
     }
     match run {
-      Run::Cancelled => Err(DisconnectReason::User),
-      Run::Abnormal(_) => Err(failed(
-        FailureKind::SignInCrashed,
-        "the sign-in helper ended abnormally",
-      )),
+      Run::Cancelled => Err(DisconnectReason::User.into()),
+      Run::Abnormal(_) => Err(failed(FailureKind::SignInCrashed, "the sign-in helper ended abnormally").into()),
       Run::Result(result, _) => match sso::finish(result) {
         Next::Continue { credential, origins } => {
           self.record_origins(identity, origins).await;
@@ -397,7 +401,7 @@ impl JobCtx {
           if reason == gp_sso::contract::RetryReason::UserRequested {
             tries.forget = origins;
           } else if tries.auto_retried {
-            return Err(failed(FailureKind::SignInLoadFailed, "the sign-in page failed again"));
+            return Err(failed(FailureKind::SignInLoadFailed, "the sign-in page failed again").into());
           } else {
             tries.auto_retried = true;
           }
@@ -406,7 +410,7 @@ impl JobCtx {
         }
         Next::End { reason, origins } => {
           self.record_origins(identity, origins).await;
-          Err(reason)
+          Err(reason.into())
         }
       },
     }
