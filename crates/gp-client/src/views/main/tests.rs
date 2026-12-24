@@ -740,6 +740,13 @@ fn a_pin_does_not_go_to_a_certificate_that_nobody_chose(cx: &mut TestAppContext)
   click(&mut vcx, "button-pin-unlock");
   assert!(sent(&mut core.sent).is_empty(), "the other card gets no PIN");
 
+  core.conn.send_replace(pin(&["one", "other"], Some("one")));
+  draw(&mut vcx);
+  let error = view(&mut vcx).read_with(&vcx, |view, _| view.local.pin_error);
+  assert_eq!(error, None, "the card is back");
+  core.conn.send_replace(pin(&["other"], None));
+  draw(&mut vcx);
+  type_and_enter(&mut vcx, "pin-field", "1234");
   click(&mut vcx, "dropdown-pin-cert");
   click(&mut vcx, "pin-cert-option-0");
   click(&mut vcx, "button-pin-unlock");
