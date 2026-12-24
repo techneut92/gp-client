@@ -40,6 +40,18 @@ pub(super) fn auth_name(method: AuthMethod) -> &'static str {
 
 pub(super) fn render(app: &AppSnapshot, window: &mut Window, cx: &mut Context<SettingsView>) -> AnyElement {
   let unlocked = app.vault.exists && app.vault.unlocked;
+  let desc = div()
+    .debug_selector(|| "settings-identities-desc".into())
+    .mt(px(5.))
+    .text_size(text_px(12.5))
+    .text_color(MUTED)
+    .child(i18n::settings_identities_desc());
+  // Beside the button the larger text of the compact design would take a second line for one word.
+  let (beside, below) = if COMPACT {
+    (None, Some(desc))
+  } else {
+    (Some(desc), None)
+  };
   let head = div()
     .flex()
     .items_start()
@@ -56,13 +68,7 @@ pub(super) fn render(app: &AppSnapshot, window: &mut Window, cx: &mut Context<Se
             .text_color(TEXT_HEADING)
             .child(i18n::settings_nav_identities()),
         )
-        .child(
-          div()
-            .mt(px(5.))
-            .text_size(text_px(12.5))
-            .text_color(MUTED)
-            .child(i18n::settings_identities_desc()),
-        ),
+        .children(beside),
     )
     .when(unlocked, |this| this.child(add_button(window, cx)));
   let body = if !unlocked {
@@ -86,6 +92,7 @@ pub(super) fn render(app: &AppSnapshot, window: &mut Window, cx: &mut Context<Se
   div()
     .w_full()
     .child(head)
+    .children(below)
     .child(body)
     .child(footnote(i18n::settings_identities_footer()))
     .into_any_element()
@@ -143,7 +150,7 @@ fn row(index: usize, identity: &IdentitySummary, window: &mut Window, cx: &mut A
     )
     .child(
       div()
-        .flex_1()
+        .map(|this| if COMPACT { this.flex_auto() } else { this.flex_1() })
         .min_w_0()
         .text_left()
         .child(
@@ -156,6 +163,7 @@ fn row(index: usize, identity: &IdentitySummary, window: &mut Window, cx: &mut A
         )
         .child(
           div()
+            .debug_selector(move || format!("settings-portal-{index}"))
             .mt(px(2.))
             .truncate()
             .text_size(text_px(11.5))
@@ -165,7 +173,14 @@ fn row(index: usize, identity: &IdentitySummary, window: &mut Window, cx: &mut A
     )
     .child(
       div()
-        .flex_none()
+        // The name of the method gives way to the name and the portal, which tell two identities apart.
+        .map(|this| {
+          if COMPACT {
+            this.flex_shrink(1000.).min_w(px(80.)).truncate()
+          } else {
+            this.flex_none().whitespace_nowrap()
+          }
+        })
         .mx(px(10.))
         .px(px(10.))
         .py(px(4.))
@@ -173,7 +188,6 @@ fn row(index: usize, identity: &IdentitySummary, window: &mut Window, cx: &mut A
         .bg(WHITE_A05)
         .border_1()
         .border_color(hexa(0xffffff, 0.07))
-        .whitespace_nowrap()
         .text_size(text_px(11.))
         .font_weight(W600)
         .text_color(TEXT_PILL)

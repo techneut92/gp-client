@@ -18,15 +18,17 @@ use gp_client_core::system::{
   APP_VERSION, BackendGate, BackendInfo, InstallKind, InstallOutcome, Release, RestartKind, RunningAs,
   SelfUpdateOutcome,
 };
-use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, base, point};
+use gpui_kit::{Entity, Modifiers, TestAppContext, TextRun, VisualTestContext, base, font, point};
 
 use super::SettingsView;
 use super::about::{self, run_message};
 use super::support::ETH_ADDR;
 use crate::i18n::{self, Locale, with_locale};
-use crate::store::headless::{Core, english, start};
+use crate::store::headless::{Core, english, real_text, start};
 use crate::store::{self, SettingsTab, Store, UiState, UpdateRun, UpdateStep};
-use crate::theme::{motion, px};
+use crate::theme::fonts::UI_FAMILY;
+use crate::theme::tokens::{COMPACT, LINE_HEIGHT_TEXT};
+use crate::theme::{exact, motion, px, text_px, text_size};
 use crate::views::SurfaceView;
 use crate::windows::{self, Surface};
 
@@ -953,4 +955,62 @@ fn copy_diagnostics_copies_what_core_reports(cx: &mut TestAppContext) {
   assert!(copied.contains("OS: Fedora Linux 44 (Workstation Edition)"), "{copied}");
   advance(&mut w, motion::COPY_FEEDBACK + Duration::from_millis(10));
   assert!(!read(&mut w, |view| view.about.copied));
+}
+
+/// The identities tab in every language, with `count` identities and the text as wide as on the screen.
+fn identities_in_every_language(count: usize, test: impl Fn(Locale, &mut Window<Core>)) {
+  for locale in Locale::ALL {
+    with_locale(locale, || {
+      let mut app = up_to_date();
+      app.identities = vec![identity("Work", AuthMethod::Password); count];
+      let mut w = open(app, SettingsTab::Identities, &mut real_text());
+      // The second frame has the scroll bar that the first one asks for.
+      draw(&mut w.vcx);
+      test(locale, &mut w);
+    });
+  }
+}
+
+/// Beside the longest name of a method, and also with a scroll bar.
+#[test]
+fn the_address_of_a_portal_is_whole_in_the_list_of_identities() {
+  identities_in_every_language(12, |locale, w| {
+    let place = w.vcx.debug_bounds("settings-portal-0").expect("the address");
+    let needs = w.vcx.update(|window, _| {
+      let text = "vpn.example.com";
+      let run = TextRun {
+        font: font(UI_FAMILY),
+        ..window.text_style().to_run(text.len())
+      };
+      let system = window.text_system();
+      system.shape_line(text.into(), text_px(11.5), &[run], None).width()
+    });
+    assert!(place.size.width >= needs, "{locale:?}: {place:?} for {needs:?}");
+  });
+}
+
+/// The button beside the title does not break the line below it, which leaves room for eight identities.
+#[test]
+fn the_head_of_the_identities_takes_little_of_the_compact_window() {
+  if !COMPACT {
+    return;
+  }
+  identities_in_every_language(8, |locale, w| {
+    let line = w
+      .vcx
+      .debug_bounds("settings-identities-desc")
+      .expect("the line below the title");
+    let lines = f32::from(line.size.height) / (text_size(12.5) * LINE_HEIGHT_TEXT);
+    assert_eq!(lines.round(), 1., "{locale:?}: {line:?}");
+    let button = w.vcx.debug_bounds("button-settings-add-identity").expect("the button");
+    assert!(line.top() >= button.bottom(), "{locale:?}: {line:?} {button:?}");
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+      w.vcx.simulate_scale_factor_change(scale);
+      draw(&mut w.vcx);
+      let hidden = w
+        .view
+        .read_with(&w.vcx, |view, _| view.scroll[&SettingsTab::Identities].max_offset().y);
+      assert_eq!(hidden, exact(0.), "{locale:?} at {scale}: nothing to scroll to");
+    }
+  });
 }

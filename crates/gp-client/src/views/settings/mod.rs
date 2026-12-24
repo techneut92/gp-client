@@ -20,7 +20,7 @@ use gpui_kit::{
 use crate::i18n;
 use crate::store::{self, SettingsTab};
 use crate::theme;
-use crate::theme::tokens::{ACCENT_SOFT, TEXT, W650};
+use crate::theme::tokens::{ACCENT_SOFT, COMPACT, TEXT, W650};
 use crate::theme::{px, text_px};
 use crate::widgets::card;
 use crate::widgets::header::{Header, WindowButton, WindowKind};
@@ -289,6 +289,13 @@ impl Render for SettingsView {
       SettingsTab::About => self.about_tab(&app, &run, window, cx),
     };
     let handle = self.scroll.get(&tab).cloned().unwrap_or_default();
+    // The footnote of the identities has a margin of its own. With less below it in the compact design, a list
+    // that just fits gets no scroll bar for empty space.
+    let bottom = if COMPACT && tab == SettingsTab::Identities {
+      6.
+    } else {
+      28.
+    };
     let pane = div()
       .relative()
       .flex_1()
@@ -299,7 +306,7 @@ impl Render for SettingsView {
           ElementId::Name(format!("settings-pane-{}", tab_value(tab)).into()),
           &handle,
         )
-        .child(div().px(px(22.)).pt(px(20.)).pb(px(28.)).child(content)),
+        .child(div().px(px(22.)).pt(px(20.)).pb(px(bottom)).child(content)),
       )
       .child(Toast::new("settings-saved", &self.toast));
     div()
