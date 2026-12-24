@@ -17,6 +17,7 @@ use crate::handle::{Command, CoreHandle, StoreCommand};
 use crate::identity::Identity;
 use crate::import::{self, ImportError};
 use crate::keyring::{PinStore, SecretService};
+use crate::pkcs11::{self, CertInfo};
 use crate::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent, ImportState, VaultStatus};
 use crate::session::{self, SessionCommand};
 #[cfg(windows)]
@@ -25,7 +26,7 @@ use crate::system::{self, SystemCommand};
 #[cfg(unix)]
 use crate::tiling;
 use crate::vault::{Vault, VaultError};
-use crate::{autostart, paths, pkcs11};
+use crate::{autostart, paths};
 
 /// The D-Bus bus the backend is reached on, or its named pipe on Windows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +202,13 @@ impl CoreState {
     tokio::task::spawn_blocking(move || op(&state))
       .await
       .expect("blocking operation panicked")
+  }
+
+  /// The smart-card certificates to choose from, which `module` reads from the card. Blocks.
+  pub(crate) fn certificates(&self, module: &str) -> Vec<CertInfo> {
+    pkcs11::enumerate(module)
+      .inspect_err(|e| tracing::warn!("pkcs11-tool not run: {e}"))
+      .unwrap_or_default()
   }
 
   pub(crate) fn session_cookies(&self, identity: &str) -> Vec<SessionCookie> {
@@ -532,11 +540,10 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
           .await;
       }
       StoreCommand::ScanCerts { module, reply } => {
+        let state = Arc::clone(&state);
         tokio::spawn(async move {
-          let certs = tokio::task::spawn_blocking(move || pkcs11::enumerate(&module))
+          let certs = tokio::task::spawn_blocking(move || state.certificates(&module))
             .await
-            .ok()
-            .and_then(|r| r.inspect_err(|e| tracing::warn!("pkcs11-tool not run: {e}")).ok())
             .unwrap_or_default();
           let _ = reply.send(certs);
         });

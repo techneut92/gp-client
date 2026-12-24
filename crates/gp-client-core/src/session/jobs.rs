@@ -287,8 +287,9 @@ impl JobCtx {
     let module = identity.module_path.rsplit('/').next().unwrap_or_default().to_owned();
     let mut certs: Vec<CertInfo> = Vec::new();
     let module_path = identity.module_path.clone();
+    let core = Arc::clone(&self.core);
     let mut scan =
-      (!module_path.is_empty()).then(|| tokio::task::spawn_blocking(move || pkcs11::enumerate(&module_path)));
+      (!module_path.is_empty()).then(|| tokio::task::spawn_blocking(move || core.certificates(&module_path)));
     let show = |certs: &[CertInfo]| Challenge::Pin {
       card: card.clone(),
       module: module.clone(),
@@ -303,10 +304,7 @@ impl JobCtx {
         () = self.cancel.cancelled() => return Err(DisconnectReason::User),
         scanned = async { scan.as_mut().expect("guarded").await }, if scan.is_some() => {
           scan = None;
-          certs = scanned
-            .ok()
-            .and_then(|r| r.inspect_err(|e| tracing::warn!("pkcs11-tool not run: {e}")).ok())
-            .unwrap_or_default();
+          certs = scanned.unwrap_or_default();
           self.local(None, Some(show(&certs)));
         }
         input = self.inputs.recv() => match input {
