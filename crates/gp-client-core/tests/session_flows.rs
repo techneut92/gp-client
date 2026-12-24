@@ -4,9 +4,7 @@
 #[path = "session_harness.rs"]
 mod harness;
 
-#[cfg(unix)]
 use std::sync::Arc;
-#[cfg(unix)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -20,10 +18,11 @@ use gp_client_core::protocol::{
   DisconnectReason, Extension, FailureKind, FileField, IpPreference, Secret, SignInUse, TunnelEngine,
 };
 #[cfg(unix)]
-use gp_client_core::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent};
-use gp_client_core::session::snapshot::{Challenge, GatewaySignInPrompt, HandlerStatus, Latency, Phase, Step};
+use gp_client_core::session::snapshot::AppSnapshot;
+use gp_client_core::session::snapshot::{
+  Challenge, ConnSnapshot, CoreEvent, GatewaySignInPrompt, HandlerStatus, Latency, Phase, Step,
+};
 use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, ProxyRefusal};
-#[cfg(unix)]
 use gp_client_core::single_instance::{self, Instance};
 use gp_mock_service::fake_sso::SsoRecord;
 use gp_mock_service::{Blackhole, Event};
@@ -36,7 +35,6 @@ use harness::{
 #[cfg(unix)]
 use harness::{applications, config_home, desktop_id};
 use serde_json::{Value, json};
-#[cfg(unix)]
 use tokio::sync::broadcast;
 
 fn request(start: &SsoRecord) -> &Value {
@@ -171,15 +169,14 @@ fn s02_portal_saml_browser() {
   });
 }
 
-#[cfg(unix)]
 fn browser_wait(c: &ConnSnapshot) -> bool {
   matches!(c.challenge, Some(Challenge::BrowserWait { .. }))
 }
 
 /// Scenario 2's `cb:` path (2.8 step 5, R14): a `globalprotectcallback:` start forwarded through the
 /// single-instance socket reaches the waiting sign-in, and its reply byte says whether it was taken.
-/// Runs in a network namespace of its own, where no other GP Client holds the socket.
-#[cfg(unix)]
+/// Runs in a network namespace of its own, where no other GP Client holds the socket. Windows has none, so
+/// the pipe there has a name of the test's own.
 #[test]
 fn s02b_callback_through_the_single_instance() {
   isolated_with(
@@ -193,7 +190,11 @@ fn s02b_callback_through_the_single_instance() {
       let mut browser = identity(AuthMethod::Saml);
       browser.auth_view = AUTH_VIEW_BROWSER.into();
       s.save(browser).await;
-      let Instance::Primary(listener) = single_instance::acquire(["gp-client".to_owned()]) else {
+      #[cfg(unix)]
+      let start = single_instance::acquire;
+      #[cfg(windows)]
+      let start = |args: Vec<String>| single_instance::acquire_as(&format!("{}.start", harness::pipe_name()), args);
+      let Instance::Primary(listener) = start(vec!["gp-client".to_owned()]) else {
         panic!("the namespace had a GP Client already");
       };
       let reveals = Arc::new(AtomicUsize::new(0));
@@ -206,10 +207,7 @@ fn s02b_callback_through_the_single_instance() {
       let forward = |url: &str| {
         let args = vec!["gp-client".to_owned(), url.to_owned()];
         async move {
-          match tokio::task::spawn_blocking(move || single_instance::acquire(args))
-            .await
-            .unwrap()
-          {
+          match tokio::task::spawn_blocking(move || start(args)).await.unwrap() {
             Instance::Forwarded { accepted } => accepted,
             _ => panic!("the callback start did not forward"),
           }

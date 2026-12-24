@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use gp_client_core::identity::AuthMethod;
+use gp_client_core::identity::{AuthMethod, EngineSetting};
 use gp_client_core::protocol::{DisconnectReason, FailureKind, Secret};
 use gp_client_core::session::snapshot::{Challenge, ConnSnapshot, Phase};
 use gp_client_core::session::{ChallengeAnswer, Notice, ProxyRefusal};
@@ -19,7 +19,7 @@ use gp_client_core::{Bus, CoreOptions, Zeroizing};
 use gp_mock_service::Event;
 use harness::{
   NAME, PORTAL, Session, WAIT, connected_state, dir, emit, expect, gate_is, identity, isolated, log, password_connect,
-  pipe_name, recheck, reply, session_info, start_core, user_disconnect,
+  password_prompt, pipe_name, recheck, reply, session_info, start_core, user_disconnect,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -230,6 +230,34 @@ fn a_backend_replaced_while_idle_is_asked_again_for_the_proxy() {
       s.finish().await;
     },
   );
+}
+
+/// Windows has no openconnect to refuse: an identity that asks for it, with a proxy, connects on the engine that
+/// the backend chooses.
+#[test]
+fn a_stored_openconnect_with_a_proxy_connects() {
+  isolated("a_stored_openconnect_with_a_proxy_connects", None, || async {
+    let address = "http://proxy.example.com:3128";
+    let request = json!({"target": {"server": PORTAL, "proxy": {"url": address}}, "tunnel": {"engine": null}});
+    let scenario = [
+      json!({"property": "Features", "value": ["tunnelEngine", "proxy"]}).to_string(),
+      expect("Probe"),
+      password_prompt(),
+      json!({"expect": "GPService2.ConnectAuth", "args": {"request": request}}).to_string(),
+      reply(json!(1), 0),
+      emit(1, connected_state(session_info(), "interactive")),
+      user_disconnect(1),
+    ];
+    let mut s = Session::start_text(&scenario.join("\n")).await;
+    let mut stored = identity(AuthMethod::Password);
+    stored.proxy = Secret::new(address);
+    stored.tunnel_engine = EngineSetting::Openconnect.as_str().into();
+    s.save(stored).await;
+    let connected = s.connect_and_wait().await;
+    assert_eq!((connected.has_proxy, connected.proxy_refused), (true, None));
+    s.disconnect_and_wait().await;
+    s.finish().await;
+  });
 }
 
 /// Re-check after an install finds the backend at once, from `Missing` as well as from `TooOld`, and an update

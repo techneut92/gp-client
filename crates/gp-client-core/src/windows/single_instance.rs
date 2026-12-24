@@ -117,6 +117,13 @@ pub fn acquire(args: impl IntoIterator<Item = String>) -> Instance {
   }
 }
 
+/// [`acquire`] under a name of a test's own, beside a GP Client that the user runs.
+#[cfg(feature = "test-support")]
+pub fn acquire_as(name: &str, args: impl IntoIterator<Item = String>) -> Instance {
+  let user = own_user().expect("the user of this process");
+  acquire_named(name, &user, &Message::from_args(args), READ_TIMEOUT)
+}
+
 /// `user` is the only owner of a pipe that gets the message. A held name whose pipes are all taken is
 /// tried again until `patience` runs out, and so is a name that its holder has just let go.
 fn acquire_named(name: &str, user: &str, message: &Message, patience: Duration) -> Instance {
