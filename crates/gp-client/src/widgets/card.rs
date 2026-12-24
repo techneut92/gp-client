@@ -390,7 +390,7 @@ pub fn term_note(text: impl Into<SharedString>) -> Div {
     .line_height(relative(1.5))
     .text_color(TEXT_HELP)
     .child(div().mt(px(2.)).child(icons::icon(Icon::Info, 14., 1.8, TEXT_HELP)))
-    .child(div().flex_1().child(text.into()))
+    .child(div().flex_1().min_w_0().child(text.into()))
 }
 
 /// The pill on an update row.

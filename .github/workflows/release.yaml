@@ -10,12 +10,15 @@ name: Release
 #   Arch             x86_64            packaging/arch/PKGBUILD in archlinux:base-devel
 #   Alpine           x86_64, aarch64   packaging/alpine/APKBUILD in alpine:3.25; allowed to fail, and
 #                                      shipped only when the musl build also passes the capture tests
+#   Windows          x86_64            packaging/windows/build.ps1, one installer for the app and the service;
+#                                      the service is the release that packaging/windows/service-tag.txt names
 #
 # An rc tag (vX.Y.Z-rc.N) puts the rc in every package version (scripts/check-version.sh --versions)
 # and in the Flatpak's metainfo, as a development release, and publishes a pre-release that is never
-# marked latest, with the [Unreleased] notes. The at_release checks (pending texts, i18n keys and
-# captures) gate a release tag only. After a release tag is published, the COPR job submits the same
-# version through copr.yaml.
+# marked latest, with the [Unreleased] notes. Only the installer for Windows has no rc in its name: it is
+# X.Y.Z, as its programs say. The at_release checks (pending texts, i18n keys and captures) gate a
+# release tag only. After a release tag is published, the COPR job submits the same version through
+# copr.yaml.
 
 on:
   push:
@@ -496,6 +499,86 @@ jobs:
             --sandbox-expose-path=$TMPDIR @env --env=XDG_RUNTIME_DIR=/run/user/$uid --env=GTK_A11Y=none $HELPER"
           cargo test -p gp-client-sso --test flows --locked -- --test-threads=1 flatpak::
 
+  windows:
+    name: Windows installer (x86_64)
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      # For OpenSSL in the service: the Perl for Windows, not the one of Git, and never without its assembly.
+      OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+      OPENSSL_RUST_USE_NASM: '1'
+    steps:
+      # The programs hold the paths they are built in, and build.ps1 refuses one that holds the folder of a user.
+      - name: Build outside the user folder and keep the line ends of the repository
+        run: |
+          git config --global core.autocrlf false
+          $drive = Split-Path -Qualifier $env:GITHUB_WORKSPACE
+          Add-Content $env:GITHUB_ENV "CARGO_HOME=$drive\cargo"
+          Add-Content $env:GITHUB_ENV "RUSTUP_HOME=$drive\rustup"
+          Add-Content $env:GITHUB_ENV "TEMP=$env:RUNNER_TEMP"
+          Add-Content $env:GITHUB_ENV "TMP=$env:RUNNER_TEMP"
+
+      - uses: actions/checkout@v7
+        with:
+          path: gp-client
+
+      - id: service
+        name: The release of the service that goes into the installer
+        run: Add-Content $env:GITHUB_OUTPUT "tag=$(Get-Content gp-client\packaging\windows\service-tag.txt)"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: techneut92/GlobalProtect-Service
+          ref: refs/tags/${{ steps.service.outputs.tag }}
+          path: GlobalProtect-Service
+
+      - name: Install NASM for the assembly of OpenSSL and aws-lc-sys
+        run: |
+          choco install nasm --version 3.2.0 --yes --no-progress
+          & "$env:ProgramFiles\NASM\nasm.exe" -v
+          Add-Content $env:GITHUB_PATH "$env:ProgramFiles\NASM"
+
+      # The runner has version 6.
+      - name: Install Inno Setup 7
+        env:
+          URL: https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+          SHA256: 8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest $env:URL -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne $env:SHA256) { throw "$env:URL has the SHA-256 $hash" }
+          $ended = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS' -Wait -PassThru
+          if ($ended.ExitCode) { throw "The setup of Inno Setup ended with $($ended.ExitCode)" }
+
+      # licenses.ps1 takes the licences of the standard library from the documentation.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-docs
+
+      - name: Install the toolchain that the service names
+        working-directory: GlobalProtect-Service
+        run: |
+          $channel = (Select-String '^channel *= *"(.+)"' rust-toolchain.toml).Matches[0].Groups[1].Value
+          rustup toolchain install $channel --profile minimal --component rust-docs --no-self-update
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            gp-client
+            GlobalProtect-Service
+
+      - name: Build the installer
+        run: gp-client\packaging\windows\build.ps1 -Backend GlobalProtect-Service
+
+      # Without the .sha256 beside it: the publish job lists every asset in SHA256SUMS.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: gp-client/target/installer/gp-client-${{ needs.version.outputs.version }}-x64-setup.exe
+          if-no-files-found: error
+
   publish:
     name: publish the release
     # The Alpine job may fail; every other job must have passed.
@@ -504,8 +587,8 @@ jobs:
       needs.release-checks.result == 'success' && needs.native.result == 'success' &&
       needs.deb-smoke.result == 'success' && needs.rpm-smoke.result == 'success' &&
       needs.arch.result == 'success' && needs.flatpak.result == 'success' &&
-      needs.flatpak-flows.result == 'success'
-    needs: [version, release-checks, native, deb-smoke, rpm-smoke, arch, alpine, flatpak, flatpak-flows]
+      needs.flatpak-flows.result == 'success' && needs.windows.result == 'success'
+    needs: [version, release-checks, native, deb-smoke, rpm-smoke, arch, alpine, flatpak, flatpak-flows, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -15,20 +15,17 @@ use crate::system::SelfUpdateOutcome;
 /// close this app, or refused it the rights of an administrator, or it said itself why it could not go on.
 const NOTHING_DONE: [i32; 3] = [1, 2, 7];
 
-/// Checks `installer`, puts it into `folder` as `name` and gives its path to `start`, which waits for its end. The
-/// installer asks for the rights that it needs, and closes this app before it replaces a file.
+/// Compares `installer` with `sum`, puts it into `folder` as `name` and gives its path to `start`, which waits for its
+/// end. The installer asks for the rights that it needs, and closes this app before it replaces a file.
 pub(crate) fn run(
   folder: &Path,
   name: &str,
   installer: &[u8],
-  sums: &[u8],
+  sum: &str,
   start: impl FnOnce(&Path) -> io::Result<Option<i32>>,
 ) -> SelfUpdateOutcome {
   let failed = |detail: String| SelfUpdateOutcome::Failed { detail };
-  let Some(sum) = listed(&String::from_utf8_lossy(sums), name) else {
-    return failed(format!("SHA256SUMS does not have {name}"));
-  };
-  if sha256(installer).as_deref() != Some(sum.as_str()) {
+  if sha256(installer).as_deref() != Some(sum) {
     return SelfUpdateOutcome::ChecksumMismatch;
   }
   clear(folder);
@@ -70,8 +67,8 @@ fn place(path: &Path, installer: &[u8]) -> io::Result<File> {
 }
 
 /// The sum that `sums`, as `sha256sum` writes it, has for `name`.
-fn listed(sums: &str, name: &str) -> Option<String> {
-  sums.lines().find_map(|line| {
+pub(crate) fn listed(sums: &[u8], name: &str) -> Option<String> {
+  String::from_utf8_lossy(sums).lines().find_map(|line| {
     let (sum, file) = line.split_once(' ')?;
     let file = file.strip_prefix([' ', '*']).unwrap_or(file);
     (file.trim_end() == name).then(|| sum.to_ascii_lowercase())
@@ -109,18 +106,19 @@ mod tests {
   fn an_installer_with_another_sum_never_runs() {
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("updates");
-    let outcome = |sums: &str| {
-      run(&folder, NAME, b"installer", sums.as_bytes(), |_| {
-        panic!("it ran with {sums:?}")
-      })
-    };
-    let other = format!("{}  {NAME}\n", "0".repeat(64));
-    assert_eq!(outcome(&other), SelfUpdateOutcome::ChecksumMismatch);
-    assert_eq!(outcome(&format!("  {NAME}\n")), SelfUpdateOutcome::ChecksumMismatch);
-    for sums in ["", &format!("{SUM}  another-{NAME}\n"), &format!("{SUM}\n")] {
-      assert!(matches!(outcome(sums), SelfUpdateOutcome::Failed { .. }), "{sums:?}");
+    for sums in [format!("{}  {NAME}\n", "0".repeat(64)), format!("  {NAME}\n")] {
+      let sum = listed(sums.as_bytes(), NAME).unwrap();
+      let outcome = run(&folder, NAME, b"installer", &sum, |_| panic!("it ran with {sums:?}"));
+      assert_eq!(outcome, SelfUpdateOutcome::ChecksumMismatch);
     }
     assert!(!folder.exists());
+  }
+
+  #[test]
+  fn an_installer_without_a_line_of_its_own_has_no_sum() {
+    for sums in ["", &format!("{SUM}  another-{NAME}\n"), &format!("{SUM}\n")] {
+      assert_eq!(listed(sums.as_bytes(), NAME), None, "{sums:?}");
+    }
   }
 
   #[test]
@@ -142,7 +140,8 @@ mod tests {
       ),
     ] {
       let sums = format!("{}  other\n{} *{NAME}\n", "0".repeat(64), SUM.to_uppercase());
-      let got = run(&folder, NAME, b"installer", sums.as_bytes(), |path| {
+      let sum = listed(sums.as_bytes(), NAME).unwrap();
+      let got = run(&folder, NAME, b"installer", &sum, |path| {
         assert_eq!(fs::read(path).unwrap(), b"installer");
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "nothing beside it");
         assert!(fs::write(path, "another").is_err());

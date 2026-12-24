@@ -64,13 +64,6 @@ versions **independently** of the backend (which the GUI updates from
 - **A question before another VPN on Windows can stop working.** When connecting
   can remove or stop the network adapter of another program, GP Client names it and
   asks first. It asks once for each adapter, and Cancel leaves everything as it is.
-- **A smaller and more readable design on Windows.** The windows, the distances
-  and the icons are three quarters of their size on Linux. Texts shrink less, so
-  the smallest ones stay readable, and the greys of the texts are lighter: each of
-  them now has the contrast that WCAG asks for. The editor, the settings and their
-  side menu are a little larger in proportion, for the texts. In the list of
-  identities a sign-in with a username and password is called "Password", which
-  fits. Nothing changes on Linux.
 - **An installer for Windows 11.** One program installs the app and the service,
   in English or Dutch. It downloads the network adapter Wintun from its makers,
   after you accept their licence, and takes the official zip beside it when there
@@ -85,6 +78,12 @@ versions **independently** of the backend (which the GUI updates from
   While no release has an installer for Windows, your version counts as the newest.
 
 ### Changed
+- **A smaller and more readable design.** The windows, the distances and the icons
+  are three quarters of their size in 2.1.0. Texts shrink less, so the smallest ones
+  stay readable, and the greys of the texts are lighter: each of them now has the
+  contrast that WCAG asks for. The editor, the settings and their side menu are a
+  little larger in proportion, for the texts. In the list of identities a sign-in
+  with a username and password is called "Password", which fits.
 - **One message for a gateway that the tunnel engine cannot serve.** It gives
   the reason and no longer advises the openconnect engine. The line above the
   button now shows what the backend advises to do next
@@ -143,6 +142,7 @@ versions **independently** of the backend (which the GUI updates from
   reads as a sentence now, and the setup screen says "hoofd-PIN" everywhere.
 - **Frisian spelling.** "Ûntskoattelje" and "Út" had lost their accent in five
   texts.
+- **No loose dots beside the ring** that turns while GP Client connects.
 
 ## [2.1.0] - 2026-12-24
 

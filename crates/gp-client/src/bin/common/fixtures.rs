@@ -51,8 +51,8 @@ fn identity(name: &str, auth_method: AuthMethod) -> IdentitySummary {
   }
 }
 
-/// The identities of the 1.6.1 fixture vault, in its order (reshoot.toml).
-fn reshoot() -> Vec<IdentitySummary> {
+/// The identities of the fixture vault, in its order.
+fn vault_identities() -> Vec<IdentitySummary> {
   let card = |name: &str, cert_id: &str| IdentitySummary {
     smart_card: Some(SmartCardRef {
       module_path: "/usr/lib64/opensc-pkcs11.so".into(),
@@ -164,10 +164,9 @@ fn release(version: &str) -> Release {
   }
 }
 
-/// Settings as the re-shoot saw them, on a 2.0 host: a bundle Flatpak on the GNOME 50 runtime, the
-/// backend 1.7.0 running, both up to date.
+/// Settings on a bundle Flatpak with the GNOME 50 runtime, the backend 1.7.0 running, both up to date.
 fn settings(app: &mut AppSnapshot) {
-  app.identities = reshoot();
+  app.identities = vault_identities();
   app.config.selected_identity = Some("Auto detect".into());
   app.system.backend = Some(BackendInfo {
     version: "1.7.0 (abcdef123)".into(),
@@ -222,8 +221,7 @@ pub(crate) fn conn(name: &str) -> Result<ConnSnapshot> {
   })
 }
 
-/// The main window's states (ui-main 6.3, 1.18), for the identity "Auto detect" of the reshoot
-/// vault.
+/// The main window's states (ui-main 6.3, 1.18), for the identity "Auto detect" of the fixture vault.
 fn main_conn(name: &str) -> Result<ConnSnapshot> {
   let auto = Some("Auto detect".to_owned());
   let busy = |challenge: Challenge| ConnSnapshot {
@@ -555,10 +553,10 @@ pub(crate) fn app(name: &str) -> Result<AppSnapshot> {
   Ok(app)
 }
 
-/// The 1.6.1 fixture vault unlocked, as the reshoot shot it: no keyring, no tray.
+/// The fixture vault unlocked: no keyring, no tray.
 fn main_app(name: &str) -> Result<AppSnapshot> {
   let mut app = AppSnapshot {
-    identities: reshoot(),
+    identities: vault_identities(),
     ..AppSnapshot::default()
   };
   app.system.gate = Some(BackendGate::Ok);
@@ -568,8 +566,8 @@ fn main_app(name: &str) -> Result<AppSnapshot> {
   app.vault.unlocked = true;
   app.config.selected_identity = Some("Auto detect".into());
   match name {
-    "reshoot" => {}
-    "reshoot-card" => app.config.selected_identity = Some("Card stored".into()),
+    "vault" => {}
+    "vault-card" => app.config.selected_identity = Some("Card stored".into()),
     "vpnc-rejected" => app.identities[0].vpnc_script_rejected = true,
     "update" => {
       app.updates.app = Some(Ok(release(UPDATE)));

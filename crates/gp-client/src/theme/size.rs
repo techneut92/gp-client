@@ -49,7 +49,7 @@ mod tests {
 
   #[test]
   fn the_full_design_keeps_every_size() {
-    for size in [0., 1., 11., 12.5, 460., 822., -8.] {
+    for size in [0., 1., 11., 12.5, 460., 824., -8.] {
       assert_eq!(scaled(size, false), size);
       assert_eq!(scaled_text(size, false), size);
     }

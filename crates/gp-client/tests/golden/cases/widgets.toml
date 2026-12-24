@@ -1,8 +1,6 @@
 # The widget gallery: every control of the widgets module in its states, on the window background.
-# Window "gallery" opens `widgets::gallery::Gallery` at `widgets::gallery::SIZE` (1760x1240) and
-# writes target/capture/widgets/<name>.png. A new 2.0 surface: no 1.6.1 reference, so each case
-# compares with its reviewed 2.0 golden, tests/golden/v2/widgets/<name>.png. A new case stays
-# pending_review until the owner has reviewed its capture.
+# Window "gallery" opens `widgets::gallery::Gallery` at `widgets::gallery::SIZE`, drawn as 1320x930, and
+# writes target/capture/widgets/<name>.png.
 #
 # `page` names a `widgets::gallery::GalleryPage` (`GalleryPage::from_name`): rest, select, identity,
 # certificate, flipped, context-menu or focus. A page is staged after the gallery's first frame at
@@ -19,39 +17,74 @@ name = "gallery"
 window = "gallery"
 page = "rest"
 phase_ms = 1000
+pending_review = "the smaller design"
+
+[[case.clip]]
+rect = [675, 466, 295, 162]
+reason = "the list of gateways scrolls"
 
 [[case]]
 name = "gallery-select"
 window = "gallery"
 page = "select"
 phase_ms = 1000
+pending_review = "the smaller design"
+
+[[case.clip]]
+rect = [675, 466, 295, 162]
+reason = "the list of gateways scrolls"
 
 [[case]]
 name = "gallery-identity"
 window = "gallery"
 page = "identity"
 phase_ms = 1000
+pending_review = "the smaller design"
+
+[[case.clip]]
+rect = [675, 466, 295, 162]
+reason = "the list of gateways scrolls"
 
 [[case]]
 name = "gallery-certificate"
 window = "gallery"
 page = "certificate"
 phase_ms = 1000
+pending_review = "the smaller design"
+
+[[case.clip]]
+rect = [675, 466, 295, 162]
+reason = "the list of gateways scrolls"
 
 [[case]]
 name = "gallery-flipped"
 window = "gallery"
 page = "flipped"
 phase_ms = 1000
+pending_review = "the smaller design"
+
+[[case.clip]]
+rect = [675, 466, 295, 162]
+reason = "the list of gateways scrolls"
 
 [[case]]
 name = "gallery-context-menu"
 window = "gallery"
 page = "context-menu"
 phase_ms = 1000
+pending_review = "the smaller design"
+
+[[case.clip]]
+rect = [675, 466, 295, 162]
+reason = "the list of gateways scrolls"
 
 [[case]]
 name = "gallery-focus"
 window = "gallery"
 page = "focus"
 phase_ms = 1000
+pending_review = "the smaller design"
+
+[[case.clip]]
+rect = [675, 466, 295, 162]
+reason = "the list of gateways scrolls"

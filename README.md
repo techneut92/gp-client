@@ -12,15 +12,15 @@ window or your browser), a **certificate file** or a **password**; keep your
 connections in an encrypted vault; and run the tunnel from the tray.
 
 GP Client 2.0 is a native Rust app drawn with [GPUI](https://www.gpui.rs/). It
-keeps the look, the settings and the vault of 1.6, so an upgrade keeps every
-identity. The tunnel itself runs in the separate `gpservice` backend of
+keeps the settings and the vault of 1.6, so an upgrade keeps every identity. The
+tunnel itself runs in the separate `gpservice` backend of
 [GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service).
 
 > **GlobalProtect** is a trademark of Palo Alto Networks. This is an independent,
 > compatible client and is not affiliated with or endorsed by Palo Alto Networks.
 
 <p align="center">
-  <img width="440" src="docs/screenshots/main_disconnected.png" alt="GP Client, ready to connect with a smart-card identity">
+  <img width="345" src="docs/screenshots/main_disconnected.png" alt="GP Client, ready to connect">
 </p>
 
 ## Contents
@@ -163,7 +163,7 @@ There is no release for Windows yet. This is what its installer does.
 You need Windows 11 on x64 and the rights of an administrator. The sign-in window needs WebView2, which is a part of
 Windows 11; Setup says so when it is missing.
 
-1. Compare the SHA-256 of `gp-client-<version>-x64-setup.exe` with the one that is published beside it:
+1. Compare the SHA-256 of `gp-client-<version>-x64-setup.exe` with the one in `SHA256SUMS` of the same release:
    `Get-FileHash gp-client-<version>-x64-setup.exe`. The installer has no signature, so this is the only way to see that
    it is the right file, and Windows warns when you start it for the first time.
 2. Double-click it. Windows asks for the rights by itself, so do not choose "Run as administrator": Setup then knows
@@ -347,7 +347,8 @@ The repository is a Cargo workspace:
 `WAYLAND_DISPLAY` and `DISPLAY` unset: they start their own D-Bus, weston and
 Xvfb instances and a mock backend.
 `cargo test -p gp-client --features capture --locked` draws every window
-without a display and compares it with the reviewed screenshots; the report is
+without a display and compares it with its picture in
+`crates/gp-client/tests/golden/v2`; the report is
 `target/capture/report.html`. On a workstation, `scripts/cargo-serial` runs one
 cargo build at a time.
 
