@@ -465,6 +465,7 @@ pub(crate) fn app(name: &str) -> Result<AppSnapshot> {
       app.identities.clear();
     }
     "backend-missing" => app.system.gate = Some(BackendGate::Missing),
+    "backend-untrusted" => app.system.gate = Some(BackendGate::Untrusted),
     "settings" => settings(&mut app),
     "settings-deleted" => {
       settings(&mut app);

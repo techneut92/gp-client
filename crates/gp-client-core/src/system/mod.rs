@@ -76,6 +76,9 @@ impl Default for SystemInfo {
 pub enum BackendGate {
   Ok,
   Missing,
+  /// Something is there under its name that is not known to be the backend. Only Windows finds this: on Linux
+  /// the system says who may have the name.
+  Untrusted,
   TooOld,
   TooNew,
 }
@@ -86,6 +89,7 @@ impl BackendGate {
     match self {
       Self::Ok => "ok",
       Self::Missing => "missing",
+      Self::Untrusted => "untrusted",
       Self::TooOld => "tooOld",
       Self::TooNew => "tooNew",
     }
@@ -296,11 +300,11 @@ impl AppSnapshot {
   /// The backend release to update to: newer than the running service and than what an install
   /// already put in place. A 1.6.x service (`TooOld`) serves no version, so any offered release is
   /// newer than it; every later one does, so without its version nothing is offered. `None` until
-  /// the gate is read and while no backend is installed (S2).
+  /// the gate is read and while no backend is found (S2).
   pub fn backend_update(&self) -> Option<&Release> {
     let release = self.updates.backend.as_ref()?.as_ref().ok()?;
     let gate = self.system.gate?;
-    if gate == BackendGate::Missing {
+    if matches!(gate, BackendGate::Missing | BackendGate::Untrusted) {
       return None;
     }
     let offered = updates::parse_version(&release.version)?;
@@ -755,6 +759,7 @@ mod tests {
     assert!(!backend("1.9.0", too_new, None), "no 1.x release is newer than it");
     assert!(!backend("1.9.0", too_new, Some("2.0.0 (abcdef123)")));
     assert!(!backend("1.7.2", Some(BackendGate::Missing), None), "S2");
+    assert!(!backend("1.7.2", Some(BackendGate::Untrusted), None));
     assert!(!backend("1.7.2", None, None), "the gate is not read yet");
   }
 

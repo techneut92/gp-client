@@ -55,6 +55,20 @@ impl MainView {
     scrolled("backend", &self.scroll, content)
   }
 
+  /// Something else has the name of the backend. An install would not take it away, so there is only advice.
+  pub(super) fn untrusted(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    let content = wrap()
+      .child(LanguagePicker::new(&self.language))
+      .child(hero(
+        Icon::ShieldAlert,
+        Icon::Exclaim,
+        i18n::main_backend_title_untrusted(),
+        i18n::main_backend_sub_untrusted(),
+      ))
+      .child(self.recheck(false, cx));
+    scrolled("backend-untrusted", &self.scroll, content)
+  }
+
   /// `content` with the system type, the install button and the commands to install by hand.
   fn with_install(&mut self, content: Div, outdated: bool, app: &AppSnapshot, cx: &mut Context<Self>) -> Div {
     let option = self.install_option(app, cx).cloned();

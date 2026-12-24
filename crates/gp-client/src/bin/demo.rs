@@ -61,13 +61,14 @@ use tokio::sync::{broadcast, watch};
 use crate::windows::Surface;
 
 /// The states with a short name: the window, and the names in `fixtures`.
-const SHORT: [(&str, Window, &str, &str, &str); 6] = [
+const SHORT: [(&str, Window, &str, &str, &str); 7] = [
   ("connected", Window::Main, "connected", "unlocked", "default"),
   ("pin", Window::Main, "pin", "unlocked", "default"),
   ("failed", Window::Main, "auth-failed", "unlocked", "default"),
   ("locked", Window::Main, "idle", "locked", "default"),
   ("settings", Window::Settings, "idle", "settings", "settings-general"),
   ("missing", Window::Main, "idle", "backend-missing", "default"),
+  ("untrusted", Window::Main, "idle", "backend-untrusted", "default"),
 ];
 const LANGUAGES: [&str; 3] = ["en", "nl", "fy"];
 /// How often a window is drawn before its picture is taken, with [`LOOK`] between two frames: a view

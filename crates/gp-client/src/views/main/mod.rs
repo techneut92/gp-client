@@ -55,6 +55,7 @@ enum Screen {
   Backend {
     outdated: bool,
   },
+  BackendUntrusted,
   BackendTooNew,
   Setup,
   Lock,
@@ -69,6 +70,7 @@ fn screen(app: &AppSnapshot) -> Screen {
     None => Screen::Boot,
     Some(BackendGate::TooNew) => Screen::BackendTooNew,
     Some(BackendGate::Missing) => Screen::Backend { outdated: false },
+    Some(BackendGate::Untrusted) => Screen::BackendUntrusted,
     Some(BackendGate::TooOld) => Screen::Backend { outdated: true },
     Some(BackendGate::Ok) if !app.vault.exists => Screen::Setup,
     Some(BackendGate::Ok) if app.vault.unlocked => Screen::Unlocked,
@@ -515,6 +517,7 @@ impl Render for MainView {
       Screen::Boot => div().into_any_element(),
       Screen::Import => self.import(&app, cx),
       Screen::Backend { outdated } => self.backend(outdated, &app, cx),
+      Screen::BackendUntrusted => self.untrusted(cx),
       Screen::BackendTooNew => self.too_new(&app, cx),
       Screen::Setup => self.setup(&app, cx),
       Screen::Lock => self.lock(&app, cx),
@@ -666,6 +669,8 @@ mod unit {
     assert_eq!(screen(&app), Screen::Boot);
     app.system.gate = Some(BackendGate::Missing);
     assert_eq!(screen(&app), Screen::Backend { outdated: false });
+    app.system.gate = Some(BackendGate::Untrusted);
+    assert_eq!(screen(&app), Screen::BackendUntrusted);
     app.system.gate = Some(BackendGate::TooOld);
     assert_eq!(screen(&app), Screen::Backend { outdated: true });
     app.system.gate = Some(BackendGate::TooNew);

@@ -166,7 +166,7 @@ pub(super) fn app_cell(app: &AppSnapshot) -> Cell {
 pub(super) fn backend_cell(app: &AppSnapshot) -> Cell {
   match app.system.gate {
     None => Cell::Init,
-    Some(BackendGate::Missing) => Cell::Missing,
+    Some(BackendGate::Missing | BackendGate::Untrusted) => Cell::Missing,
     Some(_) => match &app.updates.backend {
       None => Cell::Init,
       Some(Err(e)) => Cell::CheckFailed(*e),
@@ -187,6 +187,7 @@ pub(super) fn backend_text(app: &AppSnapshot) -> String {
   match (app.system.gate, &app.system.backend) {
     (None, _) => NONE.to_owned(),
     (Some(BackendGate::Missing), _) => i18n::settings_not_installed().to_owned(),
+    (Some(BackendGate::Untrusted), _) => i18n::settings_backend_untrusted().to_owned(),
     (Some(_), Some(info)) => info
       .release()
       .map_or_else(|| info.version.clone(), |release| format!("v{release}")),
@@ -300,7 +301,7 @@ fn app_rows(app: &AppSnapshot) -> Vec<DetailRow> {
 /// The backend's rows, as [`app_rows`].
 fn backend_rows(app: &AppSnapshot) -> Vec<DetailRow> {
   let version = DetailRow::new(i18n::settings_lbl_version(), backend_text(app));
-  let mut rows = vec![if app.system.gate == Some(BackendGate::Missing) {
+  let mut rows = vec![if backend_cell(app) == Cell::Missing {
     version.color(RED)
   } else {
     version
@@ -798,6 +799,11 @@ mod tests {
     assert_eq!((look.pill, look.spinning), (None, false));
     assert!(!has_update(&app));
     assert!(plan(&app, &UpdateRun::default()).is_empty());
+
+    app.system.gate = Some(BackendGate::Untrusted);
+    assert_eq!(backend_cell(&app), Cell::Missing);
+    assert_eq!(with_locale(Locale::En, || backend_text(&app)), "unknown program");
+    assert!(!has_update(&app));
   }
 
   #[test]

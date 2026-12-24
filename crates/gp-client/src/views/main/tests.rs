@@ -798,7 +798,12 @@ fn re_check_asks_core_for_the_gate(cx: &mut TestAppContext) {
 fn the_backend_screens_offer_only_to_check_again(cx: &mut TestAppContext) {
   let (core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
   assert!(!core.app.borrow().system.install_options.is_empty());
-  for gate in [BackendGate::Missing, BackendGate::TooOld, BackendGate::TooNew] {
+  for gate in [
+    BackendGate::Missing,
+    BackendGate::Untrusted,
+    BackendGate::TooOld,
+    BackendGate::TooNew,
+  ] {
     core.app.send_modify(|app| app.system.gate = Some(gate));
     draw(&mut vcx);
     assert!(vcx.debug_bounds("button-recheck").is_some(), "{gate:?}");
