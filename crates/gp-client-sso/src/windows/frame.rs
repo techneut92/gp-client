@@ -5,6 +5,7 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::fmt::Write;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -491,7 +492,7 @@ impl Frame {
       ShellExecuteW(
         Some(self.window),
         w!("open"),
-        &HSTRING::from(target),
+        &HSTRING::from(escaped(target)),
         None,
         None,
         SW_SHOWNORMAL,
@@ -739,10 +740,69 @@ impl Frame {
   }
 }
 
+/// `link` as one argument of the app that opens it, whose command has it in quotation marks. What no address may hold,
+/// such as a quotation mark or a space, becomes `%XX`, as a browser does it.
+fn escaped(link: &str) -> String {
+  const ALLOWED: &[u8] = b"-._~:/?#[]@!$&'()*+,;=";
+  let link = link.as_bytes();
+  let mut escaped = String::with_capacity(link.len());
+  for (at, byte) in link.iter().enumerate() {
+    let code = link.get(at + 1..at + 3).unwrap_or_default();
+    let is_escape = *byte == b'%' && code.len() == 2 && code.iter().all(u8::is_ascii_hexdigit);
+    if is_escape || byte.is_ascii_alphanumeric() || ALLOWED.contains(byte) {
+      escaped.push(char::from(*byte));
+    } else {
+      let _ = write!(escaped, "%{byte:02X}");
+    }
+  }
+  escaped
+}
+
 unsafe extern "system" fn window_procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
   let frame = FRAME.with(|frame| frame.get().cloned());
   frame
     .and_then(|frame| frame.message(message, wparam, lparam))
     // SAFETY: the arguments are those of the message.
     .unwrap_or_else(|| unsafe { DefWindowProcW(window, message, wparam, lparam) })
+}
+
+#[cfg(test)]
+mod tests {
+  use windows::Win32::Foundation::{HLOCAL, LocalFree};
+  use windows::Win32::UI::Shell::CommandLineToArgvW;
+
+  use super::*;
+
+  /// The arguments that an app gets for `link`, with the command that apps register.
+  fn arguments(link: &str) -> Vec<String> {
+    let command = HSTRING::from(r#""C:\Program Files\app.exe" "%1""#.replace("%1", link));
+    let mut count = 0;
+    // SAFETY: the command lives until the call returns, which gives `count` texts in one block that is freed after.
+    unsafe {
+      let list = CommandLineToArgvW(&command, &raw mut count);
+      let arguments = std::slice::from_raw_parts(list, usize::try_from(count).unwrap());
+      let arguments = arguments.iter().map(|text| text.to_string().unwrap()).collect();
+      LocalFree(Some(HLOCAL(list.cast())));
+      arguments
+    }
+  }
+
+  #[test]
+  fn a_link_is_one_argument_of_its_app() {
+    for (link, expected) in [
+      (r#"app:x" --flag "y"#, "app:x%22%20--flag%20%22y"),
+      (r"app:x\", "app:x%5C"),
+      ("app:%USERNAME%`<\u{e9}\n>", "app:%25USERNAME%25%60%3C%C3%A9%0A%3E"),
+      ("app:100%", "app:100%25"),
+      (
+        "app://host/verify?challenge=a%22%2Fb+c&x=[1]#d",
+        "app://host/verify?challenge=a%22%2Fb+c&x=[1]#d",
+      ),
+    ] {
+      let escaped = escaped(link);
+      assert_eq!(escaped, expected);
+      assert_eq!(arguments(&escaped)[1..], [expected]);
+    }
+    assert_eq!(arguments(r#"app:x" --flag "y"#).len(), 4, "the case that this is for");
+  }
 }
