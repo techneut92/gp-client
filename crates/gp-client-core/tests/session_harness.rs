@@ -269,7 +269,7 @@ where
   let root = tmp.path();
   let mut command = own_process(root, setup.private_net);
   command
-    .args(["--exact", name, "--nocapture", "--test-threads=1"])
+    .args(["--exact", name, "--nocapture", "--test-threads=1", "--include-ignored"])
     .env(ROLE_ENV, "child")
     .env(DIR_ENV, root)
     .env(fake_sso::RECORD_ENV, root.join("sso-record.jsonl"))
@@ -508,14 +508,17 @@ pub fn start_core(helper: PathBuf) -> CoreHandle {
     bus: gp_client_core::Bus::Session,
     helper,
   });
+  // A service in a console, for `real_service.rs`.
+  #[cfg(windows)]
+  let (name, trust) = match std::env::var("GP_SERVICE_PIPE") {
+    Ok(name) => (name, gp_client_core::Trust::Administrators),
+    Err(_) => (pipe_name(), gp_client_core::Trust::SameUser),
+  };
   #[cfg(windows)]
   let core = gp_client_core::system::test_support::start(
     &dir(),
     CoreOptions {
-      bus: gp_client_core::Bus::Pipe {
-        name: pipe_name(),
-        trust: gp_client_core::Trust::SameUser,
-      },
+      bus: gp_client_core::Bus::Pipe { name, trust },
       helper,
     },
   );
