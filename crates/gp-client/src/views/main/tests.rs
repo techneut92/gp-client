@@ -23,7 +23,7 @@ use crate::store::{GatewayChoice, Install, MainRoute};
 use crate::theme::fonts::UI_FAMILY;
 use crate::theme::motion::{RECHECK_RESET, T_RECHECK_ROTATE};
 use crate::theme::tokens::{COMPACT, LINE_HEIGHT_TEXT};
-use crate::theme::{text_px, text_size};
+use crate::theme::{exact, text_px, text_size};
 use crate::views::SurfaceView;
 use crate::windows::{self, Surface};
 
@@ -358,6 +358,56 @@ fn update() -> AppSnapshot {
     url: String::new(),
   }));
   app
+}
+
+/// Beside all the buttons that the header can have, in the design of this system.
+#[test]
+fn no_state_is_cut_in_the_header() {
+  let ended = ConnSnapshot {
+    ended: Some(DisconnectReason::Dropped {
+      retries: 1,
+      failure: None,
+    }),
+    ..ConnSnapshot::default()
+  };
+  let phases = [
+    Phase::Authenticating,
+    Phase::Connected,
+    Phase::Disconnecting { cancelling: false },
+    Phase::Reconnecting {
+      retry: 1,
+      gives_up_at: 0,
+    },
+  ];
+  let states = phases.map(|phase| ConnSnapshot { phase, ..connected() });
+  let states: Vec<_> = states.into_iter().chain([ConnSnapshot::default(), ended]).collect();
+  in_every_language(|locale, cx| {
+    let (core, mut vcx) = open_in(locale, ConnSnapshot::default(), update(), cx);
+    for conn in &states {
+      core.conn.send_replace(conn.clone());
+      let word = i18n::status_short(conn);
+      for scale in SCALES {
+        vcx.simulate_scale_factor_change(scale);
+        draw(&mut vcx);
+        let place = vcx.debug_bounds("status-text").expect("the state");
+        let needs = vcx.update(|window, _| {
+          let run = TextRun {
+            font: font(UI_FAMILY),
+            ..window.text_style().to_run(word.len())
+          };
+          let shaped = window
+            .text_system()
+            .shape_line(word.into(), text_px(11.5), &[run], None);
+          shaped.width()
+        });
+        // A length is drawn in whole pixels of the screen.
+        assert!(
+          place.size.width + exact(1. / scale) >= needs,
+          "{locale:?} {word} at {scale}: {place:?} for {needs:?}"
+        );
+      }
+    }
+  });
 }
 
 /// Two notices, or one and the update banner.

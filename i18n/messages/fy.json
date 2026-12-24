@@ -523,6 +523,7 @@
   "tls_reason_expired": "It sertifikaat is ferrûn.",
   "tls_reason_handshake": "De server koe gjin kompatibele TLS-ferbining opsette.",
   "tls_reason_hostname": "It sertifikaat komt net oerien mei de hostnamme fan dizze server.",
+  "status_reconnecting_short": "Opnij ferbine…",
   "tls_reason_invalid": "It sertifikaat fan de server koe net ferifiearre wurde.",
   "tls_reason_not_yet_valid": "It sertifikaat is noch net jildich.",
   "tls_reason_untrusted": "It sertifikaat is útjûn troch in net-fertroude ynstânsje.",

@@ -192,7 +192,13 @@ impl RenderOnce for StatusPill {
       .text_size(text_px(11.5))
       .text_color(TEXT_PILL)
       .child(dot)
-      .child(div().min_w_0().truncate().child(self.text))
+      .child(
+        div()
+          .debug_selector(|| "status-text".into())
+          .min_w_0()
+          .truncate()
+          .child(self.text),
+      )
   }
 }
 

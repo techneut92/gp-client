@@ -523,6 +523,7 @@
   "tls_reason_expired": "The certificate has expired.",
   "tls_reason_handshake": "The server could not establish a compatible TLS connection.",
   "tls_reason_hostname": "The certificate does not match this server's hostname.",
+  "status_reconnecting_short": "Reconnecting…",
   "tls_reason_invalid": "The server's certificate could not be verified.",
   "tls_reason_not_yet_valid": "The certificate is not valid yet.",
   "tls_reason_untrusted": "The certificate was issued by an untrusted authority.",

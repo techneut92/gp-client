@@ -211,6 +211,7 @@ pub(crate) fn status(conn: &ConnSnapshot) -> &'static str {
 pub(crate) fn status_short(conn: &ConnSnapshot) -> &'static str {
   match (conn.kind(), &conn.phase) {
     (1, Phase::Disconnecting { .. }) => status_disconnecting_short(),
+    (4, _) => status_reconnecting_short(),
     _ => status(conn),
   }
 }
@@ -1155,19 +1156,27 @@ mod tests {
   }
 
   #[test]
-  fn the_header_has_its_own_word_for_disconnecting() {
-    let disconnecting = ConnSnapshot {
-      phase: Phase::Disconnecting { cancelling: false },
+  fn the_header_has_its_own_words_for_disconnecting_and_reconnecting() {
+    let [disconnecting, reconnecting] = [
+      Phase::Disconnecting { cancelling: false },
+      Phase::Reconnecting {
+        retry: 1,
+        gives_up_at: 0,
+      },
+    ]
+    .map(|phase| ConnSnapshot {
+      phase,
       ..ConnSnapshot::default()
-    };
-    for (locale, word) in [
-      (Locale::En, "Disconnecting…"),
-      (Locale::Nl, "Verbreken…"),
-      (Locale::Fy, "Ferbrekke…"),
+    });
+    for (locale, words) in [
+      (Locale::En, ["Disconnecting…", "Reconnecting…"]),
+      (Locale::Nl, ["Verbreken…", "Herverbinden…"]),
+      (Locale::Fy, ["Ferbrekke…", "Opnij ferbine…"]),
     ] {
       with_locale(locale, || {
-        assert_eq!(status_short(&disconnecting), word);
+        assert_eq!([&disconnecting, &reconnecting].map(status_short), words);
         assert_eq!(status(&disconnecting), status_disconnecting());
+        assert_eq!(status(&reconnecting), status_reconnecting());
         assert_eq!(status_short(&ConnSnapshot::default()), status_disconnected());
       });
     }

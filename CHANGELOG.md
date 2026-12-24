@@ -46,6 +46,9 @@ versions **independently** of the backend (which the GUI updates from
   "Disconnecting" in the header is so long that it pushed the button out. The
   header has a word of its own now ("Verbreken", "Ferbrekke"), and any text that
   is too long is cut there and stays clear of the name of the app.
+- **"Reconnecting" is whole in the header.** The Dutch text was cut there. The header
+  says "Herverbinden" now, and the tray, the tooltip and the title keep the longer
+  text.
 - **Clearer Dutch texts.** What happens when a certificate or PIN is not stored
   reads as a sentence now, and the setup screen says "hoofd-PIN" everywhere.
 - **Frisian spelling.** "Ûntskoattelje" and "Út" had lost their accent in five

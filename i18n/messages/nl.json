@@ -523,6 +523,7 @@
   "tls_reason_expired": "Het certificaat is verlopen.",
   "tls_reason_handshake": "De server kon geen compatibele TLS-verbinding opzetten.",
   "tls_reason_hostname": "Het certificaat komt niet overeen met de hostnaam van deze server.",
+  "status_reconnecting_short": "Herverbinden…",
   "tls_reason_invalid": "Het certificaat van de server kon niet worden geverifieerd.",
   "tls_reason_not_yet_valid": "Het certificaat is nog niet geldig.",
   "tls_reason_untrusted": "Het certificaat is uitgegeven door een niet-vertrouwde instantie.",
