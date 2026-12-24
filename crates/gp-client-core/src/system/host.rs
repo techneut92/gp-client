@@ -158,7 +158,7 @@ pub(crate) fn detect(host: &dyn Host) -> Detected {
     return Detected {
       os_name: Some(name),
       #[cfg(windows)]
-      running_as: windows(host.exe()),
+      running_as: windows(host.exe(), std::env::var_os("ProgramFiles").map(PathBuf::from)),
       ..Detected::default()
     };
   }
@@ -236,19 +236,19 @@ fn running_as(host: &dyn Host, kind: Option<InstallKind>) -> RunningAs {
   RunningAs::Flatpak(install)
 }
 
-/// Only the installer puts the app where a build does not.
+/// The installer has one folder below `programs`. It would not replace a copy that somebody made elsewhere.
 #[cfg(windows)]
-fn windows(exe: Option<PathBuf>) -> RunningAs {
-  let built = |exe: &Path| {
-    let mut folders = exe.iter().rev().skip(1);
-    let profile = folders.next();
-    (profile == Some("debug".as_ref()) || profile == Some("release".as_ref()))
-      && folders.next() == Some("target".as_ref())
+fn windows(exe: Option<PathBuf>, programs: Option<PathBuf>) -> RunningAs {
+  let Some(folder) = exe.as_deref().and_then(Path::parent) else {
+    return RunningAs::Other;
   };
-  match exe {
-    Some(exe) if !built(&exe) => RunningAs::Installer,
-    Some(_) => RunningAs::Source,
-    None => RunningAs::Other,
+  let installed = programs.map(|programs| programs.join("GP Client"));
+  if installed.is_some_and(|installed| folder.as_os_str().eq_ignore_ascii_case(installed)) {
+    RunningAs::Installer
+  } else if (folder.ends_with("debug") || folder.ends_with("release")) && folder.iter().any(|name| name == "target") {
+    RunningAs::Source
+  } else {
+    RunningAs::Other
   }
 }
 
@@ -566,14 +566,20 @@ mod tests {
 
   #[cfg(windows)]
   #[test]
-  fn the_app_comes_from_the_installer_unless_it_was_built_there() {
+  fn only_the_app_in_the_folder_of_the_installer_comes_from_it() {
     for (exe, running_as) in [
       (r"C:\Program Files\GP Client\gp-client.exe", RunningAs::Installer),
+      (r"c:\program files\gp client\gp-client.exe", RunningAs::Installer),
+      (
+        r"C:\target\x86_64-pc-windows-msvc\release\gp-client.exe",
+        RunningAs::Source,
+      ),
       (r"C:\src\gp-client\target\release\gp-client.exe", RunningAs::Source),
       (r"C:\src\gp-client\target\debug\gp-client.exe", RunningAs::Source),
-      (r"C:\release\gp-client.exe", RunningAs::Installer),
+      (r"C:\release\gp-client.exe", RunningAs::Other),
     ] {
-      assert_eq!(windows(Some(exe.into())), running_as, "{exe}");
+      let programs = Some(PathBuf::from(r"C:\Program Files"));
+      assert_eq!(windows(Some(exe.into()), programs), running_as, "{exe}");
     }
   }
 

@@ -246,7 +246,7 @@ pub enum InstallOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelfUpdateOutcome {
   Installed,
-  /// The user stopped the installer of Windows before it changed anything.
+  /// The installer of Windows ended before it replaced a file, mostly since its user stopped it.
   Cancelled,
   OpenedReleasePage,
   ChecksumMismatch,
@@ -486,14 +486,7 @@ impl System {
     let now = Instant::now();
     let app = self.updates.latest(&updates::APP, force, now);
     if !self.updates.of_the_backend() {
-      let app = app.await.or_else(|e| match e {
-        // Until a release has an installer, none is newer than this version.
-        UpdateCheckError::NotFound => Ok(Release {
-          version: APP_VERSION.to_owned(),
-          url: updates::APP.releases(),
-        }),
-        e => Err(e),
-      });
+      let app = app.await;
       self.core.app.send_modify(|s| {
         s.updates.checking = false;
         s.updates.app = Some(app);
@@ -1103,6 +1096,12 @@ mod tests {
     let snapshot = settle(&running.core, |s| s.updates.app.is_some()).await;
     assert_eq!(snapshot.app_update(), None);
     assert_eq!(snapshot.updates.app.unwrap().unwrap().version, APP_VERSION);
+    let hits = server.hits();
+    let SelfUpdateOutcome::Failed { detail } = running.core.update_app().await.unwrap() else {
+      panic!("there is nothing to update to");
+    };
+    assert!(detail.starts_with("no release newer than"), "{detail}");
+    assert_eq!(server.hits(), hits, "the answer is kept");
   }
 
   #[cfg(windows)]

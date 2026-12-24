@@ -872,20 +872,31 @@ fn re_check_asks_core_for_the_gate(cx: &mut TestAppContext) {
   assert_eq!(backend(&mut vcx), (false, None), "and rests");
 }
 
-/// One installer brings the app and the service, so the screens say to run it. Only an app that is too old can get
-/// that installer itself.
+/// One installer brings the app and the service, so the screens say to run it, and lead to it: the app gets it itself
+/// when there is a newer release, or opens the page with the releases.
 #[cfg(windows)]
 #[gpui_kit::test]
 fn the_backend_screens_offer_nothing_but_the_installer(cx: &mut TestAppContext) {
   let (core, mut vcx) = open(ConnSnapshot::default(), unlocked(), cx);
   assert!(!core.app.borrow().system.install_options.is_empty());
-  for gate in [
-    BackendGate::Missing,
-    BackendGate::Untrusted,
-    BackendGate::TooOld,
-    BackendGate::TooNew,
+  for (gate, newer, button) in [
+    (BackendGate::Missing, false, Some("button-get-installer")),
+    (BackendGate::Missing, true, Some("button-update-app")),
+    (BackendGate::TooOld, false, Some("button-get-installer")),
+    (BackendGate::TooOld, true, Some("button-update-app")),
+    (BackendGate::TooNew, false, Some("button-update-app")),
+    (BackendGate::TooNew, true, Some("button-update-app")),
+    (BackendGate::Untrusted, true, None),
   ] {
-    core.app.send_modify(|app| app.system.gate = Some(gate));
+    core.app.send_modify(|app| {
+      app.system.gate = Some(gate);
+      app.updates.app = newer.then(|| {
+        Ok(Release {
+          version: "99.0.0".into(),
+          url: String::new(),
+        })
+      });
+    });
     draw(&mut vcx);
     assert!(vcx.debug_bounds("button-recheck").is_some(), "{gate:?}");
     for id in [
@@ -896,10 +907,9 @@ fn the_backend_screens_offer_nothing_but_the_installer(cx: &mut TestAppContext) 
     ] {
       assert!(vcx.debug_bounds(id).is_none(), "{gate:?} {id}");
     }
-    assert_eq!(
-      vcx.debug_bounds("button-update-app").is_some(),
-      gate == BackendGate::TooNew
-    );
+    for id in ["button-get-installer", "button-update-app"] {
+      assert_eq!(vcx.debug_bounds(id).is_some(), button == Some(id), "{gate:?} {id}");
+    }
   }
 }
 

@@ -200,7 +200,14 @@ impl Updates {
     if !force && let Some(release) = self.cached(repo, now) {
       return Ok(release);
     }
-    let answer = self.fetch(repo).await;
+    let answer = match self.fetch(repo).await {
+      // Until a release has an installer, none is newer than this version.
+      Err(UpdateCheckError::NotFound) if self.lookup.one_installer && repo.slug == APP.slug => Ok(Release {
+        version: APP_VERSION.to_owned(),
+        url: repo.releases(),
+      }),
+      answer => answer,
+    };
     if let Ok(release) = &answer {
       self.cache().insert(repo.slug, (now, release.clone()));
     }

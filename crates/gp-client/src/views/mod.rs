@@ -95,6 +95,8 @@ pub(crate) fn unix_now_ms() -> u64 {
     .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+pub(crate) const RELEASES_URL: &str = "https://github.com/techneut92/gp-client/releases";
+
 /// This app's version as the windows show it: `v2.0.0`.
 pub(crate) fn app_version() -> String {
   #[cfg(feature = "capture")]

@@ -23,8 +23,8 @@ versions **independently** of the backend (which the GUI updates from
   also one that was made on Linux, and the diagnostics leave out what only Linux
   has. The editor does not show the reported system and its version, the engine,
   the VPNC script and the advice about the DNS of Chrome.
-  One installer brings the app and the service, and the window says to run it when
-  the service is missing or too old. For a
+  One installer brings the app and the service. When the service is missing or too
+  old the window says to run it, and gets it or opens the page with the releases. For a
   look at every screen without a service there is a program with false data,
   `demo`, for developers. A release build has no console window and writes its
   log to `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`.

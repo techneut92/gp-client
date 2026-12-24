@@ -11,9 +11,9 @@ use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
 use crate::system::SelfUpdateOutcome;
 
-/// What the installer ends with when it changed nothing: it could not begin, which it says itself unless its user
-/// refused it the rights of an administrator, or its user stopped it.
-const NOTHING_DONE: [i32; 2] = [1, 2];
+/// What the installer ends with when it replaced no file. Its user stopped it, also with 7 on the page that asks to
+/// close this app, or refused it the rights of an administrator, or it said itself why it could not go on.
+const NOTHING_DONE: [i32; 3] = [1, 2, 7];
 
 /// Checks `installer`, puts it into `folder` as `name` and gives its path to `start`, which waits for its end. The
 /// installer asks for the rights that it needs, and closes this app before it replaces a file.
@@ -43,7 +43,8 @@ pub(crate) fn run(
   }
 }
 
-/// Removes what an earlier update left, which is still there when the installer closed the app.
+/// Removes what an earlier update left: the installer closes the app and is still there when it opens it again, so its
+/// own file goes at the start after that one.
 pub(crate) fn clear(folder: &Path) {
   if let Err(e) = fs::remove_dir_all(folder)
     && e.kind() != io::ErrorKind::NotFound
@@ -52,8 +53,8 @@ pub(crate) fn clear(folder: &Path) {
   }
 }
 
-/// Writes the installer. While the file that this gives is open nobody can change, rename or remove it, so what an
-/// administrator allows is what was checked.
+/// Writes the installer. While the file that this gives is open no other user can change, rename or remove it. A program
+/// that already runs as this user can still get between, as it can with every installer that this user starts.
 fn place(path: &Path, installer: &[u8]) -> io::Result<File> {
   if let Some(folder) = path.parent() {
     fs::create_dir_all(folder)?;
@@ -132,6 +133,7 @@ mod tests {
       (Some(0), SelfUpdateOutcome::Installed),
       (Some(1), SelfUpdateOutcome::Cancelled),
       (Some(2), SelfUpdateOutcome::Cancelled),
+      (Some(7), SelfUpdateOutcome::Cancelled),
       (
         Some(4),
         SelfUpdateOutcome::Failed {

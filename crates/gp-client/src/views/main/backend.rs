@@ -11,10 +11,11 @@ use gpui_kit::{
 
 use super::{DASH, IconLink, MainView, StatusLine};
 use crate::i18n;
+use crate::platform;
 use crate::store::{AppUpdate, Install};
 use crate::theme::tokens::*;
 use crate::theme::{exact, gradient, line_carry, motion, px, shadow, text_px, text_size};
-use crate::views::app_version;
+use crate::views::{RELEASES_URL, app_version};
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card::{self, Status, TermCard};
 use crate::widgets::dropdown::{Choice, Dropdown};
@@ -48,11 +49,28 @@ impl MainView {
       wrap()
         .child(LanguagePicker::new(&self.language))
         .child(hero(Icon::ServerRack, Icon::Exclaim, title, sub));
-    if !cfg!(windows) {
-      content = self.with_install(content, outdated, app, cx);
-    }
+    content = if cfg!(windows) {
+      self.with_installer(content, app, cx)
+    } else {
+      self.with_install(content, outdated, app, cx)
+    };
     content = content.child(self.recheck(false, cx));
     scrolled("backend", &self.scroll, content)
+  }
+
+  /// `content` with the way to the installer of Windows, which brings the backend: the update that waits, or else the
+  /// page with the releases.
+  fn with_installer(&mut self, content: Div, app: &AppSnapshot, cx: &mut Context<Self>) -> Div {
+    if app.app_update().is_some() {
+      return self.with_app_update(content, app, cx);
+    }
+    content.child(
+      div().mt(px(18.)).child(
+        Button::new("get-installer", Kind::Action)
+          .label(i18n::main_backend_get_installer())
+          .on_click(|_, cx| platform::open_url(RELEASES_URL, cx)),
+      ),
+    )
   }
 
   /// Something else has the name of the backend. An install would not take it away, so there is only advice.

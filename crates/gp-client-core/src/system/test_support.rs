@@ -74,8 +74,9 @@ pub fn fedora(exe: &str) -> FakeHost {
 /// This app as the installer put it on Windows.
 #[cfg(windows)]
 pub fn windows() -> FakeHost {
+  let programs = PathBuf::from(std::env::var_os("ProgramFiles").expect("Windows names the folder"));
   FakeHost {
-    exe: Some(PathBuf::from(r"C:\Program Files\GP Client\gp-client.exe")),
+    exe: Some(programs.join(r"GP Client\gp-client.exe")),
     os_name: Some("Windows 11 Pro".into()),
     ..FakeHost::default()
   }

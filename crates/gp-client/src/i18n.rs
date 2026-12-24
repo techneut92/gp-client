@@ -43,6 +43,7 @@ other_on_windows! {
   main_auto_unlock_unavailable => main_auto_unlock_unavailable_windows,
   main_backend_sub => main_backend_sub_windows,
   main_backend_sub_update => main_backend_sub_update_windows,
+  main_bknew_no_update => main_bknew_no_update_windows,
   main_bknew_sub => main_bknew_sub_windows,
   main_reading_token => main_reading_token_windows,
   main_token_not_present => main_token_not_present_windows,
@@ -766,6 +767,7 @@ mod tests {
         let with_an_installer = [
           main_backend_sub(),
           main_backend_sub_update(),
+          main_bknew_no_update(),
           main_bknew_sub(),
           settings_about_desc(),
         ];

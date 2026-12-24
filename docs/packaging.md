@@ -272,7 +272,7 @@ and `nl.isl`, the README, `check-installed.ps1`, and the hash that `gpservice` c
 | 1 | not started, such as for an older version over a newer one |
 | 2 | canceled before a file changed |
 | 4, 5 | stopped while it copied: a new installation is taken back, and an update has to run again |
-| 7 | stopped before a change: Wintun, its licence, another folder than the fixed one, or a service that does not stop |
+| 7 | stopped before a file changed: Wintun, its licence, another folder than the fixed one, a service that does not stop, or canceled on the page that asks to close GP Client |
 | 10 | installed, but the service does not work |
 
 What Setup expects of the service, whose name is `io.github.techneut92.GPService`:
@@ -289,8 +289,10 @@ What Setup expects of the service, whose name is `io.github.techneut92.GPService
 The app looks on GitHub for a release newer than itself. A release counts when it has both
 `gp-client-<version>-x64-setup.exe` and `SHA256SUMS`, and until one has them the app says that it is the newest. "Update"
 downloads both to `%LOCALAPPDATA%\io.github.techneut92.GPClient\updates`, compares the hash, and runs the installer
-without arguments. Nobody can change the file between the check and the question for the rights of an administrator,
-since the app holds it open. The release workflow has to upload the installer under that name and list it in `SHA256SUMS`.
+without arguments. The app holds the file open, so no other user can change it between the check and the question for the
+rights of an administrator. A program that already runs as the same user can, also in what Setup unpacks. The release workflow has to upload the installer under that name and list it in `SHA256SUMS`.
+
+The app writes the installer without a mark of the web, so SmartScreen does not look at an update.
 
 The hash says that the download is whole and the one that the release lists. It does not say who made the release: that
 takes a certificate to sign with, which this project does not have.

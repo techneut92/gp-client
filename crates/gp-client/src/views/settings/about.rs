@@ -29,14 +29,13 @@ use crate::platform;
 use crate::store::{self, Store, UpdateRun, UpdateStep};
 use crate::theme::tokens::*;
 use crate::theme::{gradient, motion, px, shadow, text_px};
-use crate::views::app_version;
+use crate::views::{RELEASES_URL, app_version};
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card::{self, DetailCard, DetailRow, Pill, Status, UpdateRow};
 use crate::widgets::focus_ring;
 use crate::widgets::icons::{self, Icon};
 use crate::widgets::wrap;
 
-pub(super) const RELEASES_URL: &str = "https://github.com/techneut92/gp-client/releases";
 /// On Windows the installer of the app brings the backend, so only the app is looked up and updated.
 const ONE_INSTALLER: bool = cfg!(windows);
 /// What a row without a value shows.
