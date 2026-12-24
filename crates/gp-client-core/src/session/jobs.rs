@@ -548,10 +548,14 @@ impl JobCtx {
   }
 
   async fn browser(&mut self, prompt: &Prompt) -> Run {
+    #[cfg(windows)]
+    let _links = handler::WhileWaiting(self.core.env.links.as_ref());
     let env = HandlerEnv {
       flatpak: self.core.env.flatpak,
       current_desktop: &self.core.env.current_desktop,
       config_dir: self.core.env.host_config_dir.as_deref(),
+      #[cfg(windows)]
+      links: self.core.env.links.as_ref(),
     };
     let handler = tokio::select! {
       biased;

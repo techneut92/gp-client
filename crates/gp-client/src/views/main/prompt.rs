@@ -400,6 +400,9 @@ impl MainView {
       HandlerStatus::Registered => None,
       HandlerStatus::Override { file, .. } => Some(i18n::sso_handler_override(file.display())),
       HandlerStatus::LxqtToolMissing => Some(i18n::sso_handler_lxqt().to_owned()),
+      // The field to paste the link is there; there is no text yet that says why.
+      #[cfg(windows)]
+      HandlerStatus::OtherProgram => None,
     };
     let cancel = self.act(cx, |_, _, cx| store::core(cx).answer(ChallengeAnswer::Cancel));
     ChallengeCard::new("chal-browser", Icon::GlobePortal, i18n::sso_window_title())

@@ -21,6 +21,8 @@ use crate::keyring::PinStore;
 use crate::runtime::{self, Bus, CoreOptions, CoreState, Env};
 use crate::session::SessionCommand;
 use crate::session::snapshot::AppSnapshot;
+#[cfg(windows)]
+use crate::sso::handler::Links;
 
 pub use super::host::fake::{Answer, Call, FakeHost};
 pub use super::updates::stub::{Reply, Server, serve};
@@ -120,6 +122,8 @@ fn env(root: &Path) -> Env {
     host_config_dir: Some(root.join("host-config")),
     #[cfg(windows)]
     run_key: None,
+    #[cfg(windows)]
+    links: None,
     current_desktop: "COSMIC".into(),
     import: None,
     flatpak: false,
@@ -132,6 +136,26 @@ fn env(root: &Path) -> Env {
 #[cfg(windows)]
 pub fn start(root: &Path, options: CoreOptions) -> anyhow::Result<CoreHandle> {
   runtime::Core::start_in(options, env(root))
+}
+
+/// [`start`], where a sign-in in the browser ends with links of `scheme`, a name of the test's own, that start this
+/// program with `arguments`.
+#[cfg(windows)]
+pub fn start_with_links(
+  root: &Path,
+  options: CoreOptions,
+  scheme: &str,
+  arguments: &str,
+) -> anyhow::Result<CoreHandle> {
+  let links = Links {
+    scheme: scheme.to_owned(),
+    arguments: arguments.to_owned(),
+  };
+  let env = Env {
+    links: Some(links),
+    ..env(root)
+  };
+  runtime::Core::start_in(options, env)
 }
 
 /// A core as tests start it (design 1.6), in `root`; the sign-in helper prints versions. Within a tokio

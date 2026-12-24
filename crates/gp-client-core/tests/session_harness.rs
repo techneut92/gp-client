@@ -35,6 +35,9 @@ const DIR_ENV: &str = "GP_CORE_TEST_DIR";
 /// The name of the pipe of the test's backend.
 #[cfg(windows)]
 const PIPE_ENV: &str = "GP_CORE_TEST_PIPE";
+/// A sign-in link starts the test `started_by_a_link` of the program that registered it.
+#[cfg(windows)]
+pub const LINK_ARGUMENTS: &str = r#"--exact started_by_a_link --nocapture "%1""#;
 /// How long one wait for core or the mock may take.
 pub const WAIT: Duration = Duration::from_secs(20);
 const RUN_LIMIT: Duration = Duration::from_secs(240);
@@ -288,6 +291,8 @@ where
     .spawn()
     .unwrap_or_else(|e| panic!("the session tests need dbus-run-session (the dbus-daemon package): {e}"));
   let (ok, output) = supervise(child, RUN_LIMIT);
+  #[cfg(windows)]
+  remove_links(&command);
   print!("{output}");
   assert!(ok, "the test process failed");
   assert!(
@@ -305,6 +310,16 @@ fn own_process(_root: &Path, _private_net: bool) -> Command {
     .env(PIPE_ENV, format!("gp-client-test.{}", uuid::Uuid::new_v4()))
     .stdin(Stdio::piped());
   command
+}
+
+/// Removes the sign-in links of a test, whatever became of its process.
+#[cfg(windows)]
+fn remove_links(command: &Command) {
+  let scheme = command
+    .get_envs()
+    .find_map(|(name, value)| value.filter(|_| name == PIPE_ENV));
+  let scheme = scheme.and_then(|scheme| scheme.to_str()).expect("the name of the pipe");
+  let _ = windows_registry::CURRENT_USER.remove_tree(format!(r"Software\Classes\{scheme}"));
 }
 
 /// Windows ends no process with the one that started it.
@@ -496,7 +511,7 @@ async fn serve(scenario: Scenario) -> Mock {
   Mock::start(scenario, bus, None).await.unwrap()
 }
 
-/// The pipe of the test's backend, inside the child.
+/// The pipe of the test's backend, inside the child, which is the scheme of its sign-in links too.
 #[cfg(windows)]
 pub fn pipe_name() -> String {
   std::env::var(PIPE_ENV).expect("not in a session test child")
@@ -515,12 +530,14 @@ pub fn start_core(helper: PathBuf) -> CoreHandle {
     Err(_) => (pipe_name(), gp_client_core::Trust::SameUser),
   };
   #[cfg(windows)]
-  let core = gp_client_core::system::test_support::start(
+  let core = gp_client_core::system::test_support::start_with_links(
     &dir(),
     CoreOptions {
       bus: gp_client_core::Bus::Pipe { name, trust },
       helper,
     },
+    &pipe_name(),
+    LINK_ARGUMENTS,
   );
   core.unwrap()
 }

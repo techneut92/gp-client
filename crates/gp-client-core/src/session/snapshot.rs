@@ -137,8 +137,14 @@ pub enum GatewaySignInPrompt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandlerStatus {
   Registered,
-  Override { file: PathBuf, line: u32 },
+  Override {
+    file: PathBuf,
+    line: u32,
+  },
   LxqtToolMissing,
+  /// Another program has the links, and keeps them.
+  #[cfg(windows)]
+  OtherProgram,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

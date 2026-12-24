@@ -19,6 +19,8 @@ use crate::import::{self, ImportError};
 use crate::keyring::{PinStore, SecretService};
 use crate::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent, ImportState, VaultStatus};
 use crate::session::{self, SessionCommand};
+#[cfg(windows)]
+use crate::sso::handler::Links;
 use crate::system::{self, SystemCommand};
 #[cfg(unix)]
 use crate::tiling;
@@ -113,6 +115,9 @@ pub(crate) struct Env {
   /// The key of the user whose values Windows runs at sign-in; `None` in tests, which leave it alone.
   #[cfg(windows)]
   pub run_key: Option<String>,
+  /// The links that a sign-in in the browser ends with; `None` in tests without links of their own.
+  #[cfg(windows)]
+  pub links: Option<Links>,
   /// `XDG_CURRENT_DESKTOP`, for the tiling rules.
   pub current_desktop: String,
   pub import: Option<import::Locations>,
@@ -128,6 +133,8 @@ impl Env {
       host_config_dir: paths::host_config_dir(),
       #[cfg(windows)]
       run_key: Some(autostart::RUN_KEY.to_owned()),
+      #[cfg(windows)]
+      links: Some(Links::of_a_sign_in()),
       current_desktop: std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
       import: import::Locations::here(),
       flatpak: paths::is_flatpak(),
@@ -731,6 +738,8 @@ mod tests {
       host_config_dir: Some(root.join("host-config")),
       #[cfg(windows)]
       run_key: None,
+      #[cfg(windows)]
+      links: None,
       current_desktop: "COSMIC".into(),
       import: Some(import::Locations {
         ours: root.join("gp-client"),
