@@ -103,7 +103,6 @@ pub(crate) fn for_save(draft: &Identity) -> Option<Identity> {
     identity.username.clear();
     identity.password = Secret::default();
   }
-  identity.remember_sign_in = draft.remember_sign_in && !draft.as_gateway;
   identity.proxy = Secret::new(draft.proxy.expose().trim());
   if !draft.has_proxy() {
     identity.proxy_username = Secret::default();
@@ -402,12 +401,12 @@ pub(crate) fn missing_cert_sub(draft: &Identity) -> String {
 
 /// Whether "Forget sign-in" has something to forget.
 pub(crate) fn sign_in_saved(draft: &Identity) -> bool {
-  draft.saved_sign_in.is_some() || !draft.sso_origins.is_empty()
+  !draft.sso_origins.is_empty()
 }
 
 #[cfg(test)]
 mod tests {
-  use gp_client_core::identity::{EngineSetting, RekeySetting, StoredSignIn};
+  use gp_client_core::identity::{EngineSetting, RekeySetting};
   use gp_client_core::system::BackendInfo;
 
   use super::*;
@@ -546,21 +545,6 @@ mod tests {
         ("", "", "")
       );
     }
-  }
-
-  #[test]
-  fn remember_sign_in_is_off_for_a_gateway() {
-    let draft = Identity {
-      name: "a".into(),
-      remember_sign_in: true,
-      ..blank(None)
-    };
-    assert!(for_save(&draft).expect("named").remember_sign_in);
-    let gateway = Identity {
-      as_gateway: true,
-      ..draft
-    };
-    assert!(!for_save(&gateway).expect("named").remember_sign_in);
   }
 
   #[test]
@@ -910,13 +894,10 @@ mod tests {
   }
 
   #[test]
-  fn forget_shows_with_a_saved_sign_in_or_sso_origins() {
+  fn forget_shows_after_a_single_sign_on() {
     let mut draft = blank(None);
     assert!(!sign_in_saved(&draft));
     draft.sso_origins = vec!["https://idp.example.com".into()];
-    assert!(sign_in_saved(&draft));
-    draft.sso_origins.clear();
-    draft.saved_sign_in = Some(StoredSignIn::default());
     assert!(sign_in_saved(&draft));
   }
 }

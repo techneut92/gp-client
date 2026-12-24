@@ -60,7 +60,8 @@ fn every_fake_helper_script_loads() {
 #[test]
 fn every_scenario_of_the_design_has_a_file() {
   let stems: Vec<String> = files("scenarios").iter().map(|path| stem(path)).collect();
-  for number in 1..=23 {
+  // 10 was a sign-in kept for later connections, which the app no longer has.
+  for number in (1..=23).filter(|&number| number != 10) {
     let prefix = format!("{number:02}");
     assert!(
       stems.iter().any(|stem| stem.starts_with(&prefix)),
@@ -314,7 +315,6 @@ fn cancelled_in(emit: &Value, answer_in_flight: bool) -> String {
   let trying = !state.get("trying").is_none_or(Value::is_null);
   let step = match (state["kind"].as_str().unwrap(), state["step"].as_str()) {
     ("authenticating", Some("prelogin")) => "CheckingPortal",
-    ("authenticating", Some("savedSignIn")) => "UsingSavedSignIn",
     ("authenticating", Some("portalConfig")) => "GettingGateways",
     ("authenticating" | "connecting", _) if trying => "TryingGateway",
     ("authenticating", Some("gatewayLogin")) => "SigningInToGateway",
@@ -346,7 +346,6 @@ fn scenario_11_cancels_in_every_backend_step_and_phase() {
   }
   for wanted in [
     "CheckingPortal",
-    "UsingSavedSignIn",
     "GettingGateways",
     "SigningInToGateway",
     "SigningInToGateway with the stored password in flight",

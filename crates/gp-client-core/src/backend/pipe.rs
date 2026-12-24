@@ -30,8 +30,8 @@ use crate::protocol::pipe::{
   ServiceMessage,
 };
 use crate::protocol::{
-  AuthPrompt, ConnectAuthRequest, FailureKind, ProbeReply, ProbeRequest, PromptAnswer, SavedSignIn, ServiceState,
-  Target, TunnelStatistics,
+  AuthPrompt, ConnectAuthRequest, FailureKind, ProbeReply, ProbeRequest, PromptAnswer, ServiceState, Target,
+  TunnelStatistics,
 };
 use crate::runtime::{Bus, Trust};
 use crate::service;
@@ -285,10 +285,6 @@ impl Backend {
   pub(crate) async fn extend_session(&self) -> Result<(), CallError> {
     let ((), _) = self.running()?.call(Method::ExtendSession, &()).await?;
     Ok(())
-  }
-
-  pub(crate) async fn take_issued_sign_in(&self, attempt: u64) -> Result<Option<SavedSignIn>, CallError> {
-    Ok(self.running()?.call(Method::TakeIssuedSignIn, &attempt).await?.0)
   }
 
   pub(crate) async fn prompt_details(&self, prompt_id: u64) -> Result<AuthPrompt, CallError> {

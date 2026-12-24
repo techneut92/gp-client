@@ -17,11 +17,10 @@ use super::notices::{self, Edge, Edges, Key};
 use super::snapshot::{Challenge, ConnSnapshot, CoreEvent, GatewaySignInPrompt, IdentitySummary, Latency, Phase, Step};
 use super::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, ProxyRefusal, SessionCommand, view};
 use crate::backend::{Activation, Backend, BackendEvent, CallError, Events, GateRead, Position, internal};
-use crate::identity::{AuthMethod, GatewayModeSetting, Identity, StoredGateway, StoredSignIn};
+use crate::identity::{AuthMethod, GatewayModeSetting, Identity, StoredGateway};
 use crate::protocol::{
   AuthCredential, AuthPrompt, AuthPromptKind, ClientCertificate, ConnectedInfo, DisconnectReason, Extension, Failure,
-  FailureKind, Gateway, ProbeReply, ProbeRequest, PromptAnswer, Secret, ServiceState, SignInUse, TunnelStatistics,
-  VpnState,
+  FailureKind, Gateway, ProbeReply, ProbeRequest, PromptAnswer, Secret, ServiceState, TunnelStatistics, VpnState,
 };
 use crate::runtime::CoreState;
 use crate::sso::helper::OneHelper;
@@ -72,8 +71,7 @@ struct Local {
 /// The phase, step and challenge of a snapshot.
 type Shown = (Phase, Option<Step>, Option<Challenge>);
 
-/// One GUI attempt, from the connect command to its end; a saved sign-in rejected and replaced by an
-/// interactive one stays the same attempt.
+/// One GUI attempt, from the connect command to its end.
 struct Attempt {
   /// The copy taken at connect; `None` for an attempt found running at the backend.
   identity: Option<Identity>,
@@ -89,13 +87,9 @@ struct Attempt {
   pending_end: Option<DisconnectReason>,
   /// With `pending_end`: why the proxy ended it.
   refused: Option<ProxyRefusal>,
-  saved: bool,
-  saved_retry_done: bool,
   password_sent: bool,
   retry: Option<Tries>,
   connected_once: bool,
-  sign_in_taken: bool,
-  gateway_rewritten: bool,
   latencies: Vec<Latency>,
 }
 
@@ -111,13 +105,9 @@ impl Attempt {
       disconnect_sent: false,
       pending_end: None,
       refused: None,
-      saved: false,
-      saved_retry_done: false,
       password_sent: false,
       retry: None,
       connected_once: false,
-      sign_in_taken: false,
-      gateway_rewritten: false,
       latencies: Vec::new(),
     }
   }
@@ -192,18 +182,6 @@ fn warning_wait(due: u64, now: u64) -> Duration {
 /// back to back.
 fn next_poll(planned: Instant, now: Instant) -> Instant {
   planned.max(now) + STATISTICS_EVERY
-}
-
-/// Whether a sign-in issued to `copy`, the identity as the attempt took it, belongs on `stored`: as
-/// [`Identity::reconcile`] keeps one across an edit from `copy` to `stored` (6.3 rule 7), so only while
-/// `stored` remembers sign-ins for the same portal, user, method and certificate.
-fn keeps_sign_in(stored: &Identity, copy: &Identity) -> bool {
-  let mut kept = stored.clone();
-  kept.reconcile(Some(&Identity {
-    saved_sign_in: Some(StoredSignIn::default()),
-    ..copy.clone()
-  }));
-  kept.saved_sign_in.is_some()
 }
 
 /// The last `State()` reply applied: its owner, where it was received and what it said. That owner's
@@ -643,7 +621,7 @@ impl Actor {
     match refused {
       Ok(identity) => {
         self.attempt = Some(Attempt::new(Some(identity.clone())));
-        self.start_prepare(identity, true);
+        self.start_prepare(identity);
         self.publish();
       }
       Err(failure) => {
@@ -677,9 +655,9 @@ impl Actor {
     })
   }
 
-  fn start_prepare(&mut self, identity: Identity, use_saved: bool) {
+  fn start_prepare(&mut self, identity: Identity) {
     if let Some(ctx) = self.spawn_job(JobKind::Prepare) {
-      tokio::spawn(ctx.prepare(identity, use_saved));
+      tokio::spawn(ctx.prepare(identity));
     }
   }
 
@@ -779,7 +757,6 @@ impl Actor {
     let (Some(a), Some(backend)) = (&mut self.attempt, self.backend.clone()) else {
       return;
     };
-    a.saved = prepared.saved;
     if prepared.forgot
       && let Some(identity) = &mut a.identity
     {
@@ -1130,7 +1107,7 @@ impl Actor {
     }
     match state {
       VpnState::Disconnected { reason } => {
-        self.on_disconnected(reason).await;
+        self.on_disconnected(reason);
         return;
       }
       VpnState::GatewaySelect {
@@ -1146,7 +1123,7 @@ impl Actor {
         self.publish();
         self.on_auth_required(prompt_id, gateway, prompt_kind, rejected).await;
       }
-      VpnState::Connected { info } => self.on_connected(&info).await,
+      VpnState::Connected { info } => self.on_connected(&info),
       _ => {}
     }
     self.schedule_statistics();
@@ -1154,7 +1131,7 @@ impl Actor {
     self.publish();
   }
 
-  async fn on_connected(&mut self, info: &ConnectedInfo) {
+  fn on_connected(&mut self, info: &ConnectedInfo) {
     let key = self.key();
     let Some(a) = &mut self.attempt else { return };
     if !a.connected_once {
@@ -1165,97 +1142,11 @@ impl Actor {
         });
       }
     }
-    let Some(a) = &mut self.attempt else { return };
-    if a.saved && !a.gateway_rewritten {
-      a.gateway_rewritten = true;
-      let gateway = StoredGateway::from(info.gateway.clone());
-      self
-        .write_back(move |stored| match &mut stored.saved_sign_in {
-          Some(saved) if saved.last_gateway != gateway => {
-            saved.last_gateway = gateway;
-            true
-          }
-          _ => false,
-        })
-        .await;
-    }
-    let Some(a) = &mut self.attempt else { return };
-    if info.sign_in == SignInUse::Issued && !a.sign_in_taken {
-      a.sign_in_taken = true;
-      self.take_sign_in().await;
-    }
   }
 
-  /// Takes the issued portal cookies while the stored identity still remembers sign-ins (R19).
-  async fn take_sign_in(&mut self) {
-    let Some(a) = &self.attempt else { return };
-    let (Some(copy), Some(id), Some(backend)) = (a.identity.clone(), a.id, self.backend.clone()) else {
-      return;
-    };
-    let remembers = self
-      .core
-      .identity(&copy.name)
-      .await
-      .is_ok_and(|stored| keeps_sign_in(&stored, &copy));
-    if !remembers {
-      return;
-    }
-    match backend.take_issued_sign_in(id).await {
-      Ok(Some(sign_in)) => {
-        let stored = StoredSignIn::from_wire(sign_in, now_secs());
-        self
-          .write_back(move |identity| {
-            if !keeps_sign_in(identity, &copy) {
-              return false;
-            }
-            identity.saved_sign_in = Some(stored);
-            true
-          })
-          .await;
-        tracing::info!("saved sign-in stored");
-      }
-      Ok(None) => tracing::info!("no issued sign-in to take"),
-      Err(e) => tracing::warn!("TakeIssuedSignIn failed: {}", e.into_failure().detail),
-    }
-  }
-
-  async fn on_disconnected(&mut self, reason: DisconnectReason) {
+  fn on_disconnected(&mut self, reason: DisconnectReason) {
     let Some(a) = &mut self.attempt else { return };
-    let rejected = matches!(
-      &reason,
-      DisconnectReason::Failed {
-        failure: Failure {
-          kind: FailureKind::SavedSignInRejected,
-          ..
-        }
-      }
-    );
-    if rejected && a.saved {
-      if let Some(identity) = &mut a.identity {
-        identity.saved_sign_in = None;
-      }
-      self.write_back(|stored| stored.saved_sign_in.take().is_some()).await;
-      tracing::info!("the saved sign-in was rejected and is forgotten");
-      let Some(a) = &mut self.attempt else { return };
-      if !a.saved_retry_done
-        && !a.cancelling
-        && let Some(identity) = a.identity.clone()
-      {
-        let retry = Attempt {
-          saved_retry_done: true,
-          ..Attempt::new(Some(identity.clone()))
-        };
-        *a = retry;
-        self.start_prepare(identity, false);
-        self.publish();
-        return;
-      }
-    }
-    let reason = self
-      .attempt
-      .as_mut()
-      .and_then(|a| a.pending_end.take())
-      .unwrap_or(reason);
+    let reason = a.pending_end.take().unwrap_or(reason);
     self.end_attempt(reason);
   }
 
@@ -1770,38 +1661,6 @@ mod tests {
     assert_eq!(next_poll(planned, planned), planned + STATISTICS_EVERY);
     let late = planned + Duration::from_secs(20);
     assert_eq!(next_poll(planned, late), late + STATISTICS_EVERY);
-  }
-
-  #[test]
-  fn a_sign_in_stays_with_its_target() {
-    let copy = Identity {
-      name: "work".into(),
-      portal: "vpn.example.com".into(),
-      username: "alice".into(),
-      remember_sign_in: true,
-      ..Identity::default()
-    };
-    assert!(keeps_sign_in(&copy, &copy));
-    type Change = fn(&mut Identity);
-    let changes: [(&str, Change); 7] = [
-      ("remember off", |i| i.remember_sign_in = false),
-      ("portal", |i| i.portal = "other.example.com".into()),
-      ("username", |i| i.username = "bob".into()),
-      ("method", |i| i.set_auth_method(AuthMethod::Saml)),
-      ("certificate", |i| i.cert_id = "02".into()),
-      ("certificate file", |i| i.cert_file = "/other.pem".into()),
-      ("key file", |i| i.key_file = "/other.key".into()),
-    ];
-    for (what, change) in changes {
-      let mut stored = copy.clone();
-      change(&mut stored);
-      assert!(!keeps_sign_in(&stored, &copy), "{what}");
-    }
-    let unrelated = Identity {
-      hip: true,
-      ..copy.clone()
-    };
-    assert!(keeps_sign_in(&unrelated, &copy), "a change outside the sign-in target");
   }
 
   #[test]

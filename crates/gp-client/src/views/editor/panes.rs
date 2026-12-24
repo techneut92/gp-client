@@ -441,19 +441,15 @@ impl Editor {
           .children(frame.session.hint.text()),
       )
       .children(method.map(|block| block.mt(px(16.))))
-      .when(!frame.draft.as_gateway, |pane| {
-        pane
-          .child(
-            row(
-              this,
-              "editor-remember",
-              Toggle::Remember,
-              &frame.draft,
-              i18n::manager_remember_sign_in(),
-            )
-            .desc(i18n::manager_remember_sign_in_sub())
-            .look(RowLook::Row),
-          )
+      .child(
+        div()
+          .mt(px(18.))
+          .pt(px(15.))
+          .border_t_1()
+          .border_color(LINE2)
+          .child(label(i18n::settings_sso_method()))
+          .child(self.menu("editor-sso", Pick::Sso))
+          .child(card::help(i18n::settings_sso_help()))
           .when(forget, |pane| {
             pane.child(
               div().mt(px(6.)).ml(px(-8.)).flex().child(
@@ -463,17 +459,7 @@ impl Editor {
                   .on_click(move |_, cx| actions::forget(&store, cx)),
               ),
             )
-          })
-      })
-      .child(
-        div()
-          .mt(px(18.))
-          .pt(px(15.))
-          .border_t_1()
-          .border_color(LINE2)
-          .child(label(i18n::settings_sso_method()))
-          .child(self.menu("editor-sso", Pick::Sso))
-          .child(card::help(i18n::settings_sso_help())),
+          }),
       )
   }
 

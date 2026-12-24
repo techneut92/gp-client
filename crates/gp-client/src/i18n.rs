@@ -228,7 +228,6 @@ pub(crate) fn progress(step: &Step) -> SharedString {
     Step::ContactingService => progress_service().into(),
     Step::CheckingPortal => progress_portal().into(),
     Step::SigningIn => progress_sign_in().into(),
-    Step::UsingSavedSignIn => progress_saved_sign_in().into(),
     Step::GettingGateways => progress_gateways().into(),
     Step::SigningInToGateway => progress_gateway_sign_in().into(),
     Step::TryingGateway { name, index, total } => {
@@ -335,10 +334,9 @@ pub(crate) fn failure(kind: &FailureKind) -> SharedString {
     FailureKind::TokenError => err_token_error().into(),
     FailureKind::Network => err_network().into(),
     FailureKind::PortalRejected => err_portal_rejected().into(),
-    FailureKind::GatewayRejected => err_gateway_rejected().into(),
+    FailureKind::GatewayRejected | FailureKind::SavedSignInRejected => err_gateway_rejected().into(),
     FailureKind::SamlRejected { .. } => err_saml_rejected().into(),
     FailureKind::MfaRejected => err_mfa_rejected().into(),
-    FailureKind::SavedSignInRejected => err_saved_sign_in_rejected().into(),
     FailureKind::NoGateways => err_no_gateways().into(),
     FailureKind::GatewayNotOffered { address } => err_gateway_not_offered(address).into(),
     FailureKind::AllGatewaysFailed { count } => err_all_gateways_failed(count).into(),
@@ -588,7 +586,6 @@ mod tests {
       GatewayRejected,
       SamlRejected { status: "403".into() },
       MfaRejected,
-      SavedSignInRejected,
       NoGateways,
       GatewayNotOffered {
         address: "gw.example.com".into(),

@@ -102,8 +102,6 @@ impl From<CallError> for Stopped {
 
 pub(super) struct Prepared {
   pub request: ConnectAuthRequest,
-  /// The credential is the saved sign-in.
-  pub saved: bool,
   /// The SSO origins pending to be forgotten were sent, and cleared in the vault.
   pub forgot: bool,
 }
@@ -144,12 +142,12 @@ impl JobCtx {
     let _ = self.core.events.send(CoreEvent::Notify(notice));
   }
 
-  pub(super) async fn prepare(mut self, identity: Identity, use_saved: bool) {
-    let end = self.prepared(identity, use_saved).await.unwrap_or_else(JobEnd::from);
+  pub(super) async fn prepare(mut self, identity: Identity) {
+    let end = self.prepared(identity).await.unwrap_or_else(JobEnd::from);
     self.send(JobEvent::Done(end));
   }
 
-  async fn prepared(&mut self, mut identity: Identity, use_saved: bool) -> Result<JobEnd, Stopped> {
+  async fn prepared(&mut self, mut identity: Identity) -> Result<JobEnd, Stopped> {
     let mut target = target(&identity).map_err(|e| Stopped::ProxyRefused(ProxyRefusal::Stored(e)))?;
     if target.proxy.is_some() {
       let backend = self.call(self.backend.takes_proxy()).await?;
@@ -158,15 +156,6 @@ impl JobCtx {
       }
     }
     target.client_certificate = self.client_certificate(&identity).await?;
-    if use_saved
-      && identity.remember_sign_in
-      && let Some(saved) = &identity.saved_sign_in
-    {
-      let credential = AuthCredential::SavedSignIn {
-        sign_in: saved.to_wire(),
-      };
-      return Ok(ready(&identity, target, credential, true, false));
-    }
     let pending = identity.sso_forget_pending;
     let mut tries = Tries::default();
     let mut reply = self.probe(&target).await?;
@@ -180,7 +169,7 @@ impl JobCtx {
             username: identity.username.clone(),
             password: identity.password.clone(),
           };
-          return Ok(ready(&identity, target, credential, false, false));
+          return Ok(ready(&identity, target, credential, false));
         }
         ProbeReply::Prompt {
           prompt:
@@ -199,7 +188,7 @@ impl JobCtx {
       match self.sign_in(&mut identity, &portal, None, prompt, &mut tries).await? {
         Signed::Credential(credential) => {
           let forgot = pending && !identity.sso_forget_pending;
-          return Ok(ready(&identity, target, credential, false, forgot));
+          return Ok(ready(&identity, target, credential, forgot));
         }
         Signed::Fresh => reply = self.probe(&target).await?,
       }
@@ -705,16 +694,15 @@ fn crash(run: &Run) -> Option<&[String]> {
   }
 }
 
-fn ready(identity: &Identity, target: Target, credential: AuthCredential, saved: bool, forgot: bool) -> JobEnd {
+fn ready(identity: &Identity, target: Target, credential: AuthCredential, forgot: bool) -> JobEnd {
   JobEnd::Ready(Box::new(Prepared {
     request: ConnectAuthRequest {
       target,
       credential,
       gateway: identity.gateway_mode_wire(),
-      remember_sign_in: identity.remember_sign_in && !identity.as_gateway,
+      remember_sign_in: false,
       tunnel: identity.tunnel_options(),
     },
-    saved,
     forgot,
   }))
 }

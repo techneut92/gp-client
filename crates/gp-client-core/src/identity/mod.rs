@@ -78,10 +78,6 @@ pub struct Identity {
   pub proxy_username: Secret,
   #[serde(skip_serializing_if = "is_unset")]
   pub proxy_password: Secret,
-  #[serde(skip_serializing_if = "is_false")]
-  pub remember_sign_in: bool,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub saved_sign_in: Option<StoredSignIn>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub last_cert: Option<LastCert>,
   #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -170,8 +166,6 @@ impl Default for Identity {
       proxy: Secret::default(),
       proxy_username: Secret::default(),
       proxy_password: Secret::default(),
-      remember_sign_in: false,
-      saved_sign_in: None,
       last_cert: None,
       sso_origins: Vec::new(),
       sso_forget_pending: false,
@@ -225,45 +219,6 @@ impl From<StoredGateway> for protocol::Gateway {
     Self {
       name: g.name,
       address: g.address,
-    }
-  }
-}
-
-/// The portal cookies of a remembered sign-in (design 3.3, 6.3 rule 7).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct StoredSignIn {
-  pub server: String,
-  pub username: String,
-  pub host_id: String,
-  pub last_gateway: StoredGateway,
-  pub user_auth_cookie: Secret,
-  pub prelogon_user_auth_cookie: Option<Secret>,
-  /// Unix seconds.
-  pub saved_at: u64,
-}
-
-impl StoredSignIn {
-  pub fn from_wire(sign_in: protocol::SavedSignIn, saved_at: u64) -> Self {
-    Self {
-      server: sign_in.server,
-      username: sign_in.username,
-      host_id: sign_in.host_id,
-      last_gateway: sign_in.last_gateway.into(),
-      user_auth_cookie: sign_in.user_auth_cookie,
-      prelogon_user_auth_cookie: sign_in.prelogon_user_auth_cookie,
-      saved_at,
-    }
-  }
-
-  pub fn to_wire(&self) -> protocol::SavedSignIn {
-    protocol::SavedSignIn {
-      server: self.server.clone(),
-      username: self.username.clone(),
-      host_id: self.host_id.clone(),
-      last_gateway: self.last_gateway.clone().into(),
-      user_auth_cookie: self.user_auth_cookie.clone(),
-      prelogon_user_auth_cookie: self.prelogon_user_auth_cookie.clone(),
     }
   }
 }
@@ -643,25 +598,16 @@ impl Identity {
   }
 
   /// Prepares an edited identity for storing over `stored`: the fields core writes come from the
-  /// stored copy, and the remembered sign-in and the fixed gateway go when what they belong to changed.
-  /// A new identity starts without any of them.
+  /// stored copy, and the fixed gateway goes with another portal. A new identity starts without any of them.
   pub(crate) fn reconcile(&mut self, stored: Option<&Identity>) {
     let old = stored.cloned().unwrap_or_default();
-    let same_sign_in = self.signs_in_like(&old);
-    self.saved_sign_in = old.saved_sign_in;
     self.last_cert = old.last_cert;
     self.sso_origins = old.sso_origins;
     self.sso_forget_pending = old.sso_forget_pending;
     self.gateway_fixed = old.gateway_fixed;
     self.rest = old.rest;
-    if !same_sign_in {
-      self.saved_sign_in = None;
-    }
     if self.portal != old.portal {
       self.gateway_fixed = None;
-    }
-    if !self.remember_sign_in {
-      self.saved_sign_in = None;
     }
     if self.gateway_mode == GatewayModeSetting::Fixed.as_str() && self.gateway_fixed.is_none() {
       self.set_gateway_mode(GatewayModeSetting::Ask);
@@ -765,18 +711,8 @@ mod tests {
     identity
       .rest
       .insert("later_secret".into(), Value::String("S3cr3t-PIN-4711".into()));
-    identity.saved_sign_in = Some(StoredSignIn {
-      user_auth_cookie: Secret::new("cookie-ABCDEF"),
-      ..StoredSignIn::default()
-    });
     let debug = format!("{identity:?} {:?}", identity.summary(None));
-    for canary in [
-      "S3cr3t-PIN-4711",
-      "hunter2-pw",
-      "cookie-ABCDEF",
-      "proxy-user",
-      "proxy-pw",
-    ] {
+    for canary in ["S3cr3t-PIN-4711", "hunter2-pw", "proxy-user", "proxy-pw"] {
       assert!(!debug.contains(canary), "{canary} in {debug}");
     }
   }
@@ -1036,11 +972,6 @@ mod tests {
   #[test]
   fn reconcile_keeps_core_fields_and_drops_what_no_longer_matches() {
     let stored = Identity {
-      remember_sign_in: true,
-      saved_sign_in: Some(StoredSignIn {
-        server: "vpn.example.com".into(),
-        ..StoredSignIn::default()
-      }),
       gateway_mode: "fixed".into(),
       gateway_fixed: Some(StoredGateway {
         name: "EU".into(),
@@ -1058,38 +989,30 @@ mod tests {
     };
 
     let mut stale_copy = Identity {
-      saved_sign_in: None,
       sso_origins: Vec::new(),
       mtu: 1300,
       ..stored.clone()
     };
     stale_copy.reconcile(Some(&stored));
-    assert_eq!(stale_copy.saved_sign_in, stored.saved_sign_in);
     assert_eq!(stale_copy.sso_origins, stored.sso_origins);
-    assert_eq!(stale_copy.mtu, 1300);
+    assert_eq!(
+      (stale_copy.mtu, &stale_copy.gateway_fixed),
+      (1300, &stored.gateway_fixed)
+    );
 
     let mut new_portal = Identity {
       portal: "other.example.com".into(),
       ..stored.clone()
     };
     new_portal.reconcile(Some(&stored));
-    assert_eq!(new_portal.saved_sign_in, None);
     assert_eq!(new_portal.gateway_fixed, None);
     assert_eq!(new_portal.gateway_mode(), GatewayModeSetting::Ask);
     assert_eq!(new_portal.last_cert, stored.last_cert);
 
-    let mut switched_off = Identity {
-      remember_sign_in: false,
-      ..stored.clone()
-    };
-    switched_off.reconcile(Some(&stored));
-    assert_eq!(switched_off.saved_sign_in, None);
-    assert_eq!(switched_off.gateway_fixed, stored.gateway_fixed);
-
     let mut copy = stored.clone();
     copy.name = "Copy".into();
     copy.reconcile(None);
-    assert!(copy.saved_sign_in.is_none() && copy.gateway_fixed.is_none() && copy.last_cert.is_none());
+    assert!(copy.gateway_fixed.is_none() && copy.last_cert.is_none());
     assert!(copy.sso_origins.is_empty());
     assert_eq!(copy.tunnel_options(), stored.tunnel_options());
     assert_eq!(copy.gateway_mode(), GatewayModeSetting::Ask);

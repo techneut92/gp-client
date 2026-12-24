@@ -135,8 +135,19 @@ impl Vault {
     let salt = format::salt_of(bytes).ok_or(VaultError::WrongPin)?;
     let plaintext = format::open(&key, bytes).map_err(|_| VaultError::WrongPin)?;
     match serde_json::from_slice::<Vec<Identity>>(&plaintext) {
-      Ok(identities) => {
+      Ok(mut identities) => {
+        let mut gone = false;
+        for identity in &mut identities {
+          for field in REMOVED {
+            gone |= identity.rest.remove(field).is_some();
+          }
+        }
+        let list = gone.then(|| identities.clone());
         self.state = State::Unlocked { salt, key, identities };
+        // The cookies leave the disk now, not at some later write.
+        if let Some(Err(e)) = list.map(|list| self.commit(list)) {
+          tracing::warn!("the remembered sign-ins stay in the vault file until its next write: {e:?}");
+        }
         Ok(())
       }
       Err(e) => {
@@ -262,6 +273,9 @@ impl Vault {
     Ok(())
   }
 }
+
+/// What 2.0 and 2.1 stored for "Remember sign-in", which is gone: the switch, and the portal's cookies.
+const REMOVED: [&str; 2] = ["remember_sign_in", "saved_sign_in"];
 
 fn write_sealed(path: &Path, key: &VaultKey, salt: &Salt, identities: &[Identity]) -> Result<(), VaultError> {
   let plaintext = plaintext(identities).map_err(|e| VaultError::Write { detail: e.to_string() })?;
@@ -409,7 +423,7 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("identities.enc");
     let key = Zeroizing::new([3; format::KEY_LEN]);
-    let plaintext = br#"[{"name":"Work","saved_sign_in":"cookie-SECRET-4711"}]"#;
+    let plaintext = br#"[{"name":"Work","last_cert":"cookie-SECRET-4711"}]"#;
     std::fs::write(&path, format::seal(&key, &format::new_salt(), plaintext)).unwrap();
 
     // With one subscriber in the process, a test on another thread that logs the same line first
@@ -426,6 +440,27 @@ mod tests {
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     assert!(text.contains("do not decode"), "{text}");
     assert!(!text.contains("SECRET"), "{text}");
+  }
+
+  #[test]
+  fn an_unlock_takes_the_remembered_sign_ins_off_the_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("identities.enc");
+    let key = Zeroizing::new([3; format::KEY_LEN]);
+    let salt = format::new_salt();
+    let before = br#"[{"name":"Work","portal":"vpn.example.com","remember_sign_in":true,"saved_sign_in":{"user_auth_cookie":"cookie-ABCDEF"},"from_a_later_2x":1}]"#;
+    std::fs::write(&path, format::seal(&key, &salt, before)).unwrap();
+    Vault::load(path.clone()).unlock_with_key(key.clone()).unwrap();
+    let after = std::fs::read(&path).unwrap();
+    let text = String::from_utf8(format::open(&key, &after).unwrap().to_vec()).unwrap();
+    assert!(!text.contains("cookie") && !text.contains("sign_in"), "{text}");
+    assert!(
+      text.contains("vpn.example.com") && text.contains("from_a_later_2x"),
+      "{text}"
+    );
+
+    Vault::load(path.clone()).unlock_with_key(key).unwrap();
+    assert!(std::fs::read(&path).unwrap() == after, "nothing to remove, so no write");
   }
 
   #[test]

@@ -1141,15 +1141,11 @@ fn another_identity_while_dirty_takes_a_second_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn sign_in_rows_follow_the_gateway_switch(cx: &mut TestAppContext) {
+fn a_single_sign_on_can_be_forgotten_also_for_a_gateway(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-auth-saml"), cx);
-  assert!(h.drawn("switch-editor-remember"));
+  h.update(|e| e.draft.as_mut().expect("a form").as_gateway = true);
   h.click("button-editor-forget");
   assert_eq!(h.sent(), ["forget_sign_in"]);
-
-  h.update(|e| e.draft.as_mut().expect("a form").as_gateway = true);
-  assert!(!h.drawn("switch-editor-remember"));
-  assert!(!h.drawn("button-editor-forget"));
 }
 
 /// In every language, also where a label takes two lines.

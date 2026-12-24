@@ -75,7 +75,6 @@ pub enum Step {
   ContactingService,
   CheckingPortal,
   SigningIn,
-  UsingSavedSignIn,
   GettingGateways,
   SigningInToGateway,
   TryingGateway { name: String, index: u32, total: u32 },

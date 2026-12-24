@@ -51,8 +51,8 @@ fn load_save_reload(name: &str, save: &str) -> Vec<Identity> {
     assert_eq!(identity.gateway_ip(), IpPreference::Auto, "{}", identity.name);
     let tunnel = identity.tunnel_options();
     assert_eq!((tunnel.engine, tunnel.rekey), (None, None), "{}", identity.name);
-    assert!(!identity.hip && !identity.auto_extend_session && !identity.remember_sign_in);
-    assert!(identity.saved_sign_in.is_none() && identity.last_cert.is_none() && identity.gateway_fixed.is_none());
+    assert!(!identity.hip && !identity.auto_extend_session);
+    assert!(identity.last_cert.is_none() && identity.gateway_fixed.is_none());
     assert!(identity.sso_origins.is_empty() && !identity.sso_forget_pending && identity.rest.is_empty());
   }
 

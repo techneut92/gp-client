@@ -84,6 +84,19 @@ versions **independently** of the backend (which the GUI updates from
   for the rights of an administrator, and nothing changes when you stop there.
   While no release has an installer for Windows, your version counts as the newest.
 
+### Removed
+
+- **The switch "Remember sign-in" of an identity.** It connected with a sign-in that
+  the portal had given before, and the gateway then counted the session from that
+  first sign-in, so it ended sooner after every new connection. Without it a new
+  connection signs in again with the single sign-on session that GP Client keeps
+  while it runs: no page to fill in as long as the identity provider accepts it,
+  and a session of the full length. A gateway that asks for a code asks for it at
+  each connection. What the switch had stored, the cookies of the portal too, goes
+  out of the file with your identities the first time you unlock it. "Forget
+  sign-in" stays, for a sign-in with another account, and is now there for an
+  identity that connects straight to a gateway too.
+
 ### Fixed
 
 - **An edit of an identity no longer ends its single sign-on session.** Every save

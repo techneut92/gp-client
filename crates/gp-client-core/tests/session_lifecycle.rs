@@ -236,23 +236,6 @@ fn s11c_cancel_backend_phases() {
     s.core.disconnect();
     s.ended_by_user().await;
 
-    let mut remember = identity(AuthMethod::Password);
-    remember.remember_sign_in = true;
-    s.save(remember).await;
-    s.connect_and_wait().await;
-    s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
-    s.disconnect_and_wait().await;
-
-    s.core.connect(NAME);
-    s.until("the saved sign-in in use", |c| c.step == Some(Step::UsingSavedSignIn))
-      .await;
-    s.core.disconnect();
-    s.ended_by_user().await;
-    assert!(
-      s.stored().await.saved_sign_in.is_some(),
-      "a cancel dropped the saved sign-in"
-    );
-
     s.connect_and_wait().await;
     s.disconnect_and_wait().await;
     assert!(
@@ -1579,30 +1562,20 @@ fn a_spoofed_owner_change_changes_nothing() {
 #[cfg(unix)]
 #[test]
 fn older_states_do_not_undo_a_state_reply() {
-  isolated("older_states_do_not_undo_a_state_reply", None, || async {
-    let issued = json!({"server": PORTAL, "username": "alice", "hostId": "host-id-0001",
-      "lastGateway": {"name": "EU-West", "address": "gw1.example.com"},
-      "userAuthCookie": "cookie-ABCDEF", "prelogonUserAuthCookie": "cookie-PRELOGON"});
-    let interactive = [
-      password_connect(1, 0),
-      emit(1, connected_state(session_info(), "issued")),
-      expect("TakeIssuedSignIn"),
-      reply(issued, 0),
-      user_disconnect(1),
-    ];
-    activatable(&interactive.join("\n")).await;
+  let setup = Setup {
+    sso_script: Some(SLOW_SIGN_IN_THEN_HANG),
+    ..Setup::default()
+  };
+  isolated_with("older_states_do_not_undo_a_state_reply", setup, || async {
+    activatable(&[expect("Probe"), saml_prompt("saml-request-SENTINEL")].join("\n")).await;
     let mut s = Session::with_mock_elsewhere().await;
-    let mut remember = identity(AuthMethod::Password);
-    remember.remember_sign_in = true;
-    s.save(remember).await;
-    gate_is(&s, BackendGate::Ok).await;
-    s.connect_and_wait().await;
-    s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
-    s.disconnect_and_wait().await;
+    s.save(identity(AuthMethod::Saml)).await;
+    s.core.connect(NAME);
+    until_sso("the sign-in", |r| starts(r) == 1).await;
     let offline = json!({"kind": "disconnected", "reason": {"kind": "failed", "failure": {
       "kind": {"code": "network"}, "detail": "no route to the gateway", "server": "gw1.example.com"}}});
     let failing = [
-      json!({"emit": {"attempt": 1, "state": {"kind": "authenticating", "portal": PORTAL, "step": "savedSignIn"}}})
+      json!({"emit": {"attempt": 1, "state": {"kind": "authenticating", "portal": PORTAL, "step": "gatewayLogin"}}})
         .to_string(),
       json!({"emit": {"attempt": 1, "state": offline}}).to_string(),
       expect("ConnectAuth"),
@@ -1610,7 +1583,6 @@ fn older_states_do_not_undo_a_state_reply() {
     ];
     activatable(&failing.join("\n")).await;
     kill_backend().await;
-    s.core.connect(NAME);
     s.ended("network", failed(FailureKind::Network)).await;
     until_activated("the scenario's end", |r| {
       r.iter().filter(|r| r.event == Event::Finished).count() == 2
@@ -1747,50 +1719,29 @@ fn losing_the_bus_ends_the_attempt() {
   });
 }
 
-/// A saved sign-in connects with `ConnectAuth` alone, which starts a backend that had exited: the
-/// attempt belongs to the backend that answered, so each such connect gets its `Connected` notice.
+/// A connect starts a backend that had exited. The attempt belongs to the backend that answered, so each
+/// such connect gets its `Connected` notice.
 #[cfg(unix)]
 #[test]
 fn connects_that_start_the_backend_each_notify() {
   isolated("connects_that_start_the_backend_each_notify", None, || async {
-    let issued = json!({"server": PORTAL, "username": "alice", "hostId": "host-id-0001",
-      "lastGateway": {"name": "EU-West", "address": "gw1.example.com"},
-      "userAuthCookie": "cookie-ABCDEF", "prelogonUserAuthCookie": "cookie-PRELOGON"});
-    let interactive = [
+    let round = [
       password_connect(1, 0),
-      emit(1, connected_state(session_info(), "issued")),
-      expect("TakeIssuedSignIn"),
-      reply(issued, 0),
+      emit(1, connected_state(session_info(), "interactive")),
       user_disconnect(1),
     ];
-    activatable(&interactive.join("\n")).await;
+    activatable(&round.join("\n")).await;
     let mut s = Session::with_mock_elsewhere().await;
-    let mut remember = identity(AuthMethod::Password);
-    remember.remember_sign_in = true;
-    s.save(remember).await;
+    s.save(identity(AuthMethod::Password)).await;
     gate_is(&s, BackendGate::Ok).await;
-    s.connect_and_wait().await;
-    s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
-    s.disconnect_and_wait().await;
-    let saved = [
-      expect("ConnectAuth"),
-      reply(json!(1), 0),
-      emit(1, connected_state(session_info(), "saved")),
-      user_disconnect(1),
-    ];
-    activatable(&saved.join("\n")).await;
-    for _ in 0..2 {
-      kill_backend().await;
+    for round in 0..3 {
+      if round > 0 {
+        kill_backend().await;
+      }
       s.connect_and_wait().await;
       s.disconnect_and_wait().await;
     }
     assert_eq!(activations(), 3);
-    let records = activated_records();
-    let probes = records
-      .iter()
-      .filter(|r| matches!(&r.event, Event::Call { member, .. } if member == "GPService2.Probe"))
-      .count();
-    assert_eq!(probes, 1, "a saved connect probed");
     let notices = s.notices_until(3, |n| matches!(n, Notice::Connected { .. })).await;
     let connected = notices.iter().filter(|n| matches!(n, Notice::Connected { .. })).count();
     assert_eq!(connected, 3, "{notices:?}");
@@ -2093,7 +2044,7 @@ fn an_edit_keeps_the_session_cookies_while_the_sign_in_stays_the_same() {
       s.save(first.clone()).await;
       let renamed = Identity {
         name: "Renamed".into(),
-        remember_sign_in: !first.remember_sign_in,
+        hip: !first.hip,
         ..first.clone()
       };
       let another_user = Identity {

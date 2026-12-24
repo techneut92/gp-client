@@ -561,7 +561,6 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
             state.drop_session_cookies(&name);
             vault
               .modify(&name, |identity| {
-                identity.saved_sign_in = None;
                 if !identity.sso_origins.is_empty() {
                   identity.sso_forget_pending = true;
                 }
@@ -708,8 +707,6 @@ mod tests {
 
   use super::*;
   use crate::config::TrayIcon;
-  use crate::identity::StoredSignIn;
-  use crate::protocol::Secret;
   use crate::vault::format;
 
   /// Counts the reads of the stored PIN and the probes; the probe answers `available`. A read waits
@@ -909,17 +906,9 @@ mod tests {
     std::fs::write(dir.join("config.json"), config).unwrap();
     let mut vault = Vault::load(dir.join("identities.enc"));
     vault.create("0000").unwrap();
-    let identity = Identity {
-      remember_sign_in: true,
-      ..named("Work")
-    };
-    vault.save_identity(None, identity).unwrap();
+    vault.save_identity(None, named("Work")).unwrap();
     vault
       .modify("Work", |i| {
-        i.saved_sign_in = Some(StoredSignIn {
-          user_auth_cookie: Secret::new("cookie-ABCDEF"),
-          ..StoredSignIn::default()
-        });
         i.sso_origins = vec!["https://idp.example.com".into()];
         true
       })
@@ -949,7 +938,6 @@ mod tests {
 
     core.forget_sign_in("Work").await.unwrap().unwrap();
     let work = core.identity("Work").await.unwrap().unwrap();
-    assert_eq!(work.saved_sign_in, None);
     assert!(work.sso_forget_pending);
     assert_eq!(work.sso_origins.len(), 1);
     assert_eq!(core.forget_sign_in("Gone").await.unwrap(), Err(VaultError::NotFound));

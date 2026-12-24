@@ -411,7 +411,7 @@ pub(super) fn deleted(editor: &mut EditorState, result: Result<(), VaultError>) 
   }
 }
 
-/// "Forget sign-in": core drops the saved sign-in and has the next sign-in forget the SSO cookies.
+/// "Forget sign-in": the next sign-in begins without the session of the identity provider.
 pub(super) fn forget(store: &Entity<Store>, cx: &mut App) {
   let request = store.update(cx, |store, cx| {
     let editor = &mut store.ui.editor;
@@ -435,7 +435,6 @@ pub(super) fn forget(store: &Entity<Store>, cx: &mut App) {
       match result {
         Ok(Ok(())) => {
           if let Some(draft) = editor.draft.as_mut() {
-            draft.saved_sign_in = None;
             draft.sso_origins.clear();
           }
         }

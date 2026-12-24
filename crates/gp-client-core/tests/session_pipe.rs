@@ -12,15 +12,15 @@ use std::time::{Duration, Instant};
 
 use gp_client_core::identity::{AuthMethod, EngineSetting};
 use gp_client_core::protocol::{DisconnectReason, FailureKind, Secret};
-use gp_client_core::session::snapshot::{Challenge, ConnSnapshot, Phase};
+use gp_client_core::session::snapshot::{Challenge, ConnSnapshot, Phase, Step};
 use gp_client_core::session::{ChallengeAnswer, Notice, ProxyRefusal};
 use gp_client_core::system::{BackendGate, test_support};
 use gp_client_core::{Bus, CoreOptions, Trust, Zeroizing};
 use gp_mock_service::Event;
 use harness::{
-  NAME, PORTAL, PROXY_PASSWORD, PROXY_USER, Session, WAIT, connected_state, dir, emit, expect, gate_is, identity,
-  isolated, log, password_connect, password_prompt, pipe_name, recheck, reply, saml_prompt, session_info, sso_starts,
-  start_core, user_disconnect,
+  NAME, PORTAL, PROXY_PASSWORD, PROXY_USER, Session, Setup, WAIT, connected_state, dir, emit, expect, gate_is,
+  identity, isolated, isolated_with, log, password_connect, password_prompt, pipe_name, recheck, reply, saml_prompt,
+  session_info, sso_starts, start_core, user_disconnect,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -53,21 +53,6 @@ fn one_round() -> String {
   [
     password_connect(1, 0),
     emit(1, connected_state(session_info(), "interactive")),
-    user_disconnect(1),
-  ]
-  .join("\n")
-}
-
-/// [`one_round`] with a sign-in to keep.
-fn remembered_round() -> String {
-  let issued = json!({"server": PORTAL, "username": "alice", "hostId": "host-id-0001",
-    "lastGateway": {"name": "EU-West", "address": "gw1.example.com"},
-    "userAuthCookie": "cookie-ABCDEF", "prelogonUserAuthCookie": "cookie-PRELOGON"});
-  [
-    password_connect(1, 0),
-    emit(1, connected_state(session_info(), "issued")),
-    expect("TakeIssuedSignIn"),
-    reply(issued, 0),
     user_disconnect(1),
   ]
   .join("\n")
@@ -592,30 +577,36 @@ fn a_state_sent_ahead_of_an_older_reply_is_read_again() {
   });
 }
 
+const SLOW_SIGN_IN: &str = r#"[{"sleepMs":1500},{"result":{"result":"success","data":{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"},"origins":[]}}]
+"#;
+
 /// A backend that comes back can have the state of an attempt that failed while `ConnectAuth` is on its way.
 /// That does not undo the reply of the call: the attempt stays this app's failure, and is not taken for
 /// another client's attempt and ended without a word.
 #[test]
 fn older_states_do_not_undo_the_reply_of_a_connect() {
-  isolated("older_states_do_not_undo_the_reply_of_a_connect", None, || async {
-    let mut s = Session::start_text(&remembered_round()).await;
-    let mut remember = identity(AuthMethod::Password);
-    remember.remember_sign_in = true;
-    s.save(remember).await;
-    s.connect_and_wait().await;
-    s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
-    s.disconnect_and_wait().await;
+  let setup = Setup {
+    sso_script: Some(SLOW_SIGN_IN),
+    ..Setup::default()
+  };
+  isolated_with("older_states_do_not_undo_the_reply_of_a_connect", setup, || async {
+    let first = [expect("Probe"), saml_prompt("saml-request-SENTINEL")];
+    let mut s = Session::start_text(&first.join("\n")).await;
+    s.save(identity(AuthMethod::Saml)).await;
+    s.core.connect(NAME);
+    s.until("the sign-in", |c| c.step == Some(Step::SigningIn)).await;
     let offline = json!({"kind": "disconnected", "reason": {"kind": "failed", "failure": {
       "kind": {"code": "network"}, "detail": "no route to the gateway", "server": "gw1.example.com"}}});
     let failing = [
-      json!({"emit": {"attempt": 1, "state": {"kind": "authenticating", "portal": PORTAL, "step": "savedSignIn"}}})
+      json!({"emit": {"attempt": 1, "state": {"kind": "authenticating", "portal": PORTAL, "step": "gatewayLogin"}}})
         .to_string(),
       json!({"emit": {"attempt": 1, "state": offline}}).to_string(),
       expect("ConnectAuth"),
       reply(json!(1), 0),
     ];
     leave(&mut s).await;
-    s.core.connect(NAME);
+    s.until("the connect", |c| c.step == Some(Step::ContactingService))
+      .await;
     s.start_mock(&failing.join("\n")).await;
     s.ended("network", failed(FailureKind::Network)).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -635,22 +626,13 @@ fn older_states_do_not_undo_the_reply_of_a_connect() {
 #[test]
 fn connects_on_new_backends_each_notify() {
   isolated("connects_on_new_backends_each_notify", None, || async {
-    let mut s = Session::start_text(&remembered_round()).await;
-    let mut remember = identity(AuthMethod::Password);
-    remember.remember_sign_in = true;
-    s.save(remember).await;
+    let mut s = Session::start_text(&one_round()).await;
+    s.save(identity(AuthMethod::Password)).await;
     s.connect_and_wait().await;
-    s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
     s.disconnect_and_wait().await;
-    let saved = [
-      expect("ConnectAuth"),
-      reply(json!(1), 0),
-      emit(1, connected_state(session_info(), "saved")),
-      user_disconnect(1),
-    ];
     for _ in 0..2 {
       leave(&mut s).await;
-      s.start_mock(&saved.join("\n")).await;
+      s.start_mock(&one_round()).await;
       s.connect_and_wait().await;
       s.disconnect_and_wait().await;
     }
