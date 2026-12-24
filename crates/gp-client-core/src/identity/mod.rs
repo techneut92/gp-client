@@ -405,7 +405,6 @@ impl Identity {
   }
 
   /// Removes the remembered PIN when it is `refused`, so that the user is asked. Says whether it was.
-  #[cfg(windows)]
   pub(crate) fn forget_pin(&mut self, refused: &Secret) -> bool {
     let ours = !refused.expose().is_empty() && self.pin == *refused;
     if ours {
@@ -599,7 +598,6 @@ mod tests {
     }
   }
 
-  #[cfg(windows)]
   #[test]
   fn only_the_refused_pin_is_forgotten() {
     let mut identity = sample();

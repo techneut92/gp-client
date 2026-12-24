@@ -736,6 +736,8 @@ impl Actor {
 
   /// The attempt ends, once the backend let go of it when it has it.
   async fn job_ended(&mut self, cancelled: bool, reason: DisconnectReason) {
+    // Also when the user cancelled while the card refused its PIN.
+    self.forget_refused_pin(&reason);
     let Some(a) = &mut self.attempt else { return };
     let reason = if cancelled { DisconnectReason::User } else { reason };
     if a.id.is_some() {
@@ -804,8 +806,7 @@ impl Actor {
     let key = self.key();
     let ended = self.attempt.take();
     let adopted = ended.as_ref().is_some_and(Attempt::adopted);
-    #[cfg(windows)]
-    self.forget_refused_pin(ended.as_ref().and_then(|a| a.identity.as_ref()), &reason);
+    self.forget_refused_pin(&reason);
     self.resync_due |= ended.is_some_and(|a| !a.adopted() && a.id.is_none());
     self.discard_job();
     self.warning = None;
@@ -825,21 +826,16 @@ impl Actor {
   }
 
   /// A remembered PIN that the card refused is removed, so that the next attempt asks for it.
-  #[cfg(windows)]
-  fn forget_refused_pin(&self, identity: Option<&Identity>, reason: &DisconnectReason) {
+  fn forget_refused_pin(&self, reason: &DisconnectReason) {
     let failure = match reason {
       DisconnectReason::Failed { failure } => Some(failure),
       DisconnectReason::Dropped { failure, .. } => failure.as_ref(),
       _ => None,
     };
-    let refused = self.core.card_pins().ended(failure.map(|failure| &failure.kind));
-    let (Some(refused), Some(identity)) = (refused, identity.cloned()) else {
-      return;
-    };
-    let core = Arc::clone(&self.core);
-    tokio::spawn(async move {
-      write_back(&core, &identity, move |stored| stored.forget_pin(&refused)).await;
-    });
+    if let Some(refused) = self.core.card_pins().ended(failure.map(|failure| &failure.kind)) {
+      let core = Arc::clone(&self.core);
+      tokio::spawn(async move { core.forget_card_pin(refused).await });
+    }
   }
 
   /// The backend is gone while the attempt ran (R7): the end the GUI decided, else `backendStopped`.
@@ -1469,26 +1465,22 @@ impl Actor {
 }
 
 /// Detect in the editor: a read-only `Probe` beside any attempt (R18).
-#[cfg_attr(unix, expect(unused_variables, reason = "Linux reads no certificate here"))]
 async fn editor_probe(core: &Arc<CoreState>, backend: &Backend, draft: Identity) -> ProbeOutcome {
   let mut target = match jobs::target(&draft) {
     Ok(target) => target,
     Err(error) => return ProbeOutcome::ProxyRefused(ProxyRefusal::Stored(error)),
   };
+  let card = draft
+    .cert_uri()
+    .filter(|_| draft.auth_method() == AuthMethod::SmartCard);
   target.client_certificate = match draft.auth_method() {
-    #[cfg(windows)]
-    AuthMethod::SmartCard => match draft.cert_uri() {
-      Some(container) => match probe_card(core, &container, &draft.pin).await {
+    AuthMethod::SmartCard => match &card {
+      Some(uri) => match probe_card(core, uri, &draft.pin).await {
         Ok(certificate) => Some(certificate),
         Err(failure) => return ProbeOutcome::Failed(failure),
       },
       None => None,
     },
-    #[cfg(unix)]
-    AuthMethod::SmartCard => draft.cert_uri().map(|uri| ClientCertificate::Pkcs11 {
-      uri,
-      pin: (!draft.pin.expose().is_empty()).then(|| draft.pin.clone()),
-    }),
     AuthMethod::CertFile => match jobs::certificate_files(&draft).await {
       Ok(certificate) => Some(certificate),
       Err(failure) => return ProbeOutcome::Failed(failure),
@@ -1509,9 +1501,10 @@ async fn editor_probe(core: &Arc<CoreState>, backend: &Backend, draft: Identity)
       password_label,
     },
     Ok(ProbeReply::Error { failure }) => {
-      #[cfg(windows)]
-      if draft.auth_method() == AuthMethod::SmartCard {
-        core.card_pins().refuse(&draft.pin, &failure.kind);
+      if let Some(uri) = card
+        && core.card_pins().refuse(&draft.pin, &failure.kind)
+      {
+        core.forget_card_pin((uri, draft.pin)).await;
       }
       ProbeOutcome::Failed(failure)
     }
@@ -1519,15 +1512,13 @@ async fn editor_probe(core: &Arc<CoreState>, backend: &Backend, draft: Identity)
   }
 }
 
-#[cfg(windows)]
-async fn probe_card(core: &Arc<CoreState>, container: &str, pin: &Secret) -> Result<ClientCertificate, Failure> {
-  match jobs::find_card(core, container).await {
-    Some(card) => jobs::card_request(core, card, pin),
-    None => Err(crate::sso::failure(
+async fn probe_card(core: &Arc<CoreState>, uri: &str, pin: &Secret) -> Result<ClientCertificate, Failure> {
+  jobs::card_request(core, uri, pin).await?.ok_or_else(|| {
+    crate::sso::failure(
       FailureKind::TokenRemoved,
       "Windows does not list the certificate of this identity",
-    )),
-  }
+    )
+  })
 }
 
 fn probe_refused(error: CallError) -> ProbeOutcome {

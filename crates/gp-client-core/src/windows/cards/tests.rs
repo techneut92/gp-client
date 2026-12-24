@@ -197,22 +197,3 @@ fn the_chain_goes_up_to_the_root_without_it() {
   assert_eq!(chain(&[namesake.der(), top.der()]), std::slice::from_ref(&leaf));
   assert_eq!(chain(&[]), std::slice::from_ref(&leaf));
 }
-
-#[test]
-fn a_refused_pin_stays_refused() {
-  let (pin, other) = (Secret::new("111111"), Secret::new("222222"));
-  let mut pins = Pins::default();
-  let mut attempt = |pin: &Secret, failure: Option<&FailureKind>| {
-    pins.give(pin.clone());
-    let refused = pins.ended(failure).is_some();
-    (refused, pins.refused(pin).cloned())
-  };
-  assert_eq!(attempt(&other, None), (false, None));
-  assert_eq!(attempt(&other, Some(&FailureKind::TokenRemoved)), (false, None));
-  let wrong = Some(FailureKind::PinIncorrect);
-  assert_eq!(attempt(&pin, wrong.as_ref()), (true, wrong.clone()));
-  let locked = Some(FailureKind::PinLocked);
-  assert_eq!(attempt(&other, locked.as_ref()), (true, locked.clone()));
-  assert!(pins.ended(wrong.as_ref()).is_none(), "no PIN was given");
-  assert!(!pins.refuse(&Secret::default(), &FailureKind::PinIncorrect), "no PIN");
-}

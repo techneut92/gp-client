@@ -11,8 +11,9 @@ use gp_sso::contract::SessionCookie;
 use tokio::sync::{broadcast, mpsc, watch};
 use zeroize::Zeroizing;
 
+use crate::card_pins::{CardPins, Given};
 #[cfg(windows)]
-use crate::cards::{Cards, Pins};
+use crate::cards::Cards;
 use crate::config::legacy::LegacyConnection;
 use crate::config::{Config, ConfigError, ConfigStore, LocaleChoice, SettingsForm};
 use crate::handle::{Command, CoreHandle, StoreCommand};
@@ -173,8 +174,7 @@ pub(crate) struct CoreState {
   /// The identity provider's session cookies per identity, kept while the app runs and never written to disk: the
   /// sign-in helper ends after each sign-in, and its cookie file only keeps cookies with an expiry date.
   session_cookies: Mutex<HashMap<String, Vec<SessionCookie>>>,
-  #[cfg(windows)]
-  card_pins: Mutex<Pins>,
+  card_pins: Mutex<CardPins>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -234,9 +234,18 @@ impl CoreState {
       .unwrap_or_default()
   }
 
-  #[cfg(windows)]
-  pub(crate) fn card_pins(&self) -> MutexGuard<'_, Pins> {
+  pub(crate) fn card_pins(&self) -> MutexGuard<'_, CardPins> {
     lock(&self.card_pins)
+  }
+
+  /// The card refused a PIN: it is remembered no longer, so that the next connect asks for one.
+  pub(crate) async fn forget_card_pin(self: &Arc<Self>, (certificate, refused): Given) {
+    let forgotten = self
+      .vault_op(move |vault, _| vault.forget_pin(&certificate, &refused))
+      .await;
+    if let Err(e) = forgotten {
+      tracing::warn!("a refused PIN stays in the vault: {e:?}");
+    }
   }
 
   pub(crate) fn session_cookies(&self, identity: &str) -> Vec<SessionCookie> {
@@ -363,7 +372,6 @@ pub(crate) fn build(options: CoreOptions, env: Env, runtime: &tokio::runtime::Ha
     config: Mutex::new(config),
     allowed_vpnc_scripts: Mutex::new(None),
     session_cookies: Mutex::default(),
-    #[cfg(windows)]
     card_pins: Mutex::default(),
   });
 

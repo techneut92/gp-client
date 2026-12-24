@@ -16,8 +16,6 @@ use zeroize::Zeroizing;
 use super::snapshot::{Challenge, CoreEvent, GatewaySignInPrompt, Step};
 use super::{Notice, ProxyRefusal};
 use crate::backend::{Backend, CallError};
-#[cfg(windows)]
-use crate::cards::CardCertificate;
 use crate::config::SsoGraphics;
 use crate::identity::{AuthMethod, Identity, LastCert};
 use crate::paths;
@@ -246,23 +244,7 @@ impl JobCtx {
 
   async fn client_certificate(&mut self, identity: &Identity) -> Result<Option<ClientCertificate>, DisconnectReason> {
     match identity.auth_method() {
-      #[cfg(windows)]
       AuthMethod::SmartCard => self.card(identity).await.map(Some),
-      #[cfg(unix)]
-      AuthMethod::SmartCard => {
-        let (uri, pin) = if identity.pin.expose().is_empty() || identity.ask_pin || identity.ask_cert {
-          self.pin(identity).await?
-        } else {
-          let uri = identity
-            .cert_uri()
-            .ok_or_else(|| failed(FailureKind::Internal, "no smart-card certificate stored"))?;
-          (uri, Zeroizing::new(identity.pin.expose().to_owned()))
-        };
-        Ok(Some(ClientCertificate::Pkcs11 {
-          uri,
-          pin: (!pin.is_empty()).then(|| Secret::new(pin.as_str())),
-        }))
-      }
       AuthMethod::CertFile => tokio::select! {
         biased;
         () = self.cancel.cancelled() => Err(DisconnectReason::User),
@@ -272,26 +254,25 @@ impl JobCtx {
     }
   }
 
-  /// The certificate of a smart card with its PIN. It asks when Windows no longer lists the certificate, and for a
-  /// remembered PIN that the card refused.
-  #[cfg(windows)]
+  /// The certificate of a smart card with its PIN. It asks for what is not remembered, for a remembered PIN that a card
+  /// refused, and when Windows no longer lists the certificate.
   async fn card(&mut self, identity: &Identity) -> Result<ClientCertificate, DisconnectReason> {
     let mut remembered = identity
       .cert_uri()
       .filter(|_| !identity.pin.expose().is_empty() && !identity.ask_pin && !identity.ask_cert)
       .filter(|_| self.core.card_pins().refused(&identity.pin).is_none())
-      .map(|container| (container, identity.pin.clone()));
+      .map(|uri| (uri, identity.pin.clone()));
     loop {
-      let (container, pin) = match remembered.take() {
+      let (uri, pin) = match remembered.take() {
         Some(remembered) => remembered,
         None => {
-          let (container, pin) = self.pin(identity).await?;
-          (container, Secret::new(pin.as_str()))
+          let (uri, pin) = self.pin(identity).await?;
+          (uri, Secret::new(pin.as_str()))
         }
       };
-      if let Some(card) = find_card(&self.core, &container).await {
-        let request = card_request(&self.core, card, &pin).map_err(|failure| DisconnectReason::Failed { failure })?;
-        self.core.card_pins().give(pin);
+      let request = card_request(&self.core, &uri, &pin).await;
+      if let Some(request) = request.map_err(|failure| DisconnectReason::Failed { failure })? {
+        self.core.card_pins().give(uri, pin);
         return Ok(request);
       }
     }
@@ -722,36 +703,49 @@ pub(super) fn target(identity: &Identity) -> Result<Target, ProxyError> {
   })
 }
 
-#[cfg(windows)]
-pub(super) async fn find_card(core: &Arc<CoreState>, container: &str) -> Option<CardCertificate> {
-  let (core, container) = (Arc::clone(core), container.to_owned());
-  tokio::task::spawn_blocking(move || core.env.cards.find(&container))
-    .await
-    .ok()?
-    .inspect_err(|e| tracing::warn!("the certificates of Windows not read: {e}"))
-    .ok()?
-}
-
-/// The certificate of a smart card as a request carries it. A PIN that a card refused goes no further, also when it is
-/// typed again.
-#[cfg(windows)]
-pub(super) fn card_request(
-  core: &CoreState,
-  card: CardCertificate,
+/// The certificate `uri` of a smart card as a request carries it; `None` when Windows does not list it. A PIN that a
+/// card refused goes no further, also when it is typed again.
+pub(super) async fn card_request(
+  core: &Arc<CoreState>,
+  uri: &str,
   pin: &Secret,
-) -> Result<ClientCertificate, Failure> {
+) -> Result<Option<ClientCertificate>, Failure> {
+  #[cfg(windows)]
+  let Some(card) = find_card(core, uri).await else {
+    return Ok(None);
+  };
   if let Some(kind) = core.card_pins().refused(pin) {
     return Err(failure(
       kind.clone(),
       "a card refused this PIN before, so it gets it again only after a restart of GP Client",
     ));
   }
-  let chain: Result<_, _> = card.chain.into_iter().map(SecretBytes::new).collect();
-  Ok(ClientCertificate::SmartCard {
-    container: card.container,
-    chain: chain.map_err(|_| failure(FailureKind::Internal, "a certificate of the smart card is too large"))?,
-    pin: (!pin.expose().is_empty()).then(|| pin.clone()),
-  })
+  let pin = (!pin.expose().is_empty()).then(|| pin.clone());
+  #[cfg(unix)]
+  let certificate = ClientCertificate::Pkcs11 {
+    uri: uri.to_owned(),
+    pin,
+  };
+  #[cfg(windows)]
+  let certificate = {
+    let chain: Result<_, _> = card.chain.into_iter().map(SecretBytes::new).collect();
+    ClientCertificate::SmartCard {
+      container: card.container,
+      chain: chain.map_err(|_| failure(FailureKind::Internal, "a certificate of the smart card is too large"))?,
+      pin,
+    }
+  };
+  Ok(Some(certificate))
+}
+
+#[cfg(windows)]
+async fn find_card(core: &Arc<CoreState>, container: &str) -> Option<crate::cards::CardCertificate> {
+  let (core, container) = (Arc::clone(core), container.to_owned());
+  tokio::task::spawn_blocking(move || core.env.cards.find(&container))
+    .await
+    .ok()?
+    .inspect_err(|e| tracing::warn!("the certificates of Windows not read: {e}"))
+    .ok()?
 }
 
 /// The certificate and key files as data, read before any call (design 3.6).

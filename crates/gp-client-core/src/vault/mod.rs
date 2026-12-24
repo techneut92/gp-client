@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 use crate::config::legacy::LegacyConnection;
 use crate::identity::Identity;
 use crate::paths::write_atomic;
+use crate::protocol::Secret;
 use crate::session::snapshot::{IdentitySummary, VaultStatus};
 use format::{Salt, VaultKey};
 
@@ -249,6 +250,20 @@ impl Vault {
     Ok(true)
   }
 
+  /// Removes the remembered PIN `refused` of every identity that gives it to the card of `certificate`, whatever its
+  /// name is by now. `Ok(false)` when none has it.
+  pub fn forget_pin(&mut self, certificate: &str, refused: &Secret) -> Result<bool, VaultError> {
+    let mut list = self.identities()?.to_vec();
+    let mut forgotten = false;
+    for identity in &mut list {
+      forgotten |= identity.cert_uri().as_deref() == Some(certificate) && identity.forget_pin(refused);
+    }
+    if forgotten {
+      self.commit(list)?;
+    }
+    Ok(forgotten)
+  }
+
   /// The 1.6.1 migration: the connection settings that used to be global go onto every identity.
   pub fn seed_legacy(&mut self, legacy: &LegacyConnection) -> Result<(), VaultError> {
     let mut list = self.identities()?.to_vec();
@@ -312,7 +327,6 @@ mod tests {
   use zeroize::Zeroizing;
 
   use super::*;
-  use crate::protocol::Secret;
 
   fn unlocked(dir: &Path, names: &[&str]) -> Vault {
     let identities = names
@@ -358,6 +372,27 @@ mod tests {
     let vault = unlocked(dir.path(), &["a"]);
     let status = Vault::load(vault.path.clone()).status();
     assert!(status.exists && !status.unlocked && !status.unreadable);
+  }
+
+  #[test]
+  fn a_refused_pin_is_forgotten_for_its_certificate() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = unlocked(dir.path(), &["a", "same card", "other pin", "other certificate"]);
+    let mut list = vault.identities().unwrap().to_vec();
+    for (identity, (id, pin)) in list
+      .iter_mut()
+      .zip([("01", "1111"), ("01", "1111"), ("01", "2222"), ("02", "1111")])
+    {
+      identity.cert_id = id.into();
+      identity.pin = pin.into();
+    }
+    vault.commit(list.clone()).unwrap();
+    let uri = list[0].cert_uri().unwrap();
+    assert_eq!(vault.forget_pin(&uri, &Secret::new("3333")), Ok(false));
+    assert_eq!(vault.forget_pin(&uri, &Secret::new("1111")), Ok(true));
+    let vault = reopen(&vault);
+    let left: Vec<_> = vault.identities().unwrap().iter().map(|i| i.pin.expose()).collect();
+    assert_eq!(left, ["", "", "2222", "1111"]);
   }
 
   #[test]

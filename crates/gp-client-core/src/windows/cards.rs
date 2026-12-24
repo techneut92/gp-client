@@ -23,7 +23,6 @@ use windows_sys::Win32::System::Time::FileTimeToSystemTime;
 use windows_sys::core::PCWSTR;
 
 use crate::pkcs11::CertInfo;
-use crate::protocol::{FailureKind, Secret};
 use crate::single_instance::wide;
 
 const CLIENT_AUTHENTICATION: &str = "1.3.6.1.5.5.7.3.2";
@@ -100,51 +99,6 @@ impl Cards {
       #[cfg(any(test, feature = "test-support"))]
       Self::Test(cards) => Ok(cards.store()),
     }
-  }
-}
-
-/// The PINs that a card refused while the app runs. A card locks after a few wrong ones, so none of them goes to a
-/// card again. Two certificates can be on one card, and nothing here tells, so it holds for all of them.
-#[derive(Default)]
-pub(crate) struct Pins {
-  /// The one of the attempt.
-  given: Option<Secret>,
-  refused: Vec<(Secret, FailureKind)>,
-}
-
-impl Pins {
-  /// How a card refused `pin` before.
-  pub fn refused(&self, pin: &Secret) -> Option<&FailureKind> {
-    self
-      .refused
-      .iter()
-      .find(|(refused, _)| refused == pin)
-      .map(|(_, kind)| kind)
-  }
-
-  pub fn give(&mut self, pin: Secret) {
-    self.given = Some(pin);
-  }
-
-  /// The attempt ended, with `failure` when it failed. Gives the PIN that the card refused.
-  pub fn ended(&mut self, failure: Option<&FailureKind>) -> Option<Secret> {
-    let pin = self.given.take()?;
-    self.refuse(&pin, failure?).then_some(pin)
-  }
-
-  /// Keeps `pin` when `failure` is its refusal, and says whether it is.
-  pub fn refuse(&mut self, pin: &Secret, failure: &FailureKind) -> bool {
-    let refusal = matches!(
-      failure,
-      FailureKind::PinIncorrect | FailureKind::PinRejected | FailureKind::PinLocked
-    );
-    if !refusal || pin.expose().is_empty() {
-      return false;
-    }
-    if self.refused(pin).is_none() {
-      self.refused.push((pin.clone(), failure.clone()));
-    }
-    true
   }
 }
 

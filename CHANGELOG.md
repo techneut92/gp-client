@@ -117,6 +117,9 @@ versions **independently** of the backend (which the GUI updates from
   identity that connects straight to a gateway too.
 
 ### Fixed
+- **A PIN that the smart card refused is forgotten.** GP Client gave a remembered
+  PIN to the card at every connection and every "Detect", also when it was wrong,
+  and a card locks after a few wrong ones. Now the next connection asks for one.
 - **The pulse around the dot of the connection state is round.** It was a
   square with round corners.
 - **An edit of an identity no longer ends its single sign-on session.** Every save
