@@ -557,8 +557,8 @@ impl System {
     Ok(release.version)
   }
 
-  /// Runs the installer of the newest release. It closes this app when its user goes on, so an answer mostly means
-  /// that they did not.
+  /// Runs the installer of the newest release, which is downloaded only when `SHA256SUMS` has it. It closes this app
+  /// when its user goes on, so an answer mostly means that they did not.
   #[cfg(windows)]
   async fn update_by_installer(&self) -> SelfUpdateOutcome {
     const MOST: usize = 256 * 1024 * 1024;
@@ -568,17 +568,21 @@ impl System {
       Err(outcome) => return outcome,
     };
     let name = channel::installer(&version);
-    let downloads = tokio::try_join!(
-      self.updates.asset(&updates::APP, &version, script::SUMS, 64 * 1024),
-      self.updates.asset(&updates::APP, &version, &name, MOST),
-    );
-    let (sums, installer) = match downloads {
-      Ok(downloads) => downloads,
+    let sums = self.updates.asset(&updates::APP, &version, script::SUMS, 64 * 1024);
+    let sum = match sums.await {
+      Ok(sums) => crate::installer::listed(&sums, &name),
+      Err(e) => return failed(&format!("{e:#}")),
+    };
+    let Some(sum) = sum else {
+      return failed(&format!("SHA256SUMS does not have {name}"));
+    };
+    let installer = match self.updates.asset(&updates::APP, &version, &name, MOST).await {
+      Ok(installer) => installer,
       Err(e) => return failed(&format!("{e:#}")),
     };
     let (host, folder) = (Arc::clone(&self.host), self.core.env.updates_dir.clone());
     tokio::task::spawn_blocking(move || {
-      crate::installer::run(&folder, &name, &installer, &sums, |path| host.run_installer(path))
+      crate::installer::run(&folder, &name, &installer, &sum, |path| host.run_installer(path))
     })
     .await
     .unwrap_or_else(|e| failed(&format!("the update task failed: {e}")))
@@ -1086,6 +1090,30 @@ mod tests {
     right.store(true, AtomicOrdering::SeqCst);
     assert_eq!(core.update_app().await.unwrap(), SelfUpdateOutcome::Cancelled);
     assert!(!running.root().join("updates").exists());
+  }
+
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn an_installer_that_the_sums_do_not_name_is_not_downloaded() {
+    let version = newer_app();
+    let sums = format!("/{}/releases/download/v{version}/SHA256SUMS", updates::APP.slug);
+    let server = serve(move |path| {
+      if path == sums {
+        Reply::Bytes(format!("{}  another.exe\n", "0".repeat(64)).into())
+      } else {
+        releases(path)
+      }
+    })
+    .await;
+    let running = Served::start(test_support::windows(), &server.url(), Duration::from_secs(10));
+    settle(&running.core, |s| {
+      s.system.running_as.is_some() && s.updates.app.is_some() && !s.updates.checking
+    })
+    .await;
+    let detail = format!("SHA256SUMS does not have {}", channel::installer(&version));
+    let outcome = running.core.update_app().await.unwrap();
+    assert_eq!(outcome, SelfUpdateOutcome::Failed { detail });
+    assert_eq!(server.hits(), 2, "the releases and the sums");
   }
 
   #[cfg(windows)]

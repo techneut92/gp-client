@@ -299,10 +299,10 @@ What Setup expects of the service, whose name is `io.github.techneut92.GPService
 
 The app looks on GitHub for a release newer than itself. A release counts when it has both
 `gp-client-<version>-x64-setup.exe` and `SHA256SUMS`, and until one has them the app says that it is the newest. "Update"
-downloads both to `%LOCALAPPDATA%\io.github.techneut92.GPClient\updates`, compares the hash, and runs the installer
-without arguments. The app holds the file open, so no other user can change it between the check and the question for the
-rights of an administrator. A program that already runs as the same user can, also in what Setup unpacks.
-`scripts/release-assets-check.sh` stops a release
+reads `SHA256SUMS` first and stops when the installer is not in it. Then it downloads the installer, compares the hash,
+puts it in `%LOCALAPPDATA%\io.github.techneut92.GPClient\updates`, and runs it without arguments. The app holds the file
+open, so no other user can change it between the check and the question for the rights of an administrator. A program
+that already runs as the same user can, also in what Setup unpacks. `scripts/release-assets-check.sh` stops a release
 without the installer or without its line in `SHA256SUMS`.
 
 The app writes the installer without a mark of the web, so SmartScreen does not look at an update.
