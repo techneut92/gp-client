@@ -56,8 +56,9 @@ versions **independently** of the backend (which the GUI updates from
   until when they are valid, and also the end of their serial number when those
   are the same. When the certificate of an identity is not there, because its card
   is out or the identity was made on Linux, GP Client says so, and the identity
-  keeps its own. The service signs in with the card, so the card stays in while
-  you are connected.
+  keeps its own. Over remote desktop the list also has certificates whose card is
+  out, since Windows does not show the readers of the PC there. The service signs
+  in with the card, so the card stays in while you are connected.
 - **A question before another VPN on Windows can stop working.** When connecting
   can remove or stop the network adapter of another program, GP Client names it and
   asks first. It asks once for each adapter, and Cancel leaves everything as it is.

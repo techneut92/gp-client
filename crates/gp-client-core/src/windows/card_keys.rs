@@ -30,23 +30,27 @@ const NO_KEY: [u32; 3] = [
 enum Key {
   There,
   Gone,
+  /// Not at the computer that the user sits at. This one can have it all the same.
+  Hidden,
   /// Another answer says nothing of the card.
   Unclear(u32),
   /// No answer within the limit.
   Late,
 }
 
-/// `open` tries one key spec and gives the code of Windows, which is 0 for a key that opened.
-fn state(open: impl Fn(u32) -> i32) -> Key {
+/// `open` tries one key spec and gives the code of Windows, which is 0 for a key that opened. A `remote` session has the
+/// readers of the other computer. The service has those of this one, and decides at a connect.
+fn state(remote: bool, open: impl Fn(u32) -> i32) -> Key {
+  let gone = if remote { Key::Hidden } else { Key::Gone };
   for spec in SPECS {
     match open(spec).cast_unsigned() {
       0 => return Key::There,
-      code if NO_CARD.contains(&code) => return Key::Gone,
+      code if NO_CARD.contains(&code) => return gone,
       code if NO_KEY.contains(&code) => {}
       code => return Key::Unclear(code),
     }
   }
-  Key::Gone
+  gone
 }
 
 struct Question {
@@ -64,12 +68,17 @@ pub(crate) struct Keys {
 
 impl Keys {
   /// `provider` opens the provider of Windows for smart cards, to open keys by container and key spec. It is called
-  /// for each question, since a provider that is open may not see the readers that come after it.
-  pub fn new<P: Fn(&str, u32) -> i32>(limit: Duration, provider: impl Fn() -> Result<P, i32> + Send + 'static) -> Self {
+  /// for each question, since a provider that is open may not see the readers that come after it. So is `remote`, which
+  /// says whether this is a session of remote desktop.
+  pub fn new<P: Fn(&str, u32) -> i32>(
+    limit: Duration,
+    remote: impl Fn() -> bool + Send + 'static,
+    provider: impl Fn() -> Result<P, i32> + Send + 'static,
+  ) -> Self {
     let (questions, asked) = mpsc::channel();
     let started = std::thread::Builder::new()
       .name("card-keys".into())
-      .spawn(move || answer(&asked, provider));
+      .spawn(move || answer(&asked, remote, provider));
     if let Err(e) = started {
       tracing::warn!("no thread to look for smart cards: {e}");
     }
@@ -86,7 +95,7 @@ impl Keys {
     let keys = self.states(containers);
     let mut unclear = Vec::new();
     for key in &keys {
-      if matches!(key, Key::Unclear(_) | Key::Late) && !unclear.contains(key) {
+      if matches!(key, Key::Hidden | Key::Unclear(_) | Key::Late) && !unclear.contains(key) {
         unclear.push(*key);
       }
     }
@@ -95,6 +104,7 @@ impl Keys {
       for key in &unclear {
         match key {
           Key::Unclear(code) => tracing::warn!("unknown whether a smart card is there: 0x{code:08X}"),
+          Key::Hidden => tracing::warn!("unknown whether a smart card is there: this is a remote session"),
           _ => tracing::warn!(
             "unknown whether a smart card is there: no answer within {:?}",
             self.limit
@@ -130,16 +140,20 @@ impl Keys {
 }
 
 /// Answers until nobody can ask any more. A question whose asker did not wait for its turn is left out.
-fn answer<P: Fn(&str, u32) -> i32>(asked: &mpsc::Receiver<Question>, provider: impl Fn() -> Result<P, i32>) {
+fn answer<P: Fn(&str, u32) -> i32>(
+  asked: &mpsc::Receiver<Question>,
+  remote: impl Fn() -> bool,
+  provider: impl Fn() -> Result<P, i32>,
+) {
   for Question { containers, answers } in asked {
     if answers.send(None).is_err() {
       continue;
     }
-    let provider = provider();
+    let (remote, provider) = (remote(), provider());
     for container in containers {
       let key = match &provider {
-        Ok(open) => state(|spec| open(&container, spec)),
-        Err(code) => state(|_| *code),
+        Ok(open) => state(remote, |spec| open(&container, spec)),
+        Err(code) => state(remote, |_| *code),
       };
       if answers.send(Some(key)).is_err() {
         break;
@@ -151,6 +165,7 @@ fn answer<P: Fn(&str, u32) -> i32>(asked: &mpsc::Receiver<Question>, provider: i
 #[cfg(test)]
 mod tests {
   use std::sync::Arc;
+  use std::sync::atomic::{AtomicBool, Ordering};
 
   use super::*;
 
@@ -162,8 +177,12 @@ mod tests {
 
   /// The state of a key that gives these codes in turn, and how often it was tried.
   fn tried(codes: &[u32]) -> (Key, usize) {
+    tried_in(false, codes)
+  }
+
+  fn tried_in(remote: bool, codes: &[u32]) -> (Key, usize) {
     let tries = std::cell::Cell::new(0);
-    let key = state(|spec| {
+    let key = state(remote, |spec| {
       let at = tries.replace(tries.get() + 1);
       assert_eq!(spec, SPECS[at]);
       codes[at].cast_signed()
@@ -189,10 +208,40 @@ mod tests {
     }
   }
 
+  #[test]
+  fn a_remote_session_does_not_say_that_a_card_is_gone() {
+    for code in NO_CARD {
+      assert_eq!(tried_in(true, &[code]), (Key::Hidden, 1), "{code:#x}");
+    }
+    for code in NO_KEY {
+      assert_eq!(tried_in(true, &[code, code, code]), (Key::Hidden, 3), "{code:#x}");
+      assert_eq!(
+        tried_in(true, &[code, OPENED]),
+        (Key::There, 2),
+        "{code:#x}: by its use"
+      );
+    }
+    assert_eq!(tried_in(true, &[OPENED]), (Key::There, 1));
+    assert_eq!(tried_in(true, &[SILENT_CONTEXT]), (Key::Unclear(SILENT_CONTEXT), 1));
+  }
+
+  #[test]
+  fn a_session_can_become_remote_and_come_back() {
+    let remote = Arc::new(AtomicBool::new(false));
+    let keys = {
+      let remote = Arc::clone(&remote);
+      let remote = move || remote.load(Ordering::Relaxed);
+      Keys::new(LONG, remote, || Ok(|_: &str, _| NO_SMARTCARD.cast_signed()))
+    };
+    for (now, gone) in [(false, true), (true, false), (false, true)] {
+      remote.store(now, Ordering::Relaxed);
+      assert_eq!(keys.gone(names(&["one", "two"])), [gone, gone], "remote: {now}");
+    }
+  }
+
   fn keys(limit: Duration, open: fn(&str) -> u32) -> Keys {
-    Keys::new(limit, move || {
-      Ok(move |container: &str, _| open(container).cast_signed())
-    })
+    let provider = move || Ok(move |container: &str, _| open(container).cast_signed());
+    Keys::new(limit, || false, provider)
   }
 
   fn names(names: &[&str]) -> Vec<String> {
@@ -215,7 +264,10 @@ mod tests {
   #[test]
   fn a_provider_that_does_not_open_answers_for_every_key() {
     type Open = fn(&str, u32) -> i32;
-    let gone = |code: u32| Keys::new(LONG, move || Err::<Open, _>(code.cast_signed())).gone(names(&["one", "two"]));
+    let gone = |code: u32| {
+      let provider = move || Err::<Open, _>(code.cast_signed());
+      Keys::new(LONG, || false, provider).gone(names(&["one", "two"]))
+    };
     assert_eq!(gone(0x8009_000E), [false, false], "NTE_NO_MEMORY");
     assert_eq!(
       gone(0x8010_001D),
@@ -230,7 +282,7 @@ mod tests {
     let opened = Arc::new(Mutex::new(Vec::new()));
     let keys = {
       let (card, opened) = (Arc::clone(&card), Arc::clone(&opened));
-      Keys::new(Duration::from_secs(1), move || {
+      let provider = move || {
         let (card, opened) = (Arc::clone(&card), Arc::clone(&opened));
         Ok(move |container: &str, _| {
           if container == "busy" {
@@ -239,7 +291,8 @@ mod tests {
           opened.lock().unwrap().push(container.to_owned());
           NO_SMARTCARD.cast_signed()
         })
-      })
+      };
+      Keys::new(Duration::from_secs(1), || false, provider)
     };
     let working = card.lock().unwrap();
     assert_eq!(keys.gone(names(&["out", "busy", "after"])), [true, false, false]);

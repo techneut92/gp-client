@@ -21,6 +21,7 @@ use windows_sys::Win32::Security::Cryptography::{
   NCRYPT_SILENT_FLAG, NCryptFreeObject, NCryptOpenKey, NCryptOpenStorageProvider, X509_ASN_ENCODING,
 };
 use windows_sys::Win32::System::Time::FileTimeToSystemTime;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
 use windows_sys::core::PCWSTR;
 
 use crate::card_keys::Keys;
@@ -60,7 +61,7 @@ pub(crate) enum Cards {
 
 impl Cards {
   pub fn of_the_user() -> Self {
-    Self::User(Keys::new(CARD_LIMIT, || {
+    Self::User(Keys::new(CARD_LIMIT, remote_session, || {
       let provider = Provider::open()?;
       Ok(move |container: &str, spec| provider.try_key(container, spec))
     }))
@@ -351,6 +352,13 @@ impl Drop for Certificate {
     // SAFETY: it is ours and freed once.
     unsafe { CertFreeCertificateContext(self.0) };
   }
+}
+
+/// Whether the user works on this computer from another one, over remote desktop.
+#[expect(unsafe_code, reason = "GetSystemMetrics")]
+fn remote_session() -> bool {
+  // SAFETY: it only takes a number.
+  unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
 }
 
 /// The provider of Windows for smart cards.
