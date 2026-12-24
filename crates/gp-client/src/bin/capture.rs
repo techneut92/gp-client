@@ -1,7 +1,7 @@
 //! Headless captures of the windows for the golden tests (design 7.5). Every case in
 //! `tests/golden/cases/*.toml` is drawn by the app's own modules on GPUI's headless platform, with the
 //! real text system and the wgpu renderer, into `target/capture/<window>/<case>.png`. The overflow pass
-//! then draws every case in `nl` and `fy` and records the text a clip hides. `tests/golden.rs` runs this
+//! then draws every case in each language and records the text a clip hides. `tests/golden.rs` runs this
 //! binary, compares the captures and writes the report.
 //!
 //! A case file holds `[[case]]` tables:
@@ -9,7 +9,7 @@
 //! ```toml
 //! [[case]]
 //! name = "idle"               # unique per window: target/capture/<window>/<name>.png
-//! window = "main"             # main (460x822), editor (690x740), settings (640x720) or gallery
+//! window = "main"             # main (345x618), editor (534x600), settings (498x600) or gallery
 //! page = "rest"               # gallery only: a `widgets::gallery::GalleryPage` by name; default "rest"
 //! conn = "idle"               # a ConnSnapshot of `fixtures::conn`; default "idle"
 //! app = "unlocked"            # an AppSnapshot of `fixtures::app`; default "unlocked"
@@ -17,41 +17,39 @@
 //! locale = "en"               # the capture's language; default "en", shown as "System default"
 //! stage = ["open:identity"]   # what a user does after the first frame, in order; default none
 //! phase_ms = 650              # simulated time before the capture, for animations; default 0
-//! reference = "main-idle"     # a case of reshoot.toml; without it tests/golden/v2/<file>/<name>.png
-//! pending_review = true       # no reference and no golden yet: the capture waits for the owner's review
+//! pending_review = "why"      # the capture waits for the owner's review, with or without a golden
 //!
-//! [case.thresholds]           # overrides the compare thresholds; a value left out keeps its default:
-//!                             # `REFERENCE_LIMITS` or, without a reference, `GOLDEN_LIMITS` of golden.rs
+//! [case.thresholds]           # overrides `GOLDEN_LIMITS` of golden.rs; a value left out keeps its default
 //! channel = 16                # a pixel fails when a channel differs by more than this (of 255)
 //! pixels_percent = 0.5        # the case fails above this share of failing pixels
 //! mean = 2.0                  # or above this mean difference (of 255)
 //! reason = "why"
 //!
-//! [[case.mask]]               # left out of the compare: a rectangle or the four corner squares
+//! [[case.mask]]               # left out of the compare
 //! rect = [x, y, width, height]
 //! reason = "why"
-//! [[case.mask]]
-//! corners = 14
-//! reason = "1.6.1 rounds its window corners"
 //!
 //! [[case.clip]]               # the overflow pass accepts text cut at this rectangle's edges
 //! rect = [x, y, width, height]
 //! reason = "the pane scrolls"
 //! ```
 //!
-//! Rectangles are logical pixels from the window's top left. A fixture that does not exist yet is added
-//! to `common/fixtures.rs`, next to the others.
+//! The golden of a case is `tests/golden/v2/<file>/<name>.png`, a copy of its capture at scale 1.
+//! `--scale 2` draws the captures larger, to look at them or for the screenshots in `docs/`.
+//!
+//! Rectangles are logical pixels from the window's top left, as drawn. A fixture that does not exist yet
+//! is added to `common/fixtures.rs`, next to the others.
 //!
 //! A stage step is `click:<mark>` (a left click on the centre of the element marked so with
 //! `widgets::Mark`, such as `button-unlock` or `link-forgot`), `open:<dropdown id>` (a click on that
 //! dropdown's trigger), `scroll:<mark>` (the wheel over the element marked so, down to its end),
 //! `type:<text>` (typed into the focused field) or `key:<keys>` (keystrokes as GPUI parses them, such as
 //! `enter` or `shift-tab`, separated by spaces). The window is drawn before every
-//! step, and the pointer leaves the window after the last, as in the 1.6.1 reshoot. No core serves the
-//! capture, so a step that calls core fails; a state that needs core's answer is a `ui` fixture.
+//! step, and the pointer leaves the window after the last. No core serves the capture, so a step that
+//! calls core fails; a state that needs core's answer is a `ui` fixture.
 //!
-//! The `en` cases show the language picker on "System default", as the 1.6.1 reshoot did, so the
-//! system language must be English: `tests/golden.rs` runs the binary with `LANGUAGE=en`. The gallery window is the widget gallery at
+//! The `en` cases show the language picker on "System default", so the system language must be English:
+//! `tests/golden.rs` runs the binary with `LANGUAGE=en`. The gallery window is the widget gallery at
 //! `widgets::gallery::SIZE`, written to `target/capture/widgets/<name>.png`. It reads no store: `conn`,
 //! `app` and `ui` do not apply to it, `locale` does.
 
@@ -112,7 +110,7 @@ use crate::windows::Surface;
 
 const LOCALE: &str = "en";
 /// The languages of the overflow pass (theme-i18n 7.5).
-const OVERFLOW_LOCALES: [&str; 2] = ["nl", "fy"];
+const OVERFLOW_LOCALES: [&str; 3] = ["en", "nl", "fy"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -181,10 +179,7 @@ struct Thresholds {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Mask {
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  rect: Option<[f32; 4]>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  corners: Option<f32>,
+  rect: [f32; 4],
   reason: String,
 }
 
@@ -215,9 +210,7 @@ struct Case {
   #[serde(default)]
   phase_ms: u64,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  reference: Option<String>,
-  #[serde(default)]
-  pending_review: bool,
+  pending_review: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   thresholds: Option<Thresholds>,
   #[serde(default)]
@@ -299,8 +292,8 @@ fn check(case: &Case) -> Result<()> {
     case.locale
   );
   ensure!(
-    !(case.pending_review && case.reference.is_some()),
-    "{}: a case with a 1.6.1 reference is never pending review",
+    case.pending_review.as_ref().is_none_or(|why| !why.trim().is_empty()),
+    "{}: pending_review needs a reason",
     case.name
   );
   ensure!(
@@ -320,11 +313,6 @@ fn check(case: &Case) -> Result<()> {
     );
   }
   for mask in &case.mask {
-    ensure!(
-      mask.rect.is_some() != mask.corners.is_some(),
-      "{}: a mask is either a rect or corners",
-      case.name
-    );
     ensure!(
       !mask.reason.trim().is_empty(),
       "{}: every mask needs a reason",
@@ -760,11 +748,16 @@ struct Feeds {
 }
 
 /// Sets up the app as `app::run` does, with the case's snapshots in the store and no core, and opens
-/// the case's window at scale 1.
-fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWindowHandle, Option<Feeds>)> {
+/// the case's window at `scale`.
+fn open(
+  cx: &mut HeadlessAppContext,
+  case: &Case,
+  locale: &str,
+  scale: f32,
+) -> Result<(AnyWindowHandle, Option<Feeds>)> {
   cx.update(app::init);
   let Some(surface) = case.window.surface() else {
-    return open_gallery(cx, case, locale).map(|window| (window, None));
+    return open_gallery(cx, case, locale, scale).map(|window| (window, None));
   };
   let conn = fixtures::conn(&case.conn)?;
   let mut app = fixtures::app(&case.app)?;
@@ -792,7 +785,7 @@ fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWi
     .into_iter()
     .next()
     .context("the window did not open")?;
-  cx.simulate_window_scale_factor_change(window, 1.0);
+  cx.simulate_window_scale_factor_change(window, scale);
   settle(cx, case, window)?;
   Ok((
     window,
@@ -804,16 +797,16 @@ fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWi
   ))
 }
 
-/// Opens the widget gallery at rest, then stages the case's page on a fresh gallery at scale 1, so a
+/// Opens the widget gallery at rest, then stages the case's page on a fresh gallery at `scale`, so a
 /// menu the page opens is placed on the frame the capture draws. The fresh gallery gets the `Root`
 /// that `gpui_kit::open_window` puts around every view, which also moves the focus on Tab.
-fn open_gallery(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<AnyWindowHandle> {
+fn open_gallery(cx: &mut HeadlessAppContext, case: &Case, locale: &str, scale: f32) -> Result<AnyWindowHandle> {
   let page = case.page()?;
   i18n::apply(Some(locale));
   let opening = cx.update(|cx| Gallery::open(cx, GalleryPage::Rest));
   cx.run_until_parked();
   let (window, _) = opening.now_or_never().context("the gallery window did not open")??;
-  cx.simulate_window_scale_factor_change(window, 1.0);
+  cx.simulate_window_scale_factor_change(window, scale);
   cx.run_until_parked();
   cx.update_window(window, |_, window, cx| {
     let gallery = cx.new(|cx| Gallery::new(page, window, cx));
@@ -923,14 +916,14 @@ fn renderer() -> Result<Option<Box<dyn PlatformHeadlessRenderer>>> {
   }
 }
 
-fn capture(text: &Arc<dyn PlatformTextSystem>, case: &Case, png: &Path) -> Result<()> {
+fn capture(text: &Arc<dyn PlatformTextSystem>, case: &Case, scale: f32, png: &Path) -> Result<()> {
   let mut cx = HeadlessAppContext::with_platform(text.clone(), Arc::new(app::Assets), renderer);
-  let (window, _feeds) = open(&mut cx, case, &case.locale)?;
+  let (window, _feeds) = open(&mut cx, case, &case.locale, scale)?;
   let image = cx.capture_screenshot(window)?;
   let want = case.window.size();
-  let want = (f32::from(want.width) as u32, f32::from(want.height) as u32);
+  let want = [want.width, want.height].map(|side| (f32::from(side) * scale).round() as u32);
   ensure!(
-    image.dimensions() == want,
+    <[u32; 2]>::from(image.dimensions()) == want,
     "the capture is {:?}, the window {want:?}",
     image.dimensions()
   );
@@ -967,7 +960,7 @@ fn probe_with(
 fn probe(text: &Arc<dyn PlatformTextSystem>, case: &Case, locale: &str) -> Result<Vec<Clip>> {
   let mut feeds = None;
   let clips = probe_with(text, locale, |cx| {
-    let (window, kept) = open(cx, case, locale)?;
+    let (window, kept) = open(cx, case, locale, 1.0)?;
     feeds = kept;
     Ok(window)
   })?;
@@ -1066,6 +1059,7 @@ struct Args {
   cases: PathBuf,
   out: PathBuf,
   only: Vec<String>,
+  scale: f32,
   overflow: bool,
   self_test: bool,
 }
@@ -1084,6 +1078,7 @@ fn args() -> Result<Args> {
     cases: PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/cases")),
     out: default_out()?,
     only: Vec::new(),
+    scale: 1.0,
     overflow: true,
     self_test: false,
   };
@@ -1094,10 +1089,14 @@ fn args() -> Result<Args> {
       "--cases" => args.cases = value()?.into(),
       "--out" => args.out = value()?.into(),
       "--case" => args.only.push(value()?),
+      "--scale" => args.scale = value()?.parse().context("--scale is a number, such as 1.5")?,
       "--no-overflow" => args.overflow = false,
       "--self-test" => args.self_test = true,
       _ => {
-        bail!("usage: capture [--cases DIR] [--out DIR] [--case NAME]... [--no-overflow] | --self-test (unknown {arg})")
+        bail!(
+          "usage: capture [--cases DIR] [--out DIR] [--case NAME]... [--scale N] [--no-overflow] | --self-test \
+           (unknown {arg})"
+        )
       }
     }
   }
@@ -1127,7 +1126,7 @@ fn run() -> Result<bool> {
       continue;
     }
     let png = format!("{}/{}.png", case.window.dir(), case.name);
-    let mut error = capture(&text, case, &args.out.join(&png)).err();
+    let mut error = capture(&text, case, args.scale, &args.out.join(&png)).err();
     let mut overflow = Vec::new();
     if args.overflow && error.is_none() {
       for locale in OVERFLOW_LOCALES {

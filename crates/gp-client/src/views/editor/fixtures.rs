@@ -1,7 +1,7 @@
 //! The editor states of the capture cases (`tests/golden/cases/editor.toml`), named as the cases use
 //! them. Each is a loaded opening, so the window asks core for nothing. The identities are those of
-//! the re-shoot's fixture vault (reshoot.toml); the run had no PKCS#11 module and no reader. Only the
-//! capture binary and the editor's tests compile it, as `crate::editor_fixtures`.
+//! the fixture vault (`common/fixtures.rs`), on a system without a PKCS#11 module or a reader. Only
+//! the capture binary and the editor's tests compile it, as `crate::editor_fixtures`.
 
 use std::time::Instant;
 
@@ -263,11 +263,6 @@ fn editor(name: &str) -> Option<EditorState> {
         password: "Password".to_owned(),
       };
       editor
-    }
-    "editor-auth-gateway" => {
-      let mut identity = vault("saml")?;
-      identity.as_gateway = true;
-      editing(identity, Tab::Auth)
     }
     "editor-connection" => {
       let mut identity = vault("saml")?;

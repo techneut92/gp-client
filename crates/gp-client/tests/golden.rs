@@ -1,10 +1,10 @@
 //! Golden tests (design 7.5): runs the `capture` binary over every case in `golden/cases/`, compares each
-//! capture with its 1.6.1 re-shot reference or its committed 2.0 golden, checks the nl and fy overflow
-//! pass, and writes `target/capture/report.html` with reference, capture and difference side by side.
-//! A case with neither fails, unless it is marked `pending_review`: then its capture waits in the
-//! report for the owner, and the release check fails until no case is pending.
+//! capture with its committed golden, checks the overflow pass of every language, and writes
+//! `target/capture/report.html` with golden, capture and difference side by side. A case marked
+//! `pending_review` waits in the report for the owner, and the release check fails until no case is
+//! pending. Its golden may be committed before that review and is compared like any other; a case
+//! without a golden fails unless it is pending.
 
-use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -40,16 +40,9 @@ struct Limits {
   mean: f64,
 }
 
-/// Against a 1.6.1 reference, which WebKit drew.
-const REFERENCE_LIMITS: Limits = Limits {
-  channel: 16,
-  pixels_percent: 0.5,
-  mean: 2.0,
-};
-
-/// Against a 2.0 golden. Lavapipe of Mesa 26.2 and 26.3 draws these byte for byte alike, and without
+/// Against a golden. Lavapipe of Mesa 26.2 and 26.3 draws these byte for byte alike, and without
 /// SSE4 and AVX is off by at most 2 in at most 10 pixels. The two goldens most alike differ by more than
-/// 4 in 0.098 % of their pixels.
+/// 4 in 0.096 % of their pixels.
 const GOLDEN_LIMITS: Limits = Limits {
   channel: 4,
   pixels_percent: 0.005,
@@ -65,8 +58,7 @@ struct Thresholds {
 
 #[derive(Debug, Deserialize)]
 struct Mask {
-  rect: Option<[f32; 4]>,
-  corners: Option<f32>,
+  rect: [f32; 4],
 }
 
 #[derive(Debug, Deserialize)]
@@ -88,9 +80,8 @@ struct Entry {
   file: String,
   name: String,
   window: String,
-  reference: Option<String>,
-  #[serde(default)]
-  pending_review: bool,
+  /// Why the capture waits for the owner's review.
+  pending_review: Option<String>,
   thresholds: Option<Thresholds>,
   mask: Vec<Mask>,
   clip: Vec<Allow>,
@@ -104,54 +95,14 @@ struct Manifest {
   cases: Vec<Entry>,
 }
 
-#[derive(Debug, Deserialize)]
-struct Reshoot {
-  #[serde(default)]
-  case: Vec<ReshootCase>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ReshootCase {
-  name: String,
-  window: String,
-}
-
-/// The content size of each 1.6.1 window, as the re-shoot captured it; 2.0's editor and settings
-/// windows are larger (design 1.8).
-fn window_size(window: &str) -> Option<(u32, u32)> {
-  match window {
-    "main" => Some((460, 822)),
-    "editor" => Some((600, 640)),
-    "settings" => Some((560, 620)),
-    _ => None,
-  }
-}
-
-fn reshoot_cases() -> Vec<ReshootCase> {
-  let path = Path::new(GOLDEN).join("reshoot.toml");
-  let text = std::fs::read_to_string(&path).expect("reshoot.toml exists");
-  toml::from_str::<Reshoot>(&text).expect("reshoot.toml parses").case
-}
-
 /// Pixels left out of the compare.
 fn masked(masks: &[Mask], width: u32, height: u32) -> Vec<bool> {
   let mut out = vec![false; (width * height) as usize];
-  let mut fill = |x0: f32, y0: f32, w: f32, h: f32| {
+  for Mask { rect: [x0, y0, w, h] } in masks {
     let (x1, y1) = ((x0 + w).ceil().min(width as f32), (y0 + h).ceil().min(height as f32));
     for y in (y0.floor().max(0.0) as u32)..(y1 as u32) {
       for x in (x0.floor().max(0.0) as u32)..(x1 as u32) {
         out[(y * width + x) as usize] = true;
-      }
-    }
-  };
-  for mask in masks {
-    if let Some([x, y, w, h]) = mask.rect {
-      fill(x, y, w, h);
-    }
-    if let Some(n) = mask.corners {
-      let (w, h) = (width as f32, height as f32);
-      for (x, y) in [(0.0, 0.0), (w - n, 0.0), (0.0, h - n), (w - n, h - n)] {
-        fill(x, y, n, n);
       }
     }
   }
@@ -184,41 +135,41 @@ impl Diff {
 /// because both images are opaque windows.
 fn deltas<'a>(
   capture: &'a RgbaImage,
-  reference: &'a RgbaImage,
+  golden: &'a RgbaImage,
   masks: &[Mask],
 ) -> impl Iterator<Item = Option<[u8; 3]>> + use<'a> {
   let skip = masked(masks, capture.width(), capture.height());
   capture
     .pixels()
-    .zip(reference.pixels())
+    .zip(golden.pixels())
     .zip(skip)
     .map(|((a, b), skip)| (!skip).then(|| [0, 1, 2].map(|c| a.0[c].abs_diff(b.0[c]))))
 }
 
 /// Whether more pixels fail than the limits allow: looks no further than the first one too many, and
 /// not at the mean.
-fn over_limit(capture: &RgbaImage, reference: &RgbaImage, limits: Limits, masks: &[Mask]) -> bool {
+fn over_limit(capture: &RgbaImage, golden: &RgbaImage, limits: Limits, masks: &[Mask]) -> bool {
   let pixels = capture.width() * capture.height();
   let allowed = (f64::from(pixels) * limits.pixels_percent / 100.0) as usize;
-  deltas(capture, reference, masks)
+  deltas(capture, golden, masks)
     .flatten()
     .filter(|deltas| deltas.iter().any(|d| *d > limits.channel))
     .nth(allowed)
     .is_some()
 }
 
-fn compare(capture: &RgbaImage, reference: &RgbaImage, limits: Limits, masks: &[Mask]) -> Result<Diff, String> {
-  if capture.dimensions() != reference.dimensions() {
+fn compare(capture: &RgbaImage, golden: &RgbaImage, limits: Limits, masks: &[Mask]) -> Result<Diff, String> {
+  if capture.dimensions() != golden.dimensions() {
     return Err(format!(
-      "the capture is {:?} and the reference {:?}",
+      "the capture is {:?} and the golden {:?}",
       capture.dimensions(),
-      reference.dimensions()
+      golden.dimensions()
     ));
   }
   let (width, height) = capture.dimensions();
   let mut image = RgbaImage::new(width, height);
   let (mut failing, mut compared, mut total) = (0usize, 0usize, 0u64);
-  for (i, deltas) in deltas(capture, reference, masks).enumerate() {
+  for (i, deltas) in deltas(capture, golden, masks).enumerate() {
     let (x, y) = (i as u32 % width, i as u32 / width);
     let Some(deltas) = deltas else {
       image.put_pixel(x, y, Rgba([20, 30, 90, 255]));
@@ -251,25 +202,20 @@ fn compare(capture: &RgbaImage, reference: &RgbaImage, limits: Limits, masks: &[
   })
 }
 
-fn limits(reference: Option<&str>, thresholds: Option<&Thresholds>) -> Limits {
-  let default = if reference.is_some() {
-    REFERENCE_LIMITS
-  } else {
-    GOLDEN_LIMITS
-  };
+fn limits(thresholds: Option<&Thresholds>) -> Limits {
   let t = thresholds;
   Limits {
-    channel: t.and_then(|t| t.channel).unwrap_or(default.channel),
-    pixels_percent: t.and_then(|t| t.pixels_percent).unwrap_or(default.pixels_percent),
-    mean: t.and_then(|t| t.mean).unwrap_or(default.mean),
+    channel: t.and_then(|t| t.channel).unwrap_or(GOLDEN_LIMITS.channel),
+    pixels_percent: t.and_then(|t| t.pixels_percent).unwrap_or(GOLDEN_LIMITS.pixels_percent),
+    mean: t.and_then(|t| t.mean).unwrap_or(GOLDEN_LIMITS.mean),
   }
 }
 
 const EDGE: f32 = 1.0;
 
 /// A cut is accepted when the case names the rectangle whose edges cut it: the clip's mask lies inside
-/// the rectangle and meets it on every side the text crosses (a scrolling pane, a label 1.6.1
-/// truncates). Text cut by a mask of its own inside that rectangle is still found.
+/// the rectangle and meets it on every side the text crosses (a scrolling pane, a label that
+/// is truncated). Text cut by a mask of its own inside that rectangle is still found.
 fn allowed(clip: &Clip, allows: &[Allow]) -> bool {
   let [mx, my, mw, mh] = clip.mask;
   allows.iter().any(|allow| {
@@ -289,7 +235,7 @@ fn allowed(clip: &Clip, allows: &[Allow]) -> bool {
 #[derive(Debug, PartialEq)]
 enum Verdict {
   Pass,
-  /// Marked `pending_review`, with no reviewed 2.0 golden yet: listed for the owner's review.
+  /// Marked `pending_review`, and no different from its golden where it has one: listed for the owner.
   Pending,
   Fail(String),
 }
@@ -297,13 +243,13 @@ enum Verdict {
 struct Row<'a> {
   entry: &'a Entry,
   verdict: Verdict,
-  reference: Option<String>,
+  golden: Option<String>,
   diff: Option<String>,
   metrics: String,
   clipped: Vec<&'a Clip>,
 }
 
-/// The case's reviewed 2.0 golden, relative to the crate.
+/// The case's golden, relative to the crate.
 fn golden(file: &str, name: &str) -> String {
   format!("tests/golden/v2/{file}/{name}.png")
 }
@@ -312,31 +258,7 @@ fn golden_path(file: &str, name: &str) -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR")).join(golden(file, name))
 }
 
-fn reference_path(entry: &Entry, reshoot: &[ReshootCase]) -> Result<Option<PathBuf>, String> {
-  match &entry.reference {
-    Some(name) => {
-      let known = reshoot.iter().any(|r| &r.name == name && r.window == entry.window);
-      if !known {
-        return Err(format!(
-          "the reference {name} is no {} case of reshoot.toml",
-          entry.window
-        ));
-      }
-      Ok(Some(
-        Path::new(GOLDEN)
-          .join("v161")
-          .join(&entry.window)
-          .join(format!("{name}.png")),
-      ))
-    }
-    None => {
-      let path = golden_path(&entry.file, &entry.name);
-      Ok(path.exists().then_some(path))
-    }
-  }
-}
-
-fn judge<'a>(entry: &'a Entry, out: &Path, reshoot: &[ReshootCase]) -> Row<'a> {
+fn judge<'a>(entry: &'a Entry, out: &Path) -> Row<'a> {
   let clipped: Vec<&Clip> = entry
     .overflow
     .iter()
@@ -344,8 +266,12 @@ fn judge<'a>(entry: &'a Entry, out: &Path, reshoot: &[ReshootCase]) -> Row<'a> {
     .collect();
   let mut row = Row {
     entry,
-    verdict: Verdict::Pass,
-    reference: None,
+    verdict: if entry.pending_review.is_some() {
+      Verdict::Pending
+    } else {
+      Verdict::Pass
+    },
+    golden: None,
     diff: None,
     metrics: String::new(),
     clipped,
@@ -354,38 +280,22 @@ fn judge<'a>(entry: &'a Entry, out: &Path, reshoot: &[ReshootCase]) -> Row<'a> {
     row.verdict = Verdict::Fail(error.clone());
     return row;
   }
-  let reference = match reference_path(entry, reshoot) {
-    Ok(Some(_)) if entry.pending_review => {
+  let path = golden_path(&entry.file, &entry.name);
+  if !path.exists() {
+    if row.verdict != Verdict::Pending {
       row.verdict = Verdict::Fail(format!(
-        "{} is committed, so the case is reviewed: remove pending_review",
+        "no golden: review the capture and commit it as {}, or give the case a pending_review",
         golden(&entry.file, &entry.name)
       ));
-      return row;
     }
-    Ok(Some(path)) => path,
-    Ok(None) if entry.pending_review => {
-      row.verdict = Verdict::Pending;
-      return finish(row);
-    }
-    Ok(None) => {
-      row.verdict = Verdict::Fail(format!(
-        "no 1.6.1 reference and no 2.0 golden: review the capture and commit it as {}, or mark the case \
-         pending_review = true",
-        golden(&entry.file, &entry.name)
-      ));
-      return finish(row);
-    }
-    Err(e) => {
-      row.verdict = Verdict::Fail(e);
-      return row;
-    }
-  };
+    return finish(row);
+  }
   let load = |path: &Path| {
     image::open(path)
       .map(|i| i.into_rgba8())
       .map_err(|e| format!("{}: {e}", path.display()))
   };
-  let (capture, expected) = match (load(&out.join(&entry.png)), load(&reference)) {
+  let (capture, expected) = match (load(&out.join(&entry.png)), load(&path)) {
     (Ok(c), Ok(r)) => (c, r),
     (Err(e), _) | (_, Err(e)) => {
       row.verdict = Verdict::Fail(e);
@@ -393,10 +303,10 @@ fn judge<'a>(entry: &'a Entry, out: &Path, reshoot: &[ReshootCase]) -> Row<'a> {
     }
   };
   let stem = entry.png.trim_end_matches(".png");
-  let (ref_png, diff_png) = (format!("{stem}.ref.png"), format!("{stem}.diff.png"));
-  let _ = std::fs::copy(&reference, out.join(&ref_png));
-  row.reference = Some(ref_png);
-  let limits = limits(entry.reference.as_deref(), entry.thresholds.as_ref());
+  let (golden_png, diff_png) = (format!("{stem}.golden.png"), format!("{stem}.diff.png"));
+  let _ = std::fs::copy(&path, out.join(&golden_png));
+  row.golden = Some(golden_png);
+  let limits = limits(entry.thresholds.as_ref());
   match compare(&capture, &expected, limits, &entry.mask) {
     Ok(diff) => {
       row.metrics = format!(
@@ -469,20 +379,18 @@ fn report(rows: &[Row<'_>], out: &Path) -> std::io::Result<()> {
   let pending: Vec<&Row<'_>> = rows.iter().filter(|r| r.verdict == Verdict::Pending).collect();
   if !pending.is_empty() {
     html.push_str(
-      "<h1 class=\"new\">Pending owner review</h1>\n<p>New 2.0 surfaces without a golden. Review each capture, \
-       commit it as its golden and remove <code>pending_review</code> from its case; a release fails while one \
-       is left.</p>\n<ul>\n",
+      "<h1 class=\"new\">Pending owner review</h1>\n<p>Review each capture, commit it as its golden if it has none \
+       and remove <code>pending_review</code> from its case; a release fails while one is left.</p>\n<ul>\n",
     );
     for row in pending {
       let e = row.entry;
       let _ = writeln!(
         html,
-        "<li><a href=\"#{}\">{} / {}</a>: commit the capture <a href=\"{}\">{}</a> as <code>{}</code></li>",
+        "<li><a href=\"#{}\">{} / {}</a>: {}. Its golden is <code>{}</code></li>",
         escape(&anchor(e)),
         escape(&e.file),
         escape(&e.name),
-        escape(&e.png),
-        escape(&e.png),
+        escape(e.pending_review.as_deref().unwrap_or_default()),
         escape(&golden(&e.file, &e.name))
       );
     }
@@ -497,13 +405,12 @@ fn report(rows: &[Row<'_>], out: &Path) -> std::io::Result<()> {
     };
     let _ = writeln!(
       html,
-      "<h2 id=\"{}\">{} / {} <span class=\"{class}\">{}</span></h2>\n<p>window {}, reference {}</p>",
+      "<h2 id=\"{}\">{} / {} <span class=\"{class}\">{}</span></h2>\n<p>window {}</p>",
       escape(&anchor(e)),
       escape(&e.file),
       escape(&e.name),
       escape(&label),
-      escape(&e.window),
-      escape(e.reference.as_deref().unwrap_or("2.0 golden"))
+      escape(&e.window)
     );
     if !row.metrics.is_empty() {
       let _ = writeln!(html, "<p>{}</p>", escape(&row.metrics));
@@ -517,7 +424,7 @@ fn report(rows: &[Row<'_>], out: &Path) -> std::io::Result<()> {
         );
       }
     };
-    figure("reference", row.reference.as_ref());
+    figure("golden", row.golden.as_ref());
     figure("capture", Some(&e.png));
     figure("difference", row.diff.as_ref());
     for clip in &e.overflow {
@@ -549,7 +456,7 @@ fn capture_dir() -> PathBuf {
 fn capture_command() -> Command {
   let mut command = Command::new(env!("CARGO_BIN_EXE_capture"));
   command.env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
-  // The English cases show the system language, as the 1.6.1 reshoot did.
+  // The English cases show the system language.
   command.env("LANGUAGE", "en");
   let vulkan_chosen = std::env::var_os("VK_ICD_FILENAMES").is_some();
   for (var, paths) in SOFTWARE_DRIVERS {
@@ -565,7 +472,7 @@ fn capture_command() -> Command {
 }
 
 #[test]
-fn every_case_matches_its_reference_and_no_translation_is_clipped() {
+fn every_case_matches_its_golden_and_no_translation_is_clipped() {
   let out = capture_dir();
   let status = capture_command()
     .arg("--out")
@@ -579,8 +486,7 @@ fn every_case_matches_its_reference_and_no_translation_is_clipped() {
   let manifest: Manifest =
     serde_json::from_slice(&std::fs::read(out.join("manifest.json")).expect("the capture wrote its manifest"))
       .expect("the manifest parses");
-  let reshoot = reshoot_cases();
-  let rows: Vec<Row<'_>> = manifest.cases.iter().map(|e| judge(e, &out, &reshoot)).collect();
+  let rows: Vec<Row<'_>> = manifest.cases.iter().map(|e| judge(e, &out)).collect();
   report(&rows, &out).expect("the report is written");
   let pending: Vec<String> = rows
     .iter()
@@ -621,109 +527,85 @@ fn the_overflow_pass_finds_clipped_text() {
   );
 }
 
-/// Every reshoot.toml case has its PNG at its window's content size, and every PNG has its case.
 #[test]
-fn the_1_6_1_references_are_the_reshoot_cases_at_their_window_size() {
-  let cases = reshoot_cases();
-  let mut names = HashMap::new();
-  let mut problems = Vec::new();
-  for case in &cases {
-    let size = window_size(&case.window).unwrap_or_else(|| panic!("{}: unknown window {}", case.name, case.window));
-    assert!(names.insert(&case.name, ()).is_none(), "{} is named twice", case.name);
-    let path = Path::new(GOLDEN)
-      .join("v161")
-      .join(&case.window)
-      .join(format!("{}.png", case.name));
-    match image::open(&path) {
-      Ok(image) if (image.width(), image.height()) == size => {}
-      Ok(image) => problems.push(format!(
-        "{} is {}x{}, not {}x{}",
-        path.display(),
-        image.width(),
-        image.height(),
-        size.0,
-        size.1
-      )),
-      Err(e) => problems.push(format!("{}: {e}", path.display())),
-    }
+fn every_golden_has_its_case() {
+  let mut stray: Vec<PathBuf> = Vec::new();
+  let mut goldens: Vec<PathBuf> = cases()
+    .iter()
+    .map(|(file, case)| golden_path(file, &case.name))
+    .collect();
+  goldens.sort();
+  for dir in std::fs::read_dir(Path::new(GOLDEN).join("v2"))
+    .expect("the goldens exist")
+    .flatten()
+  {
+    let files = std::fs::read_dir(dir.path()).expect("a directory of goldens").flatten();
+    stray.extend(
+      files
+        .map(|file| file.path())
+        .filter(|path| goldens.binary_search(path).is_err()),
+    );
   }
-  assert!(problems.is_empty(), "{}", problems.join("\n"));
-  let mut stray = BTreeMap::new();
-  for window in ["main", "editor", "settings"] {
-    let dir = Path::new(GOLDEN).join("v161").join(window);
-    let Ok(read) = std::fs::read_dir(&dir) else {
-      continue;
-    };
-    for file in read.flatten() {
-      let name = file.file_name().to_string_lossy().into_owned();
-      if let Some(stem) = name.strip_suffix(".png")
-        && !cases.iter().any(|c| c.name == stem && c.window == window)
-      {
-        stray.insert(format!("{window}/{name}"), ());
-      }
-    }
-  }
-  assert!(stray.is_empty(), "PNGs without a reshoot.toml case: {:?}", stray.keys());
+  assert!(stray.is_empty(), "goldens without a case: {stray:?}");
 }
 
 fn image(width: u32, height: u32, pixel: [u8; 3]) -> RgbaImage {
   RgbaImage::from_pixel(width, height, Rgba([pixel[0], pixel[1], pixel[2], 255]))
 }
 
+const LOOSE: Limits = Limits {
+  channel: 16,
+  pixels_percent: 0.5,
+  mean: 2.0,
+};
+
 #[test]
 fn small_differences_pass_and_a_changed_block_fails() {
-  let reference = image(100, 100, [40, 50, 60]);
+  let golden = image(100, 100, [40, 50, 60]);
   let mut capture = image(100, 100, [41, 52, 59]);
-  let diff = compare(&capture, &reference, REFERENCE_LIMITS, &[]).unwrap();
+  let diff = compare(&capture, &golden, LOOSE, &[]).unwrap();
   assert_eq!(diff.failing, 0);
-  assert!(diff.passes(REFERENCE_LIMITS));
+  assert!(diff.passes(LOOSE));
 
   for x in 0..10 {
     for y in 0..6 {
       capture.put_pixel(x, y, Rgba([200, 50, 60, 255]));
     }
   }
-  let diff = compare(&capture, &reference, REFERENCE_LIMITS, &[]).unwrap();
+  let diff = compare(&capture, &golden, LOOSE, &[]).unwrap();
   assert_eq!(diff.failing, 60);
   assert!((diff.percent() - 0.6).abs() < 1e-9);
-  assert!(!diff.passes(REFERENCE_LIMITS));
+  assert!(!diff.passes(LOOSE));
 
   let masks = [Mask {
-    rect: Some([0.0, 0.0, 10.0, 6.0]),
-    corners: None,
+    rect: [0.0, 0.0, 10.0, 6.0],
   }];
-  let diff = compare(&capture, &reference, REFERENCE_LIMITS, &masks).unwrap();
+  let diff = compare(&capture, &golden, LOOSE, &masks).unwrap();
   assert_eq!((diff.failing, diff.compared), (0, 9940));
-  assert!(diff.passes(REFERENCE_LIMITS));
+  assert!(diff.passes(LOOSE));
 }
 
 #[test]
 fn a_shift_under_the_channel_limit_fails_on_the_mean() {
-  let reference = image(50, 50, [100, 100, 100]);
+  let golden = image(50, 50, [100, 100, 100]);
   let capture = image(50, 50, [103, 103, 103]);
-  let diff = compare(&capture, &reference, REFERENCE_LIMITS, &[]).unwrap();
+  let diff = compare(&capture, &golden, LOOSE, &[]).unwrap();
   assert_eq!(diff.failing, 0);
   assert!((diff.mean - 3.0).abs() < 1e-9);
-  assert!(!diff.passes(REFERENCE_LIMITS));
-  let looser = Thresholds {
-    channel: None,
-    pixels_percent: None,
-    mean: Some(3.0),
-  };
-  assert!(diff.passes(limits(Some("main-idle"), Some(&looser))));
+  assert!(!diff.passes(LOOSE));
+  assert!(diff.passes(Limits { mean: 3.0, ..LOOSE }));
 }
 
 #[test]
-fn a_2_0_golden_has_stricter_limits_unless_its_case_overrides_them() {
+fn a_case_can_override_a_limit() {
   let looser = Thresholds {
     channel: None,
     pixels_percent: Some(0.1),
     mean: None,
   };
-  assert_eq!(limits(Some("main-idle"), None), REFERENCE_LIMITS);
-  assert_eq!(limits(None, None), GOLDEN_LIMITS);
+  assert_eq!(limits(None), GOLDEN_LIMITS);
   assert_eq!(
-    limits(None, Some(&looser)),
+    limits(Some(&looser)),
     Limits {
       pixels_percent: 0.1,
       ..GOLDEN_LIMITS
@@ -732,30 +614,11 @@ fn a_2_0_golden_has_stricter_limits_unless_its_case_overrides_them() {
 }
 
 #[test]
-fn corner_masks_cover_the_four_corner_squares() {
-  let skip = masked(
-    &[Mask {
-      rect: None,
-      corners: Some(14.0),
-    }],
-    460,
-    822,
-  );
-  let at = |x: u32, y: u32| skip[(y * 460 + x) as usize];
-  assert!(at(0, 0) && at(13, 13) && at(459, 0) && at(446, 821) && at(0, 808));
-  assert!(!at(14, 0) && !at(0, 14) && !at(445, 821) && !at(230, 400));
-  assert_eq!(skip.iter().filter(|s| **s).count(), 4 * 14 * 14);
-}
-
-#[test]
 fn the_difference_image_saturates_under_a_raised_channel_limit() {
-  let reference = image(4, 4, [0, 0, 0]);
+  let golden = image(4, 4, [0, 0, 0]);
   let capture = image(4, 4, [250, 250, 250]);
-  let limits = Limits {
-    channel: 255,
-    ..REFERENCE_LIMITS
-  };
-  let diff = compare(&capture, &reference, limits, &[]).unwrap();
+  let limits = Limits { channel: 255, ..LOOSE };
+  let diff = compare(&capture, &golden, limits, &[]).unwrap();
   assert_eq!(diff.failing, 0);
   assert!(diff.image.pixels().all(|p| p.0 == [255, 255, 255, 255]));
 }
@@ -769,9 +632,7 @@ struct CaseFile {
 #[derive(Deserialize)]
 struct Case {
   name: String,
-  reference: Option<String>,
-  #[serde(default)]
-  pending_review: bool,
+  pending_review: Option<String>,
   thresholds: Option<Thresholds>,
   #[serde(default)]
   mask: Vec<Mask>,
@@ -798,10 +659,10 @@ fn cases() -> Vec<(String, Case)> {
 
 /// A golden that passes for another case's cannot tell when the app shows that other state.
 #[test]
-fn no_2_0_golden_passes_for_another() {
+fn no_golden_passes_for_another() {
   let goldens: Vec<(String, Case, RgbaImage)> = cases()
     .into_iter()
-    .filter(|(file, case)| case.reference.is_none() && golden_path(file, &case.name).exists())
+    .filter(|(file, case)| golden_path(file, &case.name).exists())
     .map(|(file, case)| {
       let path = golden_path(&file, &case.name);
       let image = image::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -810,7 +671,7 @@ fn no_2_0_golden_passes_for_another() {
     .collect();
   let mut alike = Vec::new();
   for (name, case, expected) in &goldens {
-    let limits = limits(None, case.thresholds.as_ref());
+    let limits = limits(case.thresholds.as_ref());
     for (other, _, picture) in goldens.iter().filter(|(other, ..)| other != name) {
       if picture.dimensions() == expected.dimensions() && !over_limit(picture, expected, limits, &case.mask) {
         alike.push(format!("{other} passes for {name}"));
@@ -820,31 +681,29 @@ fn no_2_0_golden_passes_for_another() {
   assert!(alike.is_empty(), "{}", alike.join("\n"));
 }
 
-/// A 2.0 surface may wait for the owner's review during development, never in a release (X1 runs this
+/// A capture may wait for the owner's review during development, never in a release (X1 runs this
 /// before the tag).
 #[test]
 #[ignore = "release check: cargo test -p gp-client --features capture at_release -- --ignored"]
 fn at_release_no_case_is_pending_review() {
   let pending: Vec<String> = cases()
     .into_iter()
-    .filter(|(_, case)| case.pending_review)
-    .map(|(file, case)| format!("{file}/{}", case.name))
+    .filter_map(|(file, case)| Some(format!("{file}/{}: {}", case.name, case.pending_review?)))
     .collect();
   assert!(
     pending.is_empty(),
-    "cases still pending owner review (commit their goldens and remove pending_review): {}",
-    pending.join(", ")
+    "cases still pending owner review (commit their goldens and remove pending_review):\n{}",
+    pending.join("\n")
   );
 }
 
 #[test]
-fn a_case_without_a_golden_fails_unless_it_is_pending_review() {
-  let entry = |name: &str, pending_review: bool| Entry {
-    file: "t1-self-test".into(),
+fn a_case_fails_without_a_golden_unless_it_is_pending_and_with_a_wrong_one_either_way() {
+  let entry = |name: &str, pending: bool| Entry {
+    file: "main".into(),
     name: name.into(),
     window: "main".into(),
-    reference: None,
-    pending_review,
+    pending_review: pending.then(|| "new".to_owned()),
     thresholds: None,
     mask: Vec::new(),
     clip: Vec::new(),
@@ -852,22 +711,29 @@ fn a_case_without_a_golden_fails_unless_it_is_pending_review() {
     error: None,
     overflow: Vec::new(),
   };
-  let out = Path::new("/nonexistent");
-  let missing = entry("no-golden", false);
-  let row = judge(&missing, out, &[]);
-  assert!(
-    matches!(&row.verdict, Verdict::Fail(why) if why.contains("pending_review")),
-    "{:?}",
-    row.verdict
-  );
-  let pending = entry("awaits-review", true);
-  assert_eq!(judge(&pending, out, &[]).verdict, Verdict::Pending);
+  let out = tempfile::tempdir().unwrap();
+  let judged = |entry: &Entry| judge(entry, out.path()).verdict;
+  assert!(matches!(judged(&entry("no-golden", false)), Verdict::Fail(why) if why.contains("pending_review")));
+  assert_eq!(judged(&entry("no-golden", true)), Verdict::Pending);
+
+  let capture = out.path().join("main/idle.png");
+  std::fs::create_dir_all(capture.parent().unwrap()).unwrap();
+  std::fs::copy(golden_path("main", "idle"), &capture).unwrap();
+  assert_eq!(judged(&entry("idle", false)), Verdict::Pass);
+  assert_eq!(judged(&entry("idle", true)), Verdict::Pending);
+  image(345, 618, [0; 3]).save(&capture).unwrap();
+  for pending in [false, true] {
+    assert!(
+      matches!(judged(&entry("idle", pending)), Verdict::Fail(_)),
+      "pending: {pending}"
+    );
+  }
 }
 
 #[test]
 fn a_size_mismatch_is_reported() {
-  let error = compare(&image(460, 822, [0; 3]), &image(512, 874, [0; 3]), GOLDEN_LIMITS, &[]).unwrap_err();
-  assert!(error.contains("(512, 874)"), "{error}");
+  let error = compare(&image(345, 618, [0; 3]), &image(460, 824, [0; 3]), GOLDEN_LIMITS, &[]).unwrap_err();
+  assert!(error.contains("(460, 824)"), "{error}");
 }
 
 #[test]
