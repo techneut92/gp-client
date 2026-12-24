@@ -76,7 +76,7 @@ gp-client (this repository)              gpservice (GlobalProtect-Service)
      | one sign-in, JSON over stdin and stdout
      v
 gp-client-sso
-  the sign-in window: GTK 4 and WebKitGTK 6
+  the sign-in window: GTK 4 and WebKitGTK 6, or WebView2 on Windows
 ```
 
 - **`gp-client`** is the unprivileged app. It holds the vault, the settings,
@@ -246,7 +246,13 @@ identity provider's session lasts. Forget sign-in in the identity editor
 removes what the sites of that identity kept, in both places.
 
 `gp-client-sso --version` prints its version with the GTK and WebKitGTK it
-runs on.
+runs on, or with the WebView2.
+
+On Windows the window uses WebView2, which is a part of Windows 11, and the
+helper is `gp-client-sso.exe` next to `gp-client.exe`. Without WebView2 the
+sign-in ends with a message that names it, and the system browser still works.
+WebView2 cannot log in to a SOCKS5 proxy, so an identity with such a login
+signs in with the system browser. No page loads past the proxy of an identity.
 
 ## Proxy
 

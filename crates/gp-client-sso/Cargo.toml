@@ -1,6 +1,6 @@
 [package]
 name = "gp-client-sso"
-description = "Sign-in helper of GP Client: a short-lived window for SAML sign-in, with GTK4 and WebKitGTK on Linux."
+description = "Sign-in helper of GP Client: a short-lived window for SAML sign-in, with WebKitGTK or WebView2."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,8 +19,26 @@ gtk4.workspace = true
 webkit6.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+base64.workspace = true
 url.workspace = true
-windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
+webview2-com.workspace = true
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Security_Cryptography",
+  "Win32_System_Com",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
+  "Win32_UI_Controls",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 tempfile.workspace = true

@@ -169,9 +169,9 @@ fn exit_now(code: i32) -> ! {
   reason = "TerminateProcess ends the process at once from any thread, without code a library may still run"
 )]
 fn exit_now(code: i32) -> ! {
-  use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+  use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
   // SAFETY: the pseudo handle of this process is always valid, and the call takes no pointers.
-  unsafe { TerminateProcess(GetCurrentProcess(), code.cast_unsigned()) };
+  let _ = unsafe { TerminateProcess(GetCurrentProcess(), code.cast_unsigned()) };
   std::process::abort()
 }
 

@@ -16,11 +16,10 @@ versions **independently** of the backend (which the GUI updates from
 
 - **GP Client builds and opens on Windows 11.** The program carries the C runtime
   with it. The window opens with the bundled fonts and says that the backend
-  service is missing. Not there yet on Windows: the service and the built-in
-  sign-in window. The tray and the notifications are those of Windows. A second
-  start shows the window of the first, the remembered PIN is kept in the
-  Credential Manager, and GP Client starts at sign-in through the `Run` key of
-  the user. Every identity reports this Windows and its version to the gateway,
+  service is missing. Not there yet on Windows: the service. The tray and the
+  notifications are those of Windows. A second start shows the window of the
+  first, the remembered PIN is kept in the Credential Manager, and GP Client
+  starts at sign-in through the `Run` key of the user. Every identity reports this Windows and its version to the gateway,
   also one that was made on Linux, and the diagnostics leave out what only Linux
   has. The editor does not show the reported system and its version, the engine,
   the VPNC script and the advice about the DNS of Chrome.
@@ -42,6 +41,15 @@ versions **independently** of the backend (which the GUI updates from
   longer. When another program has them, such as the official GlobalProtect
   client, it keeps them, and the window asks you to paste the link of the last
   page.
+- **The built-in sign-in window on Windows.** It shows the page of the identity
+  provider with WebView2, which is a part of Windows 11, and does what the one on
+  Linux does: it opens only when the page needs you, always names the server,
+  remembers the session of the identity provider for the next sign-in, and refuses
+  downloads, permissions and links to other apps. Windows decides which
+  certificates are good. The page loads through the proxy of the identity or not
+  at all. WebView2 cannot log in to a SOCKS5 proxy: for an identity with one, GP
+  Client says so and advises the system browser. When the window cannot open, the
+  message names WebView2, and the diagnostics give its version.
 - **A smaller and more readable design on Windows.** The windows, the distances
   and the icons are three quarters of their size on Linux. Texts shrink less, so
   the smallest ones stay readable, and the greys of the texts are lighter: each of

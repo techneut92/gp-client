@@ -45,6 +45,9 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "h
 keyring-core = "1"
 dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 windows-native-keyring-store = { version = "1.1", default-features = false }
+webview2-com = "0.39"
+# The version whose types webview2-com uses.
+windows = "0.62"
 windows-registry = "0.101"
 windows-sys = "0.101"
 argon2 = "0.6"

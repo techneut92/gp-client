@@ -1,4 +1,5 @@
-//! `gp-client-sso`: one SAML sign-in in a window of its own, for GP Client: with GTK4 and WebKitGTK on Linux.
+//! `gp-client-sso`: one SAML sign-in in a window of its own, for GP Client: with GTK4 and WebKitGTK on
+//! Linux, with WebView2 on Windows.
 //!
 //! The GUI writes one JSON request line on stdin and keeps stdin open; the helper answers with one JSON result line
 //! on stdout and exits with that result's code. When stdin ends first, the helper exits 1 without a result.
@@ -6,16 +7,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod end;
-#[cfg(target_os = "linux")]
+#[cfg_attr(windows, path = "windows/proxy.rs")]
 mod proxy;
 mod request;
-#[cfg_attr(windows, allow(dead_code, reason = "for the window that Windows does not have yet"))]
 mod status;
-#[cfg(target_os = "linux")]
+#[cfg_attr(windows, path = "windows/tls.rs")]
 mod tls;
-#[cfg_attr(windows, allow(dead_code, reason = "for the window that Windows does not have yet"))]
 mod uri;
-#[cfg_attr(windows, allow(dead_code, reason = "for the window that Windows does not have yet"))]
 mod user_agent;
 #[cfg_attr(windows, path = "windows/window.rs")]
 mod window;
