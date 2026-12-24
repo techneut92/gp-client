@@ -36,6 +36,10 @@ versions **independently** of the backend (which the GUI updates from
   with the backend, `/usr/libexec/gpclient/vpnc-script`
   ([#51](https://github.com/techneut92/gp-client/issues/51)).
 
+### Fixed
+- **The pulse around the dot of the connection state is round.** It was a
+  square with round corners.
+
 ## [2.1.0] - 2026-12-24
 
 The choice of a tunnel engine, the rekey policy and the proxy need backend
