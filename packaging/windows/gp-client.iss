@@ -107,6 +107,7 @@ Filename: "{win}\explorer.exe"; Parameters: """{app}\gp-client.exe"""; Descripti
 const
   // An installation that went well but for the service.
   ExitWithoutService = 10;
+  MB_ICONERROR = $10;
 
 var
   Known, Elevated: Boolean;
@@ -114,6 +115,9 @@ var
   Others: String;
   OthersPage: TOutputMsgWizardPage;
   Download: TDownloadWizardPage;
+
+function MessageBox(Owner: HWND; Text, Caption: String; Kind: UINT): Integer;
+  external 'MessageBoxW@user32.dll stdcall';
 
 // {app} has no value before the installation begins.
 function Installed(const Name: String): String;
@@ -394,8 +398,12 @@ begin
   if not Stopped or Copied then
     exit;
   ServiceManager('start');
-  if Copying then
-    SuppressibleMsgBox(CustomMessage('UpdateIncomplete'), mbError, MB_OK, IDOK);
+  if Copying then begin
+    Log(CustomMessage('UpdateIncomplete'));
+    // Not a box of Inno Setup: those close by themselves once Setup is ending.
+    if not WizardSilent then
+      MessageBox(0, CustomMessage('UpdateIncomplete'), SetupMessage(msgSetupAppTitle), MB_OK or MB_ICONERROR or MB_SETFOREGROUND);
+  end;
 end;
 
 function InitializeUninstall: Boolean;

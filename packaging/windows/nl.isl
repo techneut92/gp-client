@@ -25,6 +25,7 @@ SilentLicense=Wintun heeft een eigen licentie. Accepteer die bij een stille inst
 FixedFolder=GP Client kan alleen in %1 worden geïnstalleerd.
 NewerThere=GP Client %1 staat op deze computer, en dit is versie %2. Verwijder eerst GP Client als u terug wilt naar de oudere versie. Uw identiteiten blijven staan.
 ServiceStays=De service van GP Client stopt niet, dus de bestanden kunnen niet worden vervangen. Start de computer opnieuw op en probeer het nog eens.
+UpdateIncomplete=De update is gestopt voordat die klaar was. GP Client kan nu deels de oude en deels de nieuwe versie zijn. Voer deze installer opnieuw uit.
 ServiceStarts=De service van GP Client wordt gestart
 ServiceFailed=GP Client is geïnstalleerd, maar de service werkt niet (%1). Voer deze installer opnieuw uit.%n%nDe reden staat in %2
 StillRuns=GP Client is nog open. Sluit het af met het pictogram naast de klok en probeer het opnieuw.
