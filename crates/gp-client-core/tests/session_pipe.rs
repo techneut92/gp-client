@@ -583,23 +583,12 @@ fn an_undecodable_message_ends_the_attempt_and_stays_out_of_the_log() {
       let mut backend = free_pipe();
       let served = tokio::spawn(async move {
         greet(&mut backend).await;
-        loop {
-          let request = receive(&mut backend).await.unwrap();
-          match request["method"].as_str().unwrap() {
-            "State" => answer(&mut backend, &request, idle()).await,
-            "Probe" => {
-              let prompt = json!({"kind": "password", "usernameLabel": "Username", "passwordLabel": "Password"});
-              answer(&mut backend, &request, json!({"kind": "prompt", "prompt": prompt})).await;
-            }
-            "ConnectAuth" => {
-              let echo = request.to_string();
-              assert!(echo.contains("hunter2-pw"), "the request has no password");
-              send(&mut backend, &format!(r#"{{"id": {echo}, "#)).await;
-              return receive(&mut backend).await;
-            }
-            _ => answer(&mut backend, &request, json!([])).await,
-          }
-        }
+        let request = until_called(&mut backend, &idle(), "ConnectAuth").await;
+        // The error of serde quotes a text that is in the wrong place.
+        let echo = request.to_string();
+        assert!(echo.contains("hunter2-pw"), "the request has no password");
+        send(&mut backend, &json!({"id": echo}).to_string()).await;
+        receive(&mut backend).await
       });
       let mut s = Session::with_mock_elsewhere().await;
       s.save(identity(AuthMethod::Password)).await;
