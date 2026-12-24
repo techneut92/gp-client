@@ -204,6 +204,91 @@ The document portal (`org.freedesktop.portal.Desktop`) needs no `--talk-name`:
 Flathub's linter refuses one for portals, and the sandbox reaches portals
 without it.
 
+## Windows
+
+One installer, made with [Inno Setup 7](https://jrsoftware.org/isinfo.php) from `packaging/windows/gp-client.iss`, brings
+the app, the sign-in window and the service to `C:\Program Files\GP Client`. The release workflow does not build it yet.
+On a Windows 11 with Rust, Inno Setup 7, PowerShell 7 and what OpenSSL needs to build (Perl and NASM), with a clean
+checkout of both repositories side by side:
+
+```powershell
+cargo build --locked --release -p gp-client -p gp-client-sso
+Set-Location ..\GlobalProtect-Service
+cargo --config packaging/windows/cargo.toml build --locked --release -p gpservice
+Set-Location ..\gp-client
+packaging\windows\build.ps1 -Backend ..\GlobalProtect-Service
+```
+
+`build.ps1` stops when a checkout has changes that are not committed, when the two were made with another `gp-protocol`,
+when a program does not print the version and commit of its checkout, or when one needs a DLL that is not a part of
+Windows, such as the Visual C++ runtime. The result is `target\installer\gp-client-<version>-x64-setup.exe` with its
+SHA-256 beside it.
+
+**Licences.** `licenses.ps1` writes them into the folder `licenses` of the installation: those of both programs, all
+crates in them, OpenSSL, the fonts and the standard library of Rust. It compares the texts that a crate brings with the
+licence that it names, and stops when one is missing. For a crate that forgot its text, add that of its project to
+`packaging/windows/licenses`, and never a standard text without a name for a licence that asks for the owner, such as MIT.
+
+### Wintun
+
+The licence of the signed DLL is not a free one, so neither the DLL nor its zip is in a repository or in the installer.
+Setup downloads the official zip, compares its SHA-256, unpacks it with `tar.exe` of Windows, and compares that of the
+DLL and of `LICENSE.txt` again while it copies them. The DLL and its licence lie beside the service.
+
+- **The text on the page** is `wintun-LICENSE.txt` of this repository, since the user has to accept it before the
+  download. It is the same file as in the zip: Inno Setup refuses to make an installer when its hash is another one, and
+  Setup does not install a zip that has another text.
+- **A zip beside the installer** with the right hash goes before the download. It is copied first and compared then.
+- **A proxy:** the download uses the settings of the user whose rights Setup has. When another administrator typed their
+  password, those are of that administrator.
+- **No network, no answer or a wrong hash:** Setup says why, has changed nothing yet, and can try again with Back. An
+  address that does not answer takes about 20 seconds.
+- **Stop download** ends it. When the server went silent in the middle, that takes up to a minute.
+- **An update** that finds the right DLL and licence shows no licence page and downloads nothing.
+
+Setup looks in the registry for adapters of Wintun that are not ours and for a driver older than 0.14, names them on a
+page of its own, and lets the user decide. A silent installation stops there.
+
+For a new version of Wintun: the four values at the top of `gp-client.iss`, `wintun-LICENSE.txt`, the texts in `en.isl`
+and `nl.isl`, the README, `check-installed.ps1`, and the hash that `gpservice` compares before it loads the DLL.
+
+### What Setup does, in this order
+
+1. It refuses to go over a newer version.
+2. It gets Wintun, before anything changes.
+3. An update stops the service, which ends a VPN, and waits until its program can be replaced. When the update ends
+   here, the old service starts again. Then Windows closes the app.
+4. It copies the files and runs `gpservice install`. The exit code decides, so an installation with a service that does
+   not work is not called a good one.
+5. It starts the app as the user, never elevated. Setup asks Windows whether a program that it starts as that user would
+   be elevated, which is so when Setup itself was started elevated. Explorer starts the app then.
+
+| Exit code | |
+|---|---|
+| 0 | installed |
+| 1 | not started, such as for an older version over a newer one |
+| 2, 5 | canceled |
+| 7 | stopped before a change: Wintun, its licence, another folder than the fixed one, or a service that does not stop |
+| 10 | installed, but the service does not work |
+
+What Setup expects of the service, whose name is `io.github.techneut92.GPService`:
+
+- `gpservice install` makes or updates the service with its folder below `%ProgramData%`, starts it, and ends with 0 only
+  when it runs. A reason goes to its output, which the log of Setup takes over.
+- `gpservice uninstall` stops the service, cleans up what a connection left, and removes the service and that folder. It
+  ends with 0 also when there is no service. With another code the removal asks whether to go on, and a silent one stops.
+
+### Testing it
+
+`build.ps1 -Test <folder> -Programs <folder>` makes the form for tests, from any builds of the three programs. It needs no
+rights, has another name and id, installs only below the temporary folder, makes no shortcut and no service, and leaves
+nothing after its removal. `test/service.cmd` stands for the service: it writes down what it was asked in `service.log`
+beside that folder, and fails when a file `fail-install` or `fail-uninstall` lies there. `/WintunUrl=` gives another
+address for the download, and the key `Test\Enum` below its uninstall key stands for the devices of Windows.
+
+The real installer is for a computer that may get a service and a driver. After it,
+`packaging/windows/check-installed.ps1 -Version <version> -ServiceVersion <version>` looks whether all is as it should be.
+It only reads. Run it as a normal user and as an administrator.
 ## COPR
 
 `.github/workflows/copr.yaml` builds the source RPM with
