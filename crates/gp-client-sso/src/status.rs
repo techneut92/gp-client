@@ -124,7 +124,7 @@ impl Machine {
     &self.status
   }
 
-  /// Records the origin of a main-frame navigation; only http(s) origins count, the first ones that fit the result.
+  /// Records the origin of a navigation; only http(s) origins count, the first ones that fit the result.
   pub fn record(&mut self, origin: Option<String>) {
     let Some(origin) = origin else {
       return;
