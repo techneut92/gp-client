@@ -60,8 +60,8 @@ versions **independently** of the backend (which the GUI updates from
   that was made on Linux, GP Client asks for one and says why, and the identity
   keeps its own. A remembered PIN that the card refused is forgotten. While the app
   runs, no card gets a PIN that one refused, since a card locks after a few wrong
-  ones. Signing in with a card does not work on Windows yet: the attempt ends with
-  a message that says so.
+  ones. The service signs in with the card, so the card stays in while you are
+  connected.
 - **A smaller and more readable design on Windows.** The windows, the distances
   and the icons are three quarters of their size on Linux. Texts shrink less, so
   the smallest ones stay readable, and the greys of the texts are lighter: each of

@@ -747,11 +747,11 @@ pub(super) async fn find_card(core: &Arc<CoreState>, container: &str) -> Option<
 }
 
 /// The certificate of a smart card as a request carries it. A PIN that a card refused goes no further, also when it is
-/// typed again. The protocol has no kind for such a certificate yet, so nothing goes further today.
+/// typed again.
 #[cfg(windows)]
 pub(super) fn card_request(
   core: &CoreState,
-  _card: CardCertificate,
+  card: CardCertificate,
   pin: &Secret,
 ) -> Result<ClientCertificate, Failure> {
   if let Some(kind) = core.card_pins().refused(pin) {
@@ -760,10 +760,12 @@ pub(super) fn card_request(
       "a card refused this PIN before, so it gets it again only after a restart of GP Client",
     ));
   }
-  Err(failure(
-    FailureKind::Internal,
-    "this version cannot sign in with a smart card on Windows yet",
-  ))
+  let chain: Result<_, _> = card.chain.into_iter().map(SecretBytes::new).collect();
+  Ok(ClientCertificate::SmartCard {
+    container: card.container,
+    chain: chain.map_err(|_| failure(FailureKind::Internal, "a certificate of the smart card is too large"))?,
+    pin: (!pin.expose().is_empty()).then(|| pin.clone()),
+  })
 }
 
 /// The certificate and key files as data, read before any call (design 3.6).

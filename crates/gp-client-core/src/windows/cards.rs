@@ -32,10 +32,6 @@ const ANY_USE: &str = "2.5.29.37.0";
 const LONGEST_CHAIN: usize = 8;
 
 /// A certificate with its key on a smart card, as a request names it.
-#[allow(
-  dead_code,
-  reason = "the protocol has no kind for it yet, see `card_request` in session/jobs.rs"
-)]
 pub(crate) struct CardCertificate {
   /// The name of its key at the provider of Windows for smart cards.
   pub container: String,

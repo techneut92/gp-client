@@ -16,7 +16,7 @@ use gp_client_core::protocol::{
 use gp_client_core::session::snapshot::Challenge;
 use gp_client_core::session::{ChallengeAnswer, ProxyRefusal};
 use gp_sso::contract::{SsoData, SsoRequest, SsoResult};
-use harness::{NAME, PROXY_PASSWORD, PROXY_USER, Session, assert_clean, identity, isolated, signal_bodies};
+use harness::{NAME, PROXY_PASSWORD, PROXY_USER, Session, assert_clean, identity, isolated, signal_bodies, use_card};
 use serde_json::json;
 
 fn secret_identity() -> Identity {
@@ -130,10 +130,6 @@ fn debug_never_shows_a_secret() {
 /// Scenario 19 and the log half of R3. The signal check guards only the fixture: scenario 19's
 /// signals are the mock's, so it shows that the scenario keeps R2, not that a backend does.
 #[test]
-#[cfg_attr(
-  windows,
-  ignore = "the request has no kind for a certificate of Windows yet, see `session_card.rs`"
-)]
 fn s19_no_canary_in_signals_snapshots_or_logs() {
   isolated(
     "s19_no_canary_in_signals_snapshots_or_logs",
@@ -142,10 +138,8 @@ fn s19_no_canary_in_signals_snapshots_or_logs() {
       let mut card = secret_identity();
       card.saved_sign_in = None;
       card.proxy = Secret::default();
-      card.cert_manufacturer = "piv_II".into();
-      card.cert_id = "01".into();
       card.remember_sign_in = true;
-      let uri = card.cert_uri().unwrap();
+      let uri = use_card(&mut card);
       let mut s = Session::start("19-no-canary-in-signals.jsonl", &[("CERT_URI", uri)]).await;
       s.save(card).await;
       s.core.connect(NAME);

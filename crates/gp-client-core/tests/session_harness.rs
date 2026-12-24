@@ -504,7 +504,35 @@ fn owned(vars: &[(&str, String)]) -> Vec<(String, String)> {
 }
 
 pub async fn start_mock(file: &str, vars: &[(&str, String)]) -> Mock {
-  serve(Scenario::load(scenario_path(file), &owned(vars)).unwrap()).await
+  let text = std::fs::read_to_string(scenario_path(file)).unwrap();
+  // The scenarios name a smart card as the app on Linux does.
+  #[cfg(windows)]
+  let text = text.replace(r#""kind":"pkcs11","uri":"#, r#""kind":"smartCard","container":"#);
+  serve(Scenario::parse(&text, &owned(vars)).unwrap()).await
+}
+
+/// Lets `identity` name the certificate of a smart card that is there, and returns how a request names it.
+pub fn use_card(identity: &mut Identity) -> String {
+  identity.cert_id = "01".into();
+  #[cfg(unix)]
+  {
+    identity.cert_manufacturer = "piv_II".into();
+  }
+  #[cfg(windows)]
+  cards().insert(&certificate("Alice", 2024), "01");
+  identity.cert_uri().unwrap()
+}
+
+/// One that signed itself, in DER, valid from the start of `year`.
+#[cfg(windows)]
+pub fn certificate(name: &str, year: i32) -> Vec<u8> {
+  let mut params = rcgen::CertificateParams::default();
+  params.distinguished_name = rcgen::DistinguishedName::new();
+  params.distinguished_name.push(rcgen::DnType::CommonName, name);
+  params.not_before = rcgen::date_time_ymd(year, 1, 1);
+  params.not_after = rcgen::date_time_ymd(2090, 1, 1);
+  let key = rcgen::KeyPair::generate().unwrap();
+  params.self_signed(&key).unwrap().der().to_vec()
 }
 
 async fn serve(scenario: Scenario) -> Mock {

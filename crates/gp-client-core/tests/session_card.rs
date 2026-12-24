@@ -9,27 +9,28 @@ use std::time::Duration;
 
 use gp_client_core::Zeroizing;
 use gp_client_core::identity::{AuthMethod, Identity, LastCert};
-use gp_client_core::protocol::{DisconnectReason, FailureKind, Secret};
+use gp_client_core::protocol::{DisconnectReason, FailureKind, Secret, SecretBytes};
 use gp_client_core::session::ChallengeAnswer;
 use gp_client_core::session::snapshot::{Challenge, ConnSnapshot};
-use harness::{NAME, Session, cards, identity, isolated, log};
-use rcgen::{CertificateParams, DnType, KeyPair, date_time_ymd};
+use harness::{NAME, Session, cards, certificate, identity, isolated, log};
+use serde_json::json;
 
-const NOTHING: &str = "// no steps";
 const PIN: &str = "S3cr3t-PIN-4711";
 
-/// A certificate that signed itself, valid from the start of `year`.
-fn certificate(name: &str, year: i32) -> Vec<u8> {
-  let mut params = CertificateParams::default();
-  params.distinguished_name = rcgen::DistinguishedName::new();
-  params.distinguished_name.push(DnType::CommonName, name);
-  params.not_before = date_time_ymd(year, 1, 1);
-  params.not_after = date_time_ymd(2090, 1, 1);
-  params
-    .self_signed(&KeyPair::generate().unwrap())
-    .unwrap()
-    .der()
-    .to_vec()
+/// A backend that expects a look at the gateway with `der` from the card, for each of them, and has no gateway.
+fn looks_with(certificates: &[(&str, &[u8])]) -> String {
+  let step = |(container, der): &(&str, &[u8])| {
+    let chain = [SecretBytes::new(der.to_vec()).unwrap()];
+    let card = json!({ "kind": "smartCard", "container": container, "chain": chain, "pin": PIN });
+    let expect = json!({
+      "expect": "GPService2.Probe",
+      "args": { "request": { "target": { "clientCertificate": card } } },
+    });
+    let failure = json!({ "kind": { "code": "noGateways" }, "detail": "" });
+    let reply = json!({ "reply": { "ok": { "kind": "error", "failure": failure } } });
+    format!("{expect}\n{reply}\n")
+  };
+  certificates.iter().map(step).collect()
 }
 
 fn card(container: &str) -> Identity {
@@ -74,12 +75,12 @@ fn answer(s: &Session, container: &str) {
   });
 }
 
-/// As far as an attempt goes until the protocol has a kind for these certificates.
-async fn ended_at_the_request(s: &mut Session) {
-  s.ended("a request that cannot be made", |reason| {
-    matches!(reason, DisconnectReason::Failed { failure }
-      if failure.kind == FailureKind::Internal && failure.detail.contains("smart card on Windows yet"))
-  })
+/// The end of an attempt whose request was as [`looks_with`] expects it.
+async fn looked(s: &mut Session) {
+  s.ended(
+    "the answer of the backend",
+    |reason| matches!(reason, DisconnectReason::Failed { failure } if failure.kind == FailureKind::NoGateways),
+  )
   .await;
 }
 
@@ -89,11 +90,12 @@ fn a_remembered_certificate_and_pin_are_used_without_a_question() {
     "a_remembered_certificate_and_pin_are_used_without_a_question",
     None,
     || async {
-      cards().insert(&certificate("Alice", 2024), "one");
-      let mut s = Session::start_text(NOTHING).await;
+      let alice = certificate("Alice", 2024);
+      cards().insert(&alice, "one");
+      let mut s = Session::start_text(&looks_with(&[("one", &alice)])).await;
       s.save(card("one")).await;
       s.core.connect(NAME);
-      ended_at_the_request(&mut s).await;
+      looked(&mut s).await;
       assert!(s.seen().iter().all(|c| c.challenge.is_none()), "nothing to ask");
       let stored = s.stored().await;
       assert_eq!((stored.cert_id.as_str(), stored.pin.expose()), ("one", PIN));
@@ -109,9 +111,10 @@ fn the_question_remembers_the_certificate_that_was_chosen() {
     "the_question_remembers_the_certificate_that_was_chosen",
     None,
     || async {
-      cards().insert(&certificate("Alice", 2024), "one");
+      let older = certificate("Alice", 2024);
+      cards().insert(&older, "one");
       cards().insert(&certificate("Alice", 2025), "two");
-      let mut s = Session::start_text(NOTHING).await;
+      let mut s = Session::start_text(&looks_with(&[("one", &older)])).await;
       let mut asks = card("");
       asks.pin = Secret::default();
       (asks.ask_cert, asks.ask_pin) = (true, true);
@@ -121,7 +124,7 @@ fn the_question_remembers_the_certificate_that_was_chosen() {
       let first = asked(&mut s, &["two", "one"]).await;
       assert_eq!(first, (Some("two".into()), false), "the newest");
       answer(&s, "one");
-      ended_at_the_request(&mut s).await;
+      looked(&mut s).await;
       let last = LastCert {
         id: "one".into(),
         manufacturer: String::new(),
@@ -143,7 +146,8 @@ fn the_question_remembers_the_certificate_that_was_chosen() {
 fn a_certificate_that_is_gone_is_asked_for_again() {
   isolated("a_certificate_that_is_gone_is_asked_for_again", None, || async {
     cards().insert(&certificate("Bob", 2024), "other");
-    let mut s = Session::start_text(NOTHING).await;
+    let alice = certificate("Alice", 2025);
+    let mut s = Session::start_text(&looks_with(&[("one", &alice)])).await;
     s.save(card("one")).await;
     s.core.connect(NAME);
     assert_eq!(asked(&mut s, &["other"]).await, (Some("other".into()), true));
@@ -153,10 +157,10 @@ fn a_certificate_that_is_gone_is_asked_for_again() {
     assert!(question(&s.core.conn().borrow()).is_some(), "still not in the list");
 
     // The card goes in while the question is open.
-    cards().insert(&certificate("Alice", 2025), "one");
+    cards().insert(&alice, "one");
     assert_eq!(asked(&mut s, &["one", "other"]).await, (Some("one".into()), false));
     answer(&s, "one");
-    ended_at_the_request(&mut s).await;
+    looked(&mut s).await;
     let stored = s.stored().await;
     assert_eq!((stored.cert_id.as_str(), stored.last_cert), ("one", None));
     s.finish().await;
@@ -166,17 +170,18 @@ fn a_certificate_that_is_gone_is_asked_for_again() {
 #[test]
 fn an_identity_of_linux_is_asked_and_stays_as_it_is() {
   isolated("an_identity_of_linux_is_asked_and_stays_as_it_is", None, || async {
-    let mut s = Session::start_text(NOTHING).await;
+    let alice = certificate("Alice", 2024);
+    let mut s = Session::start_text(&looks_with(&[("one", &alice)])).await;
     let mut linux = card("01");
     linux.cert_manufacturer = "piv_II".into();
     linux.module_path = "/usr/lib64/opensc-pkcs11.so".into();
     s.save(linux.clone()).await;
     s.core.connect(NAME);
     assert_eq!(asked(&mut s, &[]).await, (None, true), "an empty list");
-    cards().insert(&certificate("Alice", 2024), "one");
+    cards().insert(&alice, "one");
     assert_eq!(asked(&mut s, &["one"]).await, (Some("one".into()), true));
     answer(&s, "one");
-    ended_at_the_request(&mut s).await;
+    looked(&mut s).await;
     let stored = s.stored_until("the last certificate", |i| i.last_cert.is_some()).await;
     assert_eq!(stored.last_cert.as_ref().unwrap().id, "one");
     assert_eq!(

@@ -30,7 +30,7 @@ use gp_sso::proxy::{ProxyError, ProxyKind};
 use harness::{
   KEY_FILE, KEY_FILE_B64, NAME, PORTAL, PROXY_PASSWORD, PROXY_USER, Session, Setup, WAIT, connected_state, dir, emit,
   expect, http, identity, isolated, isolated_with, password_connect, password_prompt, reply, saml_prompt, session_info,
-  sso_starts, user_disconnect,
+  sso_starts, use_card, user_disconnect,
 };
 #[cfg(unix)]
 use harness::{applications, config_home, desktop_id};
@@ -317,17 +317,12 @@ fn s03_password_portal() {
 }
 
 #[test]
-#[cfg_attr(
-  windows,
-  ignore = "the request has no kind for a certificate of Windows yet, see `session_card.rs`"
-)]
 fn s04_smart_card() {
   isolated("s04_smart_card", Some("success.jsonl"), || async {
     let mut card = identity(AuthMethod::SmartCard);
-    card.cert_manufacturer = "piv_II".into();
-    card.cert_id = "01".into();
     card.pin = Secret::new("S3cr3t-PIN-4711");
-    let uri = card.cert_uri().unwrap();
+    let uri = use_card(&mut card);
+    let manufacturer = card.cert_manufacturer.clone();
     let typed = "S3cr3t-PIN-4711";
     let vars = [("CERT_URI", uri.clone()), ("WRONG_PIN", typed.to_owned())];
     let mut s = Session::start("04-smart-card.jsonl", &vars).await;
@@ -349,7 +344,7 @@ fn s04_smart_card() {
     else {
       unreachable!()
     };
-    assert_eq!(label, "piv_II");
+    assert_eq!(label, manufacturer);
     assert_eq!(preselect.as_deref(), Some(uri.as_str()));
     s.answer(ChallengeAnswer::Pin {
       pin: Zeroizing::new(typed.into()),
@@ -365,7 +360,7 @@ fn s04_smart_card() {
       i.last_cert
         == Some(LastCert {
           id: "01".into(),
-          manufacturer: "piv_II".into(),
+          manufacturer: manufacturer.clone(),
         })
     })
     .await;
