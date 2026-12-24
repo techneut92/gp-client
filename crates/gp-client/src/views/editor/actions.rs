@@ -126,22 +126,23 @@ pub(super) fn ensure_scan(store: &Entity<Store>, cx: &mut App) {
   }
 }
 
-/// Lists the module's certificates off the UI thread (M22). Without a stored certificate the first
-/// one is chosen; a stored one stays chosen when the card does not show it (M1).
+/// Lists the module's certificates, on Windows those of the user, off the UI thread (M22). Without a stored
+/// certificate the first one is chosen; a stored one stays chosen when the card does not show it (M1).
 pub(super) fn scan(store: &Entity<Store>, cx: &mut App) {
   let editor = &store.read(cx).ui.editor;
   let id = editor.session.id;
   let module = editor.draft.as_ref().map(|d| d.module_path.clone()).unwrap_or_default();
+  let source = cfg!(windows) || !module.is_empty();
   store.update(cx, |store, cx| {
     let session = &mut store.ui.editor.session;
     session.scanned = module.clone();
-    session.scanning = !module.is_empty();
-    if module.is_empty() {
+    session.scanning = source;
+    if !source {
       session.certs = Some(Vec::new());
     }
     cx.notify();
   });
-  if module.is_empty() {
+  if !source {
     return;
   }
   let reply = store::core(cx).scan_certs(&module);
@@ -163,8 +164,7 @@ pub(super) fn scanned(editor: &mut EditorState, module: &str, certs: Vec<CertInf
     && draft.cert_id.is_empty()
     && let Some(first) = certs.first()
   {
-    draft.cert_id = first.id.clone();
-    draft.cert_manufacturer = first.manufacturer.clone();
+    form::choose_cert(draft, first);
   }
   editor.session.certs = Some(certs);
 }

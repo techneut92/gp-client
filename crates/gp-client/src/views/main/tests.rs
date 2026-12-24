@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use gp_client_core::Sent;
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::protocol::{
   ConnectedInfo, DisconnectReason, Failure, FailureKind, Gateway, SignInUse, SkipReason, SkippedGateway,
@@ -14,6 +13,7 @@ use gp_client_core::session::snapshot::{
   AppSnapshot, Challenge, ConnSnapshot, GatewayRow, IdentitySummary, Latency, Phase, SmartCardRef,
 };
 use gp_client_core::system::{BackendGate, InstallOutcome, Release};
+use gp_client_core::{CertInfo, Sent};
 use gpui_kit::{Entity, Modifiers, TestAppContext, TextRun, VisualTestContext, font};
 
 use super::{MainView, PinError, Secret, SetupError};
@@ -328,6 +328,26 @@ fn two_notices_show_together_and_close_apart(cx: &mut TestAppContext) {
   assert!(vcx.debug_bounds("engine-advice").is_none());
 }
 
+/// A certificate as Windows lists it.
+fn windows_cert(container: &str) -> CertInfo {
+  CertInfo {
+    id: container.into(),
+    name: "Alice Example".into(),
+    issuer: "Example CA".into(),
+    expiry: "2099-06-30".into(),
+    ..CertInfo::default()
+  }
+}
+
+/// The list of a question for a PIN that can be answered: without one Windows has nothing to use.
+fn usual_certs() -> Vec<CertInfo> {
+  if cfg!(windows) {
+    vec![windows_cert("one")]
+  } else {
+    Vec::new()
+  }
+}
+
 /// Every language, with the text as wide as on the screen.
 fn in_every_language(test: impl Fn(Locale, &mut TestAppContext)) {
   for locale in Locale::ALL {
@@ -467,7 +487,7 @@ fn the_explanation_on_a_card_fits_in_the_two_lines_of_the_compact_design() {
   let pin = Challenge::Pin {
     card: "YubiKey 5".into(),
     module: String::new(),
-    certs: Vec::new(),
+    certs: usual_certs(),
     preselect: None,
     missing: false,
   };
@@ -695,7 +715,7 @@ fn the_pin_card_asks_for_a_pin_before_it_answers(cx: &mut TestAppContext) {
   let pin = challenge(Challenge::Pin {
     card: "piv_II".into(),
     module: "/usr/lib64/opensc-pkcs11.so".into(),
-    certs: Vec::new(),
+    certs: usual_certs(),
     preselect: None,
     missing: false,
   });
@@ -710,6 +730,64 @@ fn the_pin_card_asks_for_a_pin_before_it_answers(cx: &mut TestAppContext) {
   let error = view(&mut vcx).read_with(&vcx, |view, _| view.local.pin_error);
   assert_eq!(error, None, "typing cleared the error");
   assert_eq!(text(&mut vcx, Secret::Pin), (String::new(), String::new()));
+}
+
+#[cfg(windows)]
+#[gpui_kit::test]
+fn a_pin_waits_for_a_certificate_that_windows_lists(cx: &mut TestAppContext) {
+  let none = challenge(Challenge::Pin {
+    card: String::new(),
+    module: String::new(),
+    certs: Vec::new(),
+    preselect: None,
+    missing: true,
+  });
+  let (mut core, mut vcx) = open(none, unlocked(), cx);
+  sent(&mut core.sent);
+  type_and_enter(&mut vcx, "pin-field", "123456");
+  let error = view(&mut vcx).read_with(&vcx, |view, _| view.local.pin_error);
+  assert_eq!(error, Some(PinError::PickCert));
+  assert!(sent(&mut core.sent).is_empty(), "there is nothing to sign with");
+}
+
+/// Both lines say why the question is there, in place of the usual one, so they have to fit where that does.
+#[cfg(windows)]
+#[test]
+fn a_question_about_a_certificate_fits_in_every_language() {
+  for (certs, text) in [
+    (vec![], i18n::pin_no_certs_windows as fn() -> &'static str),
+    (vec![windows_cert("one")], i18n::manager_cert_missing_windows),
+  ] {
+    in_every_language(|locale, cx| {
+      let conn = challenge(Challenge::Pin {
+        card: String::new(),
+        module: String::new(),
+        certs: certs.clone(),
+        preselect: None,
+        missing: true,
+      });
+      let (_core, mut vcx) = open_in(locale, conn, unlocked(), cx);
+      let size = vcx.debug_bounds("chal-sub").expect("the card says why").size;
+      let text = text();
+      let lines = vcx.update(|window, _| {
+        let run = TextRun {
+          font: font(UI_FAMILY),
+          ..window.text_style().to_run(text.len())
+        };
+        let shaped = window
+          .text_system()
+          .shape_text(text.into(), text_px(11.5), &[run], Some(size.width), None);
+        shaped.expect("the text is shaped")[0].wrap_boundaries().len() + 1
+      });
+      let drawn = f32::from(size.height) / (text_size(11.5) * LINE_HEIGHT_TEXT);
+      assert_eq!(
+        drawn.round(),
+        lines as f32,
+        "{locale:?}: every line of {text:?} is drawn"
+      );
+      assert_eq!(hidden(&mut vcx), NOTHING, "{locale:?}: nothing to scroll to");
+    });
+  }
 }
 
 #[gpui_kit::test]

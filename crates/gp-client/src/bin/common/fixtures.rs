@@ -78,7 +78,22 @@ fn reshoot() -> Vec<IdentitySummary> {
   ]
 }
 
+/// What only a card on Linux has.
+fn on_linux(text: &str) -> String {
+  if cfg!(windows) { String::new() } else { text.into() }
+}
+
 fn cert(id: &str, slot: &str, expiry: &str) -> CertInfo {
+  if cfg!(windows) {
+    return CertInfo {
+      id: id.into(),
+      name: "Alice Example".into(),
+      issuer: "Example CA".into(),
+      serial: format!("5f{id}"),
+      expiry: expiry.into(),
+      ..CertInfo::default()
+    };
+  }
   CertInfo {
     manufacturer: "piv_II".into(),
     id: id.into(),
@@ -383,15 +398,15 @@ fn main_conn(name: &str) -> Result<ConnSnapshot> {
       }
     }
     "pin" => busy(Challenge::Pin {
-      card: "piv_II".into(),
-      module: "/usr/lib64/opensc-pkcs11.so".into(),
+      card: on_linux("piv_II"),
+      module: on_linux("/usr/lib64/opensc-pkcs11.so"),
       certs: Vec::new(),
       preselect: None,
       missing: false,
     }),
     "pin-certs" => busy(Challenge::Pin {
-      card: "piv_II".into(),
-      module: "/usr/lib64/opensc-pkcs11.so".into(),
+      card: on_linux("piv_II"),
+      module: on_linux("/usr/lib64/opensc-pkcs11.so"),
       certs: vec![
         cert("01", "PIV Authentication", "2027-06-30"),
         cert("03", "Key Management", "2027-06-30"),

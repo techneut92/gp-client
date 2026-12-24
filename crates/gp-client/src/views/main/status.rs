@@ -148,7 +148,9 @@ impl MainView {
           match found {
             None => rows.push(DetailRow::new(i18n::main_certificate(), i18n::main_reading_token())),
             Some(Some(cert)) => {
-              let slot = if cert.slot.is_empty() {
+              let slot = if cert.from_windows() {
+                cert.cn().to_owned()
+              } else if cert.slot.is_empty() {
                 i18n::main_cert_id(&cert.id)
               } else {
                 cert.slot.clone()
@@ -162,6 +164,10 @@ impl MainView {
                 };
                 rows.push(DetailRow::new(i18n::main_expires(), cert.expiry.clone()).color(color));
               }
+            }
+            // The name of a container says nothing to people.
+            Some(None) if cfg!(windows) => {
+              rows.push(DetailRow::new(i18n::main_certificate(), i18n::main_token_not_present()).color(MUTED));
             }
             Some(None) => {
               rows.push(DetailRow::new(

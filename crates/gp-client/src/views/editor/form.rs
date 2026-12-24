@@ -342,8 +342,11 @@ fn joined(parts: &[&str]) -> String {
     .join(" \u{b7} ")
 }
 
-/// A certificate's menu label: the common name, then the device and its PIV slot.
+/// A certificate's menu label: the common name, then the device and its PIV slot when they are known.
 pub(crate) fn cert_label(cert: &CertInfo) -> String {
+  if cert.from_windows() {
+    return cert.cn().to_owned();
+  }
   let device = [cert.model.as_str(), cert.slot_code()]
     .into_iter()
     .filter(|part| !part.is_empty())
@@ -352,18 +355,42 @@ pub(crate) fn cert_label(cert: &CertInfo) -> String {
   joined(&[cert.cn(), &device])
 }
 
-/// A certificate's sub-line: the slot's purpose and the expiry when known.
+/// What tells a certificate from another one of its holder: the slot's purpose, on Windows the issuer.
+pub(crate) fn cert_origin(cert: &CertInfo) -> String {
+  if !cert.from_windows() {
+    return cert.slot.clone();
+  }
+  let some = |value: &str, text: fn(&str) -> String| if value.is_empty() { String::new() } else { text(value) };
+  joined(&[
+    &some(&cert.issuer, |issuer| i18n::manager_issued_by(issuer)),
+    &some(&cert.serial, |serial| i18n::manager_cert_serial(serial)),
+  ])
+}
+
+/// A certificate's sub-line: its origin and the expiry when known.
 pub(crate) fn cert_sub(cert: &CertInfo) -> String {
   let expires = if cert.expiry.is_empty() {
     String::new()
   } else {
     i18n::manager_expires(&cert.expiry)
   };
-  joined(&[&cert.slot, &expires])
+  joined(&[&cert_origin(cert), &expires])
 }
 
-/// The stored certificate when the scan does not list it (M1): its token and id.
+/// The chosen certificate. A module of Linux says nothing about one that Windows listed.
+pub(crate) fn choose_cert(draft: &mut Identity, cert: &CertInfo) {
+  draft.cert_id = cert.id.clone();
+  draft.cert_manufacturer = cert.manufacturer.clone();
+  if cert.from_windows() {
+    draft.module_path.clear();
+  }
+}
+
+/// The stored certificate when the scan does not list it (M1): its token and id, on Windows what to do.
 pub(crate) fn missing_cert_sub(draft: &Identity) -> String {
+  if cfg!(windows) {
+    return i18n::manager_cert_missing_windows().to_owned();
+  }
   joined(&[&draft.cert_manufacturer, &draft.cert_id])
 }
 
@@ -847,6 +874,33 @@ mod tests {
       assert_eq!(cert_label(&bare), "Jane Doe \u{b7} 9d");
       assert_eq!(cert_sub(&bare), "Key Management");
     });
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn a_certificate_of_windows_names_its_issuer_and_no_slot() {
+    let cert = CertInfo {
+      id: "5ab7e6f2-0000-4000-8000-000000000001".into(),
+      name: "Doe, Jane \"JD\"".into(),
+      issuer: "Example CA".into(),
+      expiry: "2027-03-01".into(),
+      ..CertInfo::default()
+    };
+    let twin = CertInfo {
+      serial: "5f02".into(),
+      ..cert.clone()
+    };
+    with_locale(Locale::En, || {
+      assert_eq!(cert_label(&cert), "Doe, Jane \"JD\"");
+      assert_eq!(cert_sub(&cert), "issued by Example CA \u{b7} expires 2027-03-01");
+      assert_eq!(
+        cert_sub(&twin),
+        "issued by Example CA \u{b7} serial number 5f02 \u{b7} expires 2027-03-01"
+      );
+    });
+    let mut draft = blank(Some("/usr/lib64/opensc-pkcs11.so"));
+    choose_cert(&mut draft, &cert);
+    assert_eq!((draft.cert_id, draft.module_path), (cert.id, String::new()));
   }
 
   #[test]

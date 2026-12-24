@@ -18,6 +18,8 @@ use crate::editor_fixtures;
 use crate::i18n::{self, Locale, with_locale};
 use crate::store::headless::{Core, english, real_text, start};
 use crate::store::{EditorState, Store};
+#[cfg(windows)]
+use crate::theme::motion::T_IDN_SLIDE;
 use crate::theme::tokens::COMPACT;
 use crate::theme::{exact, px};
 use crate::widgets::header::HEIGHT;
@@ -293,7 +295,11 @@ fn the_smart_card_rows_reveal_in_order(cx: &mut TestAppContext) {
     h.editor(|e| e.session.scanning),
     "choosing the smart card scans the module (M22)"
   );
-  assert!(h.drawn("dropdown-editor-module"));
+  assert_eq!(
+    h.drawn("dropdown-editor-module"),
+    !cfg!(windows),
+    "Windows has no module"
+  );
   assert!(h.drawn("switch-editor-store-cert"));
   assert!(!h.drawn("editor-reveal-certificate"), "Store certificate starts off");
 
@@ -328,7 +334,12 @@ fn a_scan_of_another_module_is_dropped_and_a_missing_certificate_stays(cx: &mut 
     (Pick::Cert.choices(e), Pick::Cert.selected(draft))
   });
   let missing = choices.last().expect("choices");
-  with_locale(Locale::En, || assert_eq!(missing.label, "Not present"));
+  let label = if cfg!(windows) {
+    "Not found in Windows"
+  } else {
+    "Not present"
+  };
+  with_locale(Locale::En, || assert_eq!(missing.label, label));
   assert_eq!(Some(missing.value.to_string()), selected, "M1");
   assert!(h.drawn("editor-cert-detail"));
 
@@ -345,6 +356,49 @@ fn a_scan_of_another_module_is_dropped_and_a_missing_certificate_stays(cx: &mut 
   assert_eq!(certs, Some(vec![certificate("01")]));
 }
 
+#[cfg(windows)]
+#[gpui_kit::test]
+fn a_card_on_windows_needs_no_module(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-new-auth"), cx);
+  h.update(|e| e.session.certs = None);
+  h.click("dropdown-editor-method");
+  h.click("editor-method-option-1");
+  h.next("scan_certs").answer_certs(Vec::new());
+  h.settle();
+  h.click("switch-editor-store-cert");
+  assert!(h.drawn("editor-no-certs"), "it says what to do");
+  assert!(!h.drawn("editor-reveal-store-pin"));
+
+  // The button answers once the block has opened.
+  h.vcx.executor().advance_clock(T_IDN_SLIDE);
+  draw(&mut h.vcx);
+  h.click("button-editor-rescan");
+  let listed = |container: &str| CertInfo {
+    id: container.into(),
+    name: "Jane Doe".into(),
+    issuer: "Example CA".into(),
+    ..CertInfo::default()
+  };
+  h.next("scan_certs").answer_certs(vec![listed("one"), listed("two")]);
+  h.settle();
+  draw(&mut h.vcx);
+  assert!(!h.drawn("editor-no-certs"));
+  assert!(h.drawn("editor-cert-detail"));
+  assert_eq!(h.draft().cert_uri().as_deref(), Some("one"));
+  h.click("dropdown-editor-cert");
+  h.click("editor-cert-option-1");
+  let draft = h.draft();
+  assert_eq!(
+    (
+      draft.cert_id.as_str(),
+      draft.cert_manufacturer.as_str(),
+      draft.module_path.as_str()
+    ),
+    ("two", "", "")
+  );
+}
+
+#[cfg(unix)]
 #[gpui_kit::test]
 fn picking_the_chosen_module_again_keeps_the_stored_certificate(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-auth-card-expired"), cx);

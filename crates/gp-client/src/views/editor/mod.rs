@@ -282,7 +282,12 @@ impl Pick {
         if let Some((draft, uri)) = draft.and_then(|d| Some((d, d.cert_uri()?)))
           && !choices.iter().any(|c| c.value.as_ref() == uri)
         {
-          choices.push(Choice::new(uri, i18n::manager_cert_not_present()).sub(form::missing_cert_sub(draft)));
+          let missing = Choice::new(uri, i18n::manager_cert_not_present());
+          choices.push(if cfg!(windows) {
+            missing
+          } else {
+            missing.sub(form::missing_cert_sub(draft))
+          });
         }
         choices
       }
@@ -672,8 +677,7 @@ impl Editor {
             .cloned();
           if let (Some(d), Some(cert)) = (editor.draft.as_mut(), cert) {
             first = d.cert_id.is_empty();
-            d.cert_id = cert.id;
-            d.cert_manufacturer = cert.manufacturer;
+            form::choose_cert(d, &cert);
           }
         });
         if first {

@@ -53,6 +53,15 @@ versions **independently** of the backend (which the GUI updates from
   server or a proxy that asks for it, with NTLM or Kerberos, gets no answer. When
   the window cannot open, the message names WebView2, and the diagnostics give its
   version.
+- **The certificates of a smart card on Windows.** The editor and the question for
+  the PIN list what Windows has of your smart cards, so there is no module to
+  choose. Two certificates with one name show who issued them and until when they
+  are valid. When a certificate is not in Windows, such as that of an identity
+  that was made on Linux, GP Client asks for one and says why, and the identity
+  keeps its own. A remembered PIN that the card refused is forgotten. While the app
+  runs, no card gets a PIN that one refused, since a card locks after a few wrong
+  ones. Signing in with a card does not work on Windows yet: the attempt ends with
+  a message that says so.
 - **A smaller and more readable design on Windows.** The windows, the distances
   and the icons are three quarters of their size on Linux. Texts shrink less, so
   the smallest ones stay readable, and the greys of the texts are lighter: each of

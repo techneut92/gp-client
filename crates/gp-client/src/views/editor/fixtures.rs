@@ -49,7 +49,7 @@ fn card(name: &str, ask_cert: bool, ask_pin: bool) -> Identity {
     portal: PORTAL.to_owned(),
     module_path: MODULE.to_owned(),
     cert_id: "03".to_owned(),
-    cert_manufacturer: "piv_II".to_owned(),
+    cert_manufacturer: if cfg!(windows) { "" } else { "piv_II" }.to_owned(),
     pin: if ask_pin { "".into() } else { "S3cr3t-PIN-4711".into() },
     ask_cert,
     ask_pin,
@@ -89,6 +89,19 @@ fn vault(name: &str) -> Option<Identity> {
 
 /// The certificates a reader with a PIV card shows: authentication valid, signature expired.
 fn certs() -> Vec<CertInfo> {
+  if cfg!(windows) {
+    let cert = |id: &str, issuer: &str, expiry: &str| CertInfo {
+      id: id.to_owned(),
+      name: "Jane Doe".to_owned(),
+      issuer: issuer.to_owned(),
+      expiry: expiry.to_owned(),
+      ..CertInfo::default()
+    };
+    return vec![
+      cert("01", "Example CA", "2099-06-30"),
+      cert("03", "Example Old CA", "2020-01-31"),
+    ];
+  }
   let cert = |id: &str, slot: &str, expiry: &str| CertInfo {
     manufacturer: "piv_II".to_owned(),
     id: id.to_owned(),

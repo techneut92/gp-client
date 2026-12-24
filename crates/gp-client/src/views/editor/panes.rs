@@ -494,12 +494,21 @@ impl Editor {
         Dropdown::new("editor-cert", self.dropdown(Pick::Cert), i18n::manager_no_certs()),
         rescan,
       ))
-      .when(has_cert, |block| block.child(self.cert_detail(frame)));
+      .when(has_cert, |block| block.child(self.cert_detail(frame)))
+      .when(
+        cfg!(windows) && !has_cert && frame.session.certs.as_ref().is_some_and(Vec::is_empty),
+        |block| {
+          block.child(card::help(i18n::manager_no_certs_help_windows()).debug_selector(|| "editor-no-certs".into()))
+        },
+      );
     div()
-      .child(label(i18n::manager_module()))
-      .child(self.menu("editor-module", Pick::Module))
+      .when(!cfg!(windows), |block| {
+        block
+          .child(label(i18n::manager_module()))
+          .child(self.menu("editor-module", Pick::Module))
+      })
       .child(
-        div().mt(px(16.)).child(
+        div().when(!cfg!(windows), |row| row.mt(px(16.))).child(
           row(
             this,
             "editor-store-cert",
@@ -544,12 +553,15 @@ impl Editor {
       })
   }
 
-  /// The selected certificate's slot and expiry, or that the card does not show it (M1, M15).
+  /// The selected certificate's origin and expiry, or that the scan does not show it (M1, M15).
   fn cert_detail(&self, frame: &Frame) -> Div {
     let line = detail().debug_selector(|| "editor-cert-detail".into());
     let uri = frame.draft.cert_uri();
     let cert = frame.session.certs.iter().flatten().find(|c| Some(c.uri()) == uri);
     let Some(cert) = cert else {
+      if cfg!(windows) && frame.session.certs.is_none() {
+        return line.child(i18n::main_reading_token());
+      }
       return line.child(form::missing_cert_sub(&frame.draft));
     };
     let color = match form::expiry(&cert.expiry, form::today()) {
@@ -557,15 +569,17 @@ impl Editor {
       form::Expiry::Expired => Some(usage::BODY_ERROR.text),
       form::Expiry::Valid | form::Expiry::Unknown => None,
     };
-    line.child(cert.slot.clone()).when(!cert.expiry.is_empty(), |line| {
-      line
-        .child(div().text_color(usage::BODY_SEPARATOR.text).child("\u{b7}"))
-        .child(
-          div()
-            .when_some(color, |exp, color| exp.text_color(color).font_weight(W600))
-            .child(i18n::manager_expires(&cert.expiry)),
-        )
-    })
+    line
+      .child(form::cert_origin(cert))
+      .when(!cert.expiry.is_empty(), |line| {
+        line
+          .child(div().text_color(usage::BODY_SEPARATOR.text).child("\u{b7}"))
+          .child(
+            div()
+              .when_some(color, |exp, color| exp.text_color(color).font_weight(W600))
+              .child(i18n::manager_expires(&cert.expiry)),
+          )
+      })
   }
 
   fn cert_file(&self, frame: &Frame) -> Div {
