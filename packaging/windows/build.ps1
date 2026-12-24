@@ -31,7 +31,7 @@ if (-not $Output) { $Output = "$app\target\installer" }
 
 function Get-WorkspaceVersion([string]$Folder) {
   $text = [IO.File]::ReadAllText("$Folder\Cargo.toml")
-  $found = [regex]::Match($text, '(?ms)^\[workspace\.package\]$[^\[]*?^version = "(\d+\.\d+\.\d+)"')
+  $found = [regex]::Match($text, '(?ms)^\[workspace\.package\]\r?$[^\[]*?^version = "(\d+\.\d+\.\d+)"')
   if (-not $found.Success) { throw "$Folder\Cargo.toml names no version of the form X.Y.Z" }
   $found.Groups[1].Value
 }
