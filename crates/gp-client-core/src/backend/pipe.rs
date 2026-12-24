@@ -349,13 +349,14 @@ impl Backend {
   }
 }
 
-/// Whether what serves the pipe may get requests. Runs before the first byte goes out.
-fn check(trust: Trust, pipe: &NamedPipeClient) -> Result<(), String> {
+/// Whether what serves the pipe may get requests. Runs before the first byte goes out. `name` is that of the
+/// service in Windows.
+fn check(trust: Trust, name: &str, pipe: &NamedPipeClient) -> Result<(), String> {
   let owner = single_instance::owner(pipe).map_err(|e| format!("its owner is unknown: {e}"))?;
   let passed = match trust {
     Trust::Service => {
       let process = single_instance::server_process(pipe).map_err(|e| format!("its process is unknown: {e}"))?;
-      let service = service::process_of(SERVICE).map_err(|e| format!("the service is unknown: {e}"))?;
+      let service = service::process_of(name).map_err(|e| format!("the service is unknown: {e}"))?;
       privileged(&owner).and_then(|()| same_process(process, service))
     }
     #[cfg(debug_assertions)]
@@ -500,7 +501,7 @@ impl Supervisor {
           Failed::Absent(e)
         }
       })?;
-    check(self.trust, &pipe).map_err(Failed::Untrusted)?;
+    check(self.trust, SERVICE, &pipe).map_err(Failed::Untrusted)?;
     let hello = tokio::time::timeout(HELLO_LIMIT, hello(&mut pipe))
       .await
       .unwrap_or_else(|_| Err(ErrorKind::TimedOut.into()))
@@ -974,6 +975,24 @@ mod tests {
     assert!(gone.elapsed() >= RESTART - SOON, "{:?}", gone.elapsed());
   }
 
+  /// Against services that every Windows runs, which get nothing sent. Each half of the check refuses by itself,
+  /// also when the tests run as a normal user.
+  #[tokio::test]
+  async fn the_pipe_of_a_service_passes_for_that_service_only() {
+    let checked = async |pipe: &str, service: &str| loop {
+      match ClientOptions::new().open(single_instance::path(pipe)) {
+        Err(e) if single_instance::is(&e, ERROR_PIPE_BUSY) => tokio::time::sleep(SOON).await,
+        pipe => return check(Trust::Service, service, &pipe.unwrap()),
+      }
+    };
+    // The system owns the pipe of the first, an account with few rights that of the second.
+    assert_eq!(within(checked("atsvc", "Schedule")).await, Ok(()));
+    let process = within(checked("atsvc", "RpcSs")).await.unwrap_err();
+    assert_eq!(process, "the service is another process");
+    let owner = within(checked("epmapper", "RpcSs")).await.unwrap_err();
+    assert_eq!(owner, "neither the system nor the administrators own it");
+  }
+
   #[test]
   fn only_the_process_of_the_service_passes_for_it() {
     for (owner, passes) in [
@@ -1001,8 +1020,8 @@ mod tests {
     within(server.0.connect()).await.unwrap();
     assert_eq!(single_instance::server_process(&client).unwrap(), std::process::id());
     let elevated = PRIVILEGED.contains(&single_instance::default_owner().unwrap().as_str());
-    assert_eq!(check(Trust::Administrators, &client).is_ok(), elevated);
-    assert!(check(Trust::Service, &client).is_err());
+    assert_eq!(check(Trust::Administrators, SERVICE, &client).is_ok(), elevated);
+    assert!(check(Trust::Service, SERVICE, &client).is_err());
   }
 
   #[tokio::test]
