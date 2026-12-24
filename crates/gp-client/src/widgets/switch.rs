@@ -239,7 +239,7 @@ impl OptinRow {
     self
   }
 
-  /// No keyring: the row fades and the switch and info button stop.
+  /// No keyring: the row or its switch fades, and the switch and info button stop.
   pub fn disabled(mut self, disabled: bool) -> Self {
     self.disabled = disabled;
     self
@@ -302,7 +302,7 @@ impl RenderOnce for OptinRow {
       .bg(if on { ACCENT_A06 } else { FIELD })
       .border_1()
       .border_color(if on { hexa(0x54a8ff, 0.5) } else { LINE })
-      .when(self.disabled, |this| this.opacity(0.5))
+      .when(self.disabled && !COMPACT, |this| this.opacity(0.5))
       .child(
         div()
           .flex_1()
@@ -323,17 +323,18 @@ impl RenderOnce for OptinRow {
           )
           .child(help),
       )
-      .child(in_faded_row(self.switch, self.disabled))
+      .child(in_optin_row(self.switch, self.disabled))
   }
 }
 
-/// The switch of a row that fades as a whole when disabled: it stops with the row but is not dimmed a
-/// second time (1.6.1's `.vault-optin.disabled` fades the row and changes only the switch's cursor).
-fn in_faded_row(switch: Switch, row_disabled: bool) -> Switch {
+/// The switch of an [`OptinRow`], which stops with it. A disabled row of the full design fades as a whole,
+/// so its switch is not dimmed a second time (1.6.1's `.vault-optin.disabled` changes only the cursor). In
+/// the compact design only the switch fades: the line that says why has to stay readable.
+fn in_optin_row(switch: Switch, row_disabled: bool) -> Switch {
   if row_disabled {
     Switch {
       disabled: true,
-      dim: false,
+      dim: COMPACT,
       ..switch
     }
   } else {

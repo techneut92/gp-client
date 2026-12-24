@@ -30,7 +30,7 @@ use super::scroll::{self, ScrollArea};
 use super::switch::{self as switch_mod, CheckRow, OptinRow, Switch, SwitchRow};
 use super::toast::{Toast, ToastState};
 use crate::theme::tokens::{
-  BG, DISABLED_BG, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
+  BG, COMPACT, DISABLED_BG, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
 };
 use crate::theme::{motion, px};
 
@@ -1440,6 +1440,36 @@ fn switch_and_optin_rows_toggle_and_a_disabled_optin_row_fades_once(cx: &mut Tes
     Hsla::from(WHITE).opacity(0.5),
     "a disabled switch alone fades to .5",
   );
+}
+
+/// The compact design has greys that are readable as they are, so there only the switch fades.
+#[test]
+fn a_disabled_optin_row_keeps_its_text_readable_in_the_compact_design() {
+  let (mut hcx, glyphs, _) = recording(Arc::new(()));
+  let window = hcx
+    .open_window(size(px(400.), px(120.)), move |_, cx| {
+      cx.new(|_| Host {
+        state: (),
+        build: Rc::new(move |(), _: &mut Window, _: &mut Context<Host<()>>| {
+          let switch = Switch::new("off", false, "Unlock");
+          let row = OptinRow::new(switch, "Unlock automatically", "No keyring").disabled(true);
+          crate::theme::text_root(div().size_full()).child(row).into_any_element()
+        }),
+      })
+    })
+    .expect("a headless window");
+  hcx.run_until_parked();
+  hcx
+    .capture_screenshot(window.into())
+    .expect("the frame reaches the renderer");
+  let mut drawn: Vec<f32> = glyphs
+    .lock()
+    .expect("the glyph list")
+    .iter()
+    .map(|(_, color)| color.a)
+    .collect();
+  drawn.dedup();
+  assert_eq!(drawn, [if COMPACT { 1.0 } else { 0.5 }]);
 }
 
 #[gpui_kit::test]
