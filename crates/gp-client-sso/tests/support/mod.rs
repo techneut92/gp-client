@@ -1,3 +1,4 @@
+#[cfg_attr(windows, path = "windows.rs")]
 pub mod desktop;
 pub mod helper;
 #[cfg(target_os = "linux")]
@@ -6,6 +7,9 @@ pub mod network;
 pub mod process;
 pub mod proxy;
 pub mod server;
+
+#[cfg(windows)]
+pub use desktop as process;
 
 use std::sync::{Condvar, Mutex, PoisonError};
 

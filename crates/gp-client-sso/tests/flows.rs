@@ -1,6 +1,6 @@
 //! The sign-in helper cases of design 7.7: the real binary on a headless desktop of its own, against a local test
 //! server. Never the network, the user's display or the user's session bus.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 
@@ -89,6 +89,19 @@ fn cookie_gated(
 fn keeps(data: &Path, cookie: &str) -> bool {
   let jar = std::fs::read_to_string(data.join("cookies")).unwrap_or_default();
   jar.lines().any(|line| line.contains(&format!("\t{cookie}\t")))
+}
+
+#[cfg(windows)]
+fn keeps(data: &Path, cookie: &str) -> bool {
+  let path = data.join("EBWebView/Default/Network/Cookies");
+  let store = std::cell::OnceCell::new();
+  // WebView2 lets nobody read the file until its last process ended.
+  wait_for("the cookie file", LONG, || match std::fs::read(&path) {
+    Ok(read) => store.set(read).is_ok(),
+    Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+  });
+  let store = store.into_inner().unwrap_or_default();
+  store.windows(cookie.len()).any(|name| name == cookie.as_bytes())
 }
 
 fn success(ended: &Ended, source: CompletionSource) -> Vec<String> {
@@ -1878,3 +1891,7 @@ mod flatpak {
     }
   }
 }
+
+#[cfg(windows)]
+#[path = "flows/windows.rs"]
+mod windows;

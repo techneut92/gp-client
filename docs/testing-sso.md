@@ -2,11 +2,12 @@
 
 The sign-in window (`gp-client-sso`) is tested automatically in
 `crates/gp-client-sso/tests/flows.rs`, against local test servers under a
-headless weston and Xvfb. The checks below need a real identity provider, a
-real graphics driver or a real upgrade, so they run by hand before a release.
-Record each result in the release pull request: the date, the GP Client
-version and package (Flatpak, rpm, deb, Arch), the distribution, the desktop,
-the GPU and driver, and what happened.
+headless weston and Xvfb, and on Windows with WebView2 in a window left of the
+screens. The checks below need a real identity provider, a real graphics driver
+or a real upgrade, so they run by hand before a release. Record each result in
+the release pull request: the date, the GP Client version and package (Flatpak,
+rpm, deb, Arch), the distribution, the desktop, the GPU and driver, and what
+happened.
 
 ## Before you start
 
