@@ -310,6 +310,36 @@ fn a_pin_that_the_card_takes_after_a_cancel_stays() {
   });
 }
 
+/// It can be right for another card. Until a restart it goes to none by itself.
+#[test]
+fn a_pin_that_a_card_refused_stays_with_an_identity_of_another_card() {
+  isolated(
+    "a_pin_that_a_card_refused_stays_with_an_identity_of_another_card",
+    None,
+    || async {
+      let mut s = Session::start_text(&look("1234", "pinIncorrect", 0)).await;
+      let other = Identity {
+        name: "other card".into(),
+        cert_id: "02".into(),
+        ..remembers("1234")
+      };
+      s.save(remembers("1234")).await;
+      s.save(other.clone()).await;
+      let attempt = connect(&s, NAME);
+      assert_eq!(outcome(&mut s, attempt).await, Some(FailureKind::PinIncorrect));
+      forgotten(&s, NAME).await;
+
+      s.save(Identity { mtu: 1300, ..other }).await;
+      assert_eq!(remembered(&s, "other card").await, ("1234".into(), false));
+      let attempt = connect(&s, "other card");
+      assert_eq!(outcome(&mut s, attempt).await, None, "it asks");
+      cancel(&mut s).await;
+      assert_eq!(remembered(&s, "other card").await, ("1234".into(), false));
+      s.finish().await;
+    },
+  );
+}
+
 #[test]
 fn a_typed_pin_that_the_card_refused_goes_to_it_once() {
   isolated("a_typed_pin_that_the_card_refused_goes_to_it_once", None, || async {

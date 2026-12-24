@@ -566,10 +566,12 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
       } => {
         let result = state
           .vault_op(move |vault, state| {
-            // The form can still have one that a card refused since it was opened.
-            if state.card_pins().refused(&identity.pin).is_some() {
-              let refused = identity.pin.clone();
-              identity.forget_pin(&refused);
+            // The form can still have one that its card refused since it was opened.
+            let given = identity
+              .cert_uri()
+              .map(|certificate| (certificate, identity.pin.clone()));
+            if let Some(given) = given.filter(|given| state.card_pins().refused_by_its_card(given)) {
+              identity.forget_pin(&given.1);
             }
             let name = identity.name.clone();
             let before = previous_name.as_deref().unwrap_or(&name);

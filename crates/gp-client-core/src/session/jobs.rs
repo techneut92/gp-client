@@ -756,7 +756,7 @@ pub(super) async fn probe(
   let answer = tokio::spawn(async move {
     let reply = backend.probe(&request).await;
     if let Ok(ProbeReply::Error { failure }) = &reply
-      && core.card_pins().refuse(&given.1, &failure.kind)
+      && core.card_pins().refuse(&given, &failure.kind)
     {
       core.forget_card_pin(given).await;
     }
