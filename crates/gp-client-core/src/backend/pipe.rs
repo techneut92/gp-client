@@ -194,6 +194,7 @@ impl Backend {
       connections: 0,
       missing_from: Instant::now(),
       patient: true,
+      refused: None,
       complaint: None,
     };
     tokio::spawn(async move {
@@ -409,6 +410,9 @@ struct Supervisor {
   /// as long gives that again: a backend that always leaves at once is as good as missing, and is not looked
   /// for all the time.
   patient: bool,
+  /// Why the last pipe that could be opened got nothing. While the name is there and has no free pipe, that is
+  /// still so: a program that serves its only pipe once leaves it busy.
+  refused: Option<String>,
   /// What the last look logged, so that the same is not logged again.
   complaint: Option<String>,
 }
@@ -417,7 +421,12 @@ impl Supervisor {
   async fn run(mut self) {
     let mut asked = Vec::new();
     loop {
-      match self.look().await {
+      let found = self.look().await;
+      self.refused = match &found {
+        Err(Failed::Untrusted(reason)) => Some(reason.clone()),
+        _ => None,
+      };
+      match found {
         Ok((pipe, hello)) => {
           let gate = GateRead::answered(Some(hello.range), Some(hello.version), hello.features);
           if gate.gate == BackendGate::Ok {
@@ -493,13 +502,11 @@ impl Supervisor {
     let mut pipe = ClientOptions::new()
       .security_qos_flags(SECURITY_IDENTIFICATION)
       .open(&self.path)
-      .map_err(|e| {
-        if single_instance::is(&e, ERROR_ACCESS_DENIED) {
-          // The service lets in everyone who signed in at this machine.
-          Failed::Untrusted("it does not let us in".to_owned())
-        } else {
-          Failed::Absent(e)
-        }
+      .map_err(|e| match &self.refused {
+        // The service lets in everyone who signed in at this machine.
+        _ if single_instance::is(&e, ERROR_ACCESS_DENIED) => Failed::Untrusted("it does not let us in".to_owned()),
+        Some(reason) if single_instance::is(&e, ERROR_PIPE_BUSY) => Failed::Untrusted(reason.clone()),
+        _ => Failed::Absent(e),
       })?;
     check(self.trust, SERVICE, &pipe).map_err(Failed::Untrusted)?;
     let hello = tokio::time::timeout(HELLO_LIMIT, hello(&mut pipe))
@@ -973,6 +980,45 @@ mod tests {
     };
     assert_eq!(read.gate, BackendGate::Untrusted);
     assert!(gone.elapsed() >= RESTART - SOON, "{:?}", gone.elapsed());
+  }
+
+  /// A program that serves its only pipe once keeps the name, and that pipe is busy from then on. That is not a
+  /// backend that is missing.
+  #[tokio::test]
+  async fn another_program_with_a_busy_pipe_stays_another_program() {
+    let gate = async |events: &mut Events| match within(events.next()).await {
+      Some(BackendEvent::Gate(read)) => read.gate,
+      _ => panic!("not the gate"),
+    };
+    let from_the_start = async {
+      let name = name();
+      let other = single_instance::own_pipe(&name).unwrap();
+      let backend = Backend::at(&name, Trust::Service);
+      let (mut events, _) = within(backend.events()).await;
+      let untrusted = GateRead::without_info(BackendGate::Untrusted);
+      assert_eq!(backend.gate(Activation::Never).await.as_ref(), Some(&untrusted));
+      let changed = tokio::time::timeout(RESTART + LATER * 2, events.next()).await;
+      assert!(changed.is_err(), "it became something else");
+      assert_eq!(within(backend.gate(Activation::Allowed)).await, Some(untrusted));
+      drop(other);
+      assert_eq!(gate(&mut events).await, BackendGate::Missing);
+    };
+    let after_a_backend = async {
+      // Only an elevated process can make a pipe that passes for its own and one that does not.
+      if !PRIVILEGED.contains(&single_instance::default_owner().unwrap().as_str()) {
+        return;
+      }
+      let name = name();
+      let pipe = Peer::free(&name);
+      let backend = Backend::at(&name, Trust::SameUser);
+      let peer = pipe.greeted(OURS, &[]).await;
+      let (mut events, _) = within(backend.events()).await;
+      drop(peer);
+      assert_eq!(owner(&mut events).await, change("pipe:1", ""));
+      let _other = single_instance::own_pipe(&name).unwrap();
+      assert_eq!(gate(&mut events).await, BackendGate::Untrusted);
+    };
+    tokio::join!(from_the_start, after_a_backend);
   }
 
   /// Against services that every Windows runs, which get nothing sent. Each half of the check refuses by itself,
