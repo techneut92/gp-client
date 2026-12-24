@@ -9,11 +9,6 @@ UninstalledAll=%1 is verwijderd.%n%nUw identiteiten en instellingen staan er nog
 UninstalledMost=%1 is verwijderd, op een paar bestanden of mappen na. Die kunt u zelf verwijderen.%n%nUw identiteiten en instellingen staan er nog. Wilt u die ook weg hebben, verwijder dan deze mappen:%n%n%%APPDATA%%\gp-client%n%%LOCALAPPDATA%%\io.github.techneut92.GPClient%n%nEen pincode die GP Client heeft onthouden staat in Referentiebeheer van Windows. Het stuurprogramma van Wintun blijft ook, want andere programma's kunnen het gebruiken.
 
 [CustomMessages]
-AgreedCaption=Voordat u installeert
-AgreedDescription=Wat GP Client op deze computer verandert
-AgreedText=GP Client maakt verbinding met een GlobalProtect-VPN zonder de officiële client. Het installeert een service die alle rechten op deze computer heeft, en een netwerkadapter.%n%nBeheert een organisatie deze computer? Dan moet het securityteam GP Client kennen en akkoord zijn voordat u het installeert. Beveiligingssoftware kan het melden of tegenhouden, en Setup doet niets om dat te omzeilen.
-AgreedBox=Deze computer is alleen van &mij, of het securityteam weet ervan en is akkoord
-AgreedNeeded=Overleg eerst met het securityteam van uw organisatie en zet dan het vinkje.
 OthersCaption=Een ander programma gebruikt Wintun
 OthersDescription=GP Client kan de verbinding daarvan verbreken
 OthersText=GP Client gebruikt de netwerkadapter van Wintun, en iets anders op deze computer doet dat ook:%n%n%1%n%nAls Wintun voor GP Client start, verwijdert het adapters van een oude versie en adapters die uitgeschakeld zijn. Ook kan het een ouder stuurprogramma vervangen. Een andere VPN kan daardoor stoppen met werken.%n%nWeet u niet wat dit is, breek de installatie dan af.

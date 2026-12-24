@@ -9,11 +9,6 @@ UninstalledAll=%1 was removed.%n%nYour identities and settings are still there. 
 UninstalledMost=%1 was removed, but for a few files or folders that you can delete by hand.%n%nYour identities and settings are still there. To remove them too, delete these folders:%n%n%%APPDATA%%\gp-client%n%%LOCALAPPDATA%%\io.github.techneut92.GPClient%n%nA PIN that GP Client remembered is in the Credential Manager of Windows. The driver of Wintun stays too, since other programs can use it.
 
 [CustomMessages]
-AgreedCaption=Before you install
-AgreedDescription=What GP Client changes on this computer
-AgreedText=GP Client connects to a GlobalProtect VPN without the official client. It installs a service that runs with all rights on this computer, and a network adapter.%n%nDoes an organization manage this computer? Then its security team has to know about GP Client, and agree, before you install it. Security software can report or stop it, and Setup does nothing to avoid that.
-AgreedBox=This computer is &mine alone, or the security team knows and agrees
-AgreedNeeded=First check with the security team of your organization, and then tick the box.
 OthersCaption=Another program uses Wintun
 OthersDescription=GP Client can break its connection
 OthersText=GP Client uses the network adapter of Wintun, and something else on this computer does so too:%n%n%1%n%nWhen Wintun starts for GP Client, it removes adapters of an old version and those that are switched off, and it can replace an older driver. Another VPN can stop working by that.%n%nWhen you do not know what this is, cancel the installation.

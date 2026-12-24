@@ -47,11 +47,10 @@ versions **independently** of the backend (which the GUI updates from
 - **An installer for Windows 11.** One program installs the app and the service,
   in English or Dutch. It downloads the network adapter Wintun from its makers,
   after you accept their licence, and takes the official zip beside it when there
-  is no internet. It asks whether the security team of your organization knows
-  about GP Client, and warns when another program uses Wintun. An update closes
-  the app, ends a VPN connection and starts both again, the app always without the
-  rights of an administrator. The removal leaves your identities and says
-  where they are. There is no release for Windows yet.
+  is no internet. It warns when another program uses Wintun. An update closes the
+  app, ends a VPN connection and starts both again, the app always without the
+  rights of an administrator. The removal leaves your identities and says where
+  they are. There is no release for Windows yet.
 
 ### Fixed
 

@@ -57,6 +57,8 @@ SetupArchitecture=x64
 ArchitecturesAllowed=x64os
 LicenseFile=wintun-LICENSE.txt
 CloseApplications=force
+; Setup does not put back a file that it replaced, so an update that stops halfway leaves two versions.
+AllowCancelDuringInstall=no
 RestartApplications=no
 SetupMutex={#SetupId}.Setup,Global\{#SetupId}.Setup
 SetupLogging=yes
@@ -108,8 +110,7 @@ const
 
 var
   Known, Elevated: Boolean;
-  Updating, Stopped, Copied, ServiceFailed: Boolean;
-  Agreed: TInputOptionWizardPage;
+  Updating, Stopped, Copying, Copied, ServiceFailed: Boolean;
   Others: String;
   OthersPage: TOutputMsgWizardPage;
   Download: TDownloadWizardPage;
@@ -143,9 +144,9 @@ begin
     end;
 end;
 
-function Execute(const Path, Parameters: String): Integer;
+function Execute(const Path, Parameters, Folder: String): Integer;
 begin
-  if not ExecAndLogOutput(Path, Parameters, '', SW_SHOWNORMAL, ewWaitUntilTerminated, Result, nil) then
+  if not ExecAndLogOutput(Path, Parameters, Folder, SW_SHOWNORMAL, ewWaitUntilTerminated, Result, nil) then
     Log(Format('%s did not start: %s', [Path, SysErrorMessage(Result)]));
 end;
 
@@ -153,19 +154,32 @@ end;
 function Service(const Command: String): Integer;
 begin
 #ifdef Test
-  Result := Execute(Installed('service.cmd'), Command);
+  Result := Execute(Installed('service.cmd'), Command, '');
 #else
-  Result := Execute(Installed('gpservice.exe'), Command);
+  Result := Execute(Installed('gpservice.exe'), Command, '');
 #endif
 end;
 
 procedure ServiceManager(const Command: String);
 begin
 #ifdef Test
-  Execute(Installed('service.cmd'), Command);
+  Execute(Installed('service.cmd'), Command, '');
 #else
-  Execute(ExpandConstant('{sys}\net.exe'), Command + ' {#ServiceName}');
+  Execute(ExpandConstant('{sys}\net.exe'), Command + ' {#ServiceName}', '');
 #endif
+end;
+
+// The service says that it stopped a moment before its process ends. False when that takes too long.
+function ServiceEnded: Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to 40 do begin
+    Result := CanReplace(Installed('gpservice.exe'));
+    if Result then
+      exit;
+    Sleep(500);
+  end;
 end;
 
 // Whether what Setup starts as the user who started it would be elevated: Setup itself was then started elevated.
@@ -261,27 +275,16 @@ end;
 
 procedure InitializeWizard;
 begin
-  Agreed := CreateInputOptionPage(wpWelcome, CustomMessage('AgreedCaption'), CustomMessage('AgreedDescription'),
-    CustomMessage('AgreedText'), False, False);
-  Agreed.Add(CustomMessage('AgreedBox'));
   Others := OthersOfWintun;
-  OthersPage := CreateOutputMsgPage(Agreed.ID, CustomMessage('OthersCaption'), CustomMessage('OthersDescription'),
+  OthersPage := CreateOutputMsgPage(wpWelcome, CustomMessage('OthersCaption'), CustomMessage('OthersDescription'),
     FmtMessage(CustomMessage('OthersText'), [Others]));
   Download := CreateDownloadPage(SetupMessage(msgWizardPreparing), CustomMessage('DownloadDescription'), nil);
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = Agreed.ID) and Updating or
-    (PageID = OthersPage.ID) and ((Others = '') or not WintunNeeded) or
+  Result := (PageID = OthersPage.ID) and ((Others = '') or not WintunNeeded) or
     (PageID = wpLicense) and not WintunNeeded;
-end;
-
-function NextButtonClick(CurPageID: Integer): Boolean;
-begin
-  Result := (CurPageID <> Agreed.ID) or Agreed.Values[0] or WizardSilent;
-  if not Result then
-    MsgBox(CustomMessage('AgreedNeeded'), mbError, MB_OK);
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo,
@@ -333,14 +336,13 @@ begin
     end;
   end;
   // With tar of Windows: the library of Inno Setup for a zip has a license of its own and makes this file larger.
-  if (Result = '') and (Execute(ExpandConstant('{sys}\tar.exe'), ExpandConstant('-xf "{tmp}\{#WintunZip}" -C "{tmp}"')) <> 0) then
+  // No path goes to tar, since it reads only the letters of the code page of Windows.
+  if (Result = '') and (Execute(ExpandConstant('{sys}\tar.exe'), '-xf {#WintunZip}', ExpandConstant('{tmp}')) <> 0) then
     Result := FmtMessage(CustomMessage('WintunFailed'), ['tar.exe', '{#WintunUrl}']);
 end;
 
 // Everything that can go wrong without a change comes before the first change, which ends the VPN.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  I: Integer;
 begin
   Result := '';
   if not PathSame(WizardDirValue, ExpandConstant('{#Dir}')) then
@@ -359,23 +361,17 @@ begin
     exit;
   Stopped := True;
   ServiceManager('stop');
-  // The service says that it stopped a moment before its process ends.
-  I := 0;
-  while not CanReplace(Installed('gpservice.exe')) do begin
-    I := I + 1;
-    if I > 40 then begin
-      Result := CustomMessage('ServiceStays');
-      exit;
-    end;
-    Sleep(500);
-  end;
+  if not ServiceEnded then
+    Result := CustomMessage('ServiceStays');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;
 begin
-  if CurStep = ssPostInstall then begin
+  if CurStep = ssInstall then
+    Copying := True
+  else if CurStep = ssPostInstall then begin
     Copied := True;
     WizardForm.StatusLabel.Caption := CustomMessage('ServiceStarts');
     Code := Service('install');
@@ -395,9 +391,11 @@ end;
 
 procedure DeinitializeSetup;
 begin
-  // An update that did not go on leaves the old version as it was.
-  if Stopped and not Copied then
-    ServiceManager('start');
+  if not Stopped or Copied then
+    exit;
+  ServiceManager('start');
+  if Copying then
+    SuppressibleMsgBox(CustomMessage('UpdateIncomplete'), mbError, MB_OK, IDOK);
 end;
 
 function InitializeUninstall: Boolean;
@@ -439,6 +437,8 @@ begin
     if (Code <> 0) and (SuppressibleMsgBox(FmtMessage(CustomMessage('ServiceNotRemoved'), [IntToStr(Code)]),
         mbError, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDNO) then
       Abort;
+    if not ServiceEnded then
+      Log('The program of the service still runs, so its files stay behind');
   end;
   // The users who are signed in: Windows has no others at hand.
   if RegGetSubkeyNames(HKU, '', Users) then
