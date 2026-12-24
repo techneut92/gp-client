@@ -39,7 +39,8 @@ $marks = @{
 
 # Crates that forgot their text, with the one in the folder `licenses` that is theirs: that of their project, or the
 # Apache licence where the crate allows it, since that one names no owner.
-$forgotten = @{ 'seahash' = 'seahash'; 'specta' = 'specta'; 'specta-macros' = 'specta'; 'taffy' = 'taffy' }
+$forgotten = @{ 'seahash' = 'seahash'; 'specta' = 'specta'; 'specta-macros' = 'specta'; 'taffy' = 'taffy'
+  'webview2-com' = 'webview2-com'; 'webview2-com-macros' = 'webview2-com'; 'webview2-com-sys' = 'webview2-com' }
 foreach ($name in 'accesskit', 'accesskit_consumer', 'accesskit_windows', 'gpui-kit', 'gpui-kit-assets', 'log-reload',
   'lyon_geom', 'lyon_path', 'mac', 'profiling', 'profiling-procmacros', 'redact-engine', 'svg_fmt', 'zune-inflate') {
   $forgotten[$name] = 'Apache-2.0'
