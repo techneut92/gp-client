@@ -221,8 +221,9 @@ version of its checkout, and `gpservice` the commit too, or when one needs a DLL
 the Visual C++ runtime. The result is `target\installer\gp-client-<version>-x64-setup.exe` with its
 SHA-256 beside it.
 
-The programs hold the paths of the folders that they were built in, for the messages of a crash. `build.ps1` warns when
-those lie in the folder of a user, since they then name that user: build a release elsewhere.
+The programs hold the paths of the folders that they were built in, for the messages of a crash. When those lie in the
+folder of a user they name that user, and `build.ps1` stops. So both checkouts, `CARGO_HOME` and `RUSTUP_HOME` lie
+elsewhere, such as in `D:\`. The form for tests takes any programs.
 
 **Licences.** `licenses.ps1` writes them into the folder `licenses` of the installation: those of both programs, all
 crates in them, OpenSSL, the fonts and the standard library of Rust. It compares the texts that a crate brings with the
