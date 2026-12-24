@@ -48,9 +48,10 @@ versions **independently** of the backend (which the GUI updates from
   in English or Dutch. It downloads the network adapter Wintun from its makers,
   after you accept their licence, and takes the official zip beside it when there
   is no internet. It warns when another program uses Wintun. An update closes the
-  app, ends a VPN connection and starts both again, the app always without the
-  rights of an administrator. The removal leaves your identities and says where
-  they are. There is no release for Windows yet.
+  app and ends a VPN connection. The app opens again at the end, always without
+  the rights of an administrator and not after a silent update, and you connect
+  again yourself. The removal leaves your identities and says where they are.
+  There is no release for Windows yet.
 
 ### Fixed
 
