@@ -212,16 +212,13 @@ On a Windows 11 with Rust, Inno Setup 7, PowerShell 7 and what OpenSSL needs to 
 checkout of both repositories side by side:
 
 ```powershell
-cargo build --locked --release -p gp-client -p gp-client-sso
-Set-Location ..\GlobalProtect-Service
-cargo --config packaging/windows/cargo.toml build --locked --release -p gpservice
-Set-Location ..\gp-client
 packaging\windows\build.ps1 -Backend ..\GlobalProtect-Service
 ```
 
-`build.ps1` stops when a checkout has changes that are not committed, when the two were made with another `gp-protocol`,
-when a program does not print the version and commit of its checkout, or when one needs a DLL that is not a part of
-Windows, such as the Visual C++ runtime. The result is `target\installer\gp-client-<version>-x64-setup.exe` with its
+`build.ps1` builds the release programs of both, so that none is older than its commit. It stops when a checkout has
+changes that are not committed, when the two were made with another `gp-protocol`, when a program does not print the
+version of its checkout, and `gpservice` the commit too, or when one needs a DLL that is not a part of Windows, such as
+the Visual C++ runtime. The result is `target\installer\gp-client-<version>-x64-setup.exe` with its
 SHA-256 beside it.
 
 **Licences.** `licenses.ps1` writes them into the folder `licenses` of the installation: those of both programs, all
@@ -258,16 +255,20 @@ and `nl.isl`, the README, `check-installed.ps1`, and the hash that `gpservice` c
 2. It gets Wintun, before anything changes.
 3. An update stops the service, which ends a VPN, and waits until its program can be replaced. When the update ends
    here, the old service starts again. Then Windows closes the app.
-4. It copies the files and runs `gpservice install`. The exit code decides, so an installation with a service that does
-   not work is not called a good one.
-5. It starts the app as the user, never elevated. Setup asks Windows whether a program that it starts as that user would
+4. It copies the files, and Cancel is off from here on. When a file cannot be replaced, Setup asks whether to try again,
+   and a silent one stops. It then takes back the files that it added, but not those that it replaced, so an update that
+   stops here leaves a mix of two versions. Setup starts the service that is there and says that it has to run again.
+5. It runs `gpservice install`. The exit code decides, so an installation with a service that does not work is not called
+   a good one.
+6. It starts the app as the user, never elevated. Setup asks Windows whether a program that it starts as that user would
    be elevated, which is so when Setup itself was started elevated. Explorer starts the app then.
 
 | Exit code | |
 |---|---|
 | 0 | installed |
 | 1 | not started, such as for an older version over a newer one |
-| 2, 5 | canceled |
+| 2 | canceled before a file changed |
+| 4, 5 | stopped while it copied: a new installation is taken back, and an update has to run again |
 | 7 | stopped before a change: Wintun, its licence, another folder than the fixed one, or a service that does not stop |
 | 10 | installed, but the service does not work |
 
@@ -277,6 +278,8 @@ What Setup expects of the service, whose name is `io.github.techneut92.GPService
   when it runs. A reason goes to its output, which the log of Setup takes over.
 - `gpservice uninstall` stops the service, cleans up what a connection left, and removes the service and that folder. It
   ends with 0 also when there is no service. With another code the removal asks whether to go on, and a silent one stops.
+- The process of the service ends within 20 seconds after `net stop` and after `gpservice uninstall`. Until then Windows
+  keeps its files: an update stops then, and a removal leaves them behind.
 
 ### Testing it
 
@@ -289,6 +292,7 @@ address for the download, and the key `Test\Enum` below its uninstall key stands
 The real installer is for a computer that may get a service and a driver. After it,
 `packaging/windows/check-installed.ps1 -Version <version> -ServiceVersion <version>` looks whether all is as it should be.
 It only reads. Run it as a normal user and as an administrator.
+
 ## COPR
 
 `.github/workflows/copr.yaml` builds the source RPM with

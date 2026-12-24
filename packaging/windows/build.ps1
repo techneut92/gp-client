@@ -4,8 +4,8 @@
 Makes the installer of GP Client for Windows from the release programs of both repositories.
 
 .DESCRIPTION
-Build the programs first, as docs/packaging.md says. This checks them, collects them with the licences, and writes the
-installer with its SHA-256 beside it. It installs nothing.
+This builds the programs from two clean checkouts, checks them, collects them with the licences, and writes the installer
+with its SHA-256 beside it. It installs nothing.
 
 .EXAMPLE
 packaging\windows\build.ps1 -Backend ..\GlobalProtect-Service
@@ -51,6 +51,15 @@ function Get-Commit([string]$Folder) {
   git -C $Folder rev-parse HEAD
 }
 
+# Also when the programs are there: only cargo knows whether they are older than the commit, and does nothing when not.
+function Build-Programs([string]$Folder, [string[]]$Arguments) {
+  Push-Location $Folder
+  try {
+    cargo @Arguments --locked --release --target-dir "$Folder\target"
+    if ($LASTEXITCODE) { throw "cargo did not build the programs of $Folder" }
+  } finally { Pop-Location }
+}
+
 # The DLLs that Windows loads for a program, at its start and at the first use, read from its import tables.
 function Get-Imports([string]$Path) {
   $bytes = [IO.File]::ReadAllBytes($Path)
@@ -73,7 +82,7 @@ function Get-Imports([string]$Path) {
 }
 
 function Test-Program([string]$Path, [string]$Version) {
-  if (-not (Test-Path $Path)) { throw "$Path is not there: build it first" }
+  if (-not (Test-Path $Path)) { throw "$Path is not there" }
   $answer = (& $Path --version | Out-String).Trim()
   if ($answer -notmatch "^$Version$") { throw "$Path --version says '$answer', which is not '$Version'" }
   foreach ($dll in Get-Imports $Path) {
@@ -106,6 +115,8 @@ if ($Test) {
   $client = $sso = "$app\target\release"
   $service = "$Backend\target\release"
   "App: $(Get-Commit $app)`nService: $(Get-Commit $Backend)"
+  Build-Programs $app 'build', '-p', 'gp-client', '-p', 'gp-client-sso'
+  Build-Programs $Backend '--config', 'packaging/windows/cargo.toml', 'build', '-p', 'gpservice'
   $commit = git -C $Backend rev-parse --short=9 HEAD
   $browser = 'WebView2 .+'
   $name = "gp-client-$version-x64-setup"
