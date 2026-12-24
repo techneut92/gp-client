@@ -46,6 +46,8 @@ const SOON: Duration = Duration::from_millis(100);
 const LATER: Duration = Duration::from_secs(2);
 /// For the answer to `Hello`.
 const HELLO_LIMIT: Duration = Duration::from_secs(5);
+/// For what a backend that has left still sent, which waits in the pipe.
+const LAST_WORDS: Duration = Duration::from_secs(1);
 /// The details of a `backendStopped`.
 const NOT_RUNNING: &str = "the backend is not running";
 const PIPE_ENDED: &str = "the backend ended before it answered";
@@ -488,9 +490,14 @@ impl Supervisor {
     self.change(Link::Open(Arc::new(connection)), "", &owner);
     let waiting = Waiting::default();
     let (reader, writer) = tokio::io::split(pipe);
-    let ended = tokio::select! {
-      ended = receive(reader, &owner, &waiting, &self.subscriber) => ended,
-      ended = send(writer, &mut queue, &waiting) => ended,
+    let ended = {
+      let mut received = std::pin::pin!(receive(reader, &owner, &waiting, &self.subscriber));
+      tokio::select! {
+        ended = &mut received => ended,
+        ended = send(writer, &mut queue, &waiting) => {
+          tokio::time::timeout(LAST_WORDS, received).await.unwrap_or(ended)
+        }
+      }
     };
     self.change(Link::Looking, &owner, "");
     tracing::info!("the pipe to the backend ended: {ended}");
@@ -887,6 +894,32 @@ mod tests {
       drop(with);
     });
     assert_eq!(reply.unwrap_err(), stopped(PIPE_ENDED), "sent again on the next one");
+  }
+
+  /// A backend that stops sends its last words and leaves. A request that goes out at that moment fails, and
+  /// takes nothing of them away. The two seldom meet, so this tries often.
+  #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+  async fn what_the_backend_sent_before_it_left_arrives() {
+    let mut lost = 0;
+    for _ in 0..300 {
+      let name = name();
+      let pipe = Peer::free(&name);
+      let backend = Backend::at(&name, Trust::SameUser);
+      let mut peer = pipe.greeted(OURS, &[]).await;
+      let (mut events, _) = within(backend.events()).await;
+      let (disconnect, statistics) = (backend.clone(), backend.clone());
+      let disconnected = tokio::spawn(async move { disconnect.disconnect().await });
+      let request = peer.request().await;
+      let late = tokio::spawn(async move { statistics.statistics().await });
+      peer.send(json!({"event": "StateChanged", "data": state(1)})).await;
+      peer.send(json!({"id": request["id"], "result": null})).await;
+      drop(peer);
+      let told = matches!(within(events.next()).await, Some(BackendEvent::State { .. }));
+      let answered = within(disconnected).await.unwrap() == Ok(());
+      assert!(within(late).await.unwrap().is_err());
+      lost += u32::from(!told || !answered);
+    }
+    assert_eq!(lost, 0, "of 300");
   }
 
   /// A channel can take a message while its receiver goes away, and then keeps it: nobody answers that call,
