@@ -34,6 +34,7 @@
   "err_proxy_backend": "Deze backend ondersteunt geen proxy. Werk de backend bij om verbinding te maken.",
   "err_proxy_engine": "De engine openconnect kan geen proxy gebruiken. Kies in de instellingen de engine Native om verbinding te maken.",
   "err_proxy_sign_in_window": "Het aanmeldvenster kan niet inloggen bij een SOCKS5-proxy. Kies voor deze identiteit de systeembrowser om verbinding te maken.",
+  "err_proxy_sign_in_window_only": "Dit portaal heeft het aanmeldvenster nodig, en dat kan niet inloggen bij een SOCKS5-proxy. Gebruik een HTTP-proxy, of een proxy zonder login.",
   "err_proxy_stored": "De proxy van deze identiteit kan niet worden gebruikt. Pas hem aan in de verbindingsinstellingen van de identiteit.",
   "err_rejected_certificate": "Het certificaat kan niet worden gebruikt",
   "err_rejected_key": "De sleutel kan niet worden gebruikt",

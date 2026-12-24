@@ -292,6 +292,7 @@ pub(crate) fn proxy_refused(refusal: &ProxyRefusal) -> &'static str {
     ProxyRefusal::Backend => err_proxy_backend(),
     ProxyRefusal::Engine => err_proxy_engine(),
     ProxyRefusal::SignInWindow => err_proxy_sign_in_window(),
+    ProxyRefusal::SignInWindowOnly => err_proxy_sign_in_window_only(),
     ProxyRefusal::Stored(_) => err_proxy_stored(),
   }
 }
@@ -817,6 +818,7 @@ mod tests {
       Notice::ProxyRefused(ProxyRefusal::Backend),
       Notice::ProxyRefused(ProxyRefusal::Engine),
       Notice::ProxyRefused(ProxyRefusal::SignInWindow),
+      Notice::ProxyRefused(ProxyRefusal::SignInWindowOnly),
       Notice::ProxyRefused(ProxyRefusal::Stored(ProxyError::Address)),
       expiring("", true),
       expiring("Save your work", false),
@@ -905,6 +907,11 @@ mod tests {
           text(
             "GP Client error",
             "The sign-in window cannot log in to a SOCKS5 proxy. Choose the system browser for this identity to connect."
+          ),
+          text(
+            "GP Client error",
+            "This portal needs the sign-in window, which cannot log in to a SOCKS5 proxy. Use an HTTP proxy, or a proxy \
+             without a login."
           ),
           text(
             "GP Client error",

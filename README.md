@@ -252,7 +252,8 @@ On Windows the window uses WebView2, which is a part of Windows 11, and the
 helper is `gp-client-sso.exe` next to `gp-client.exe`. Without WebView2 the
 sign-in ends with a message that names it, and the system browser still works.
 WebView2 cannot log in to a SOCKS5 proxy, so an identity with such a login
-signs in with the system browser. No page loads past the proxy of an identity.
+signs in with the system browser, or needs another proxy when its portal does
+not allow the browser. No page loads past the proxy of an identity.
 
 ## Proxy
 

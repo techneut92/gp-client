@@ -246,6 +246,8 @@ fn a_socks5_login_is_refused_for_the_window_and_not_for_the_browser() {
         saml_prompt("one"),
         expect("Probe"),
         saml_prompt("two"),
+        expect("Probe"),
+        saml_prompt("three").replace("\"supportsBrowser\":true", "\"supportsBrowser\":false"),
       ];
       let mut s = Session::start_text(&scenario.join("\n")).await;
       let mut proxied = identity(AuthMethod::Saml);
@@ -267,6 +269,16 @@ fn a_socks5_login_is_refused_for_the_window_and_not_for_the_browser() {
       s.open_url().await;
       s.answer(ChallengeAnswer::Cancel);
       s.ended_by_user().await;
+
+      // A portal without the browser: nothing announces a window that then does not open.
+      s.core.connect(NAME);
+      s.until("a refused proxy", |c| {
+        c.proxy_refused == Some(ProxyRefusal::SignInWindowOnly)
+      })
+      .await;
+      let notices = s.notices_until(2, |n| matches!(n, Notice::ProxyRefused(_))).await;
+      assert!(!notices.contains(&Notice::BrowserSignInUnsupported), "{notices:?}");
+      assert!(sso_starts().is_empty());
       s.finish().await;
     },
   );
@@ -303,7 +315,7 @@ fn a_socks5_login_is_refused_for_the_sign_in_at_a_gateway() {
       s.save(proxied).await;
       gate_is(&s, BackendGate::Ok).await;
       s.core.connect(NAME);
-      let refused = Some(ProxyRefusal::SignInWindow);
+      let refused = Some(ProxyRefusal::SignInWindowOnly);
       s.until("a refused proxy", |c| {
         c.phase == Phase::Idle && c.proxy_refused == refused
       })

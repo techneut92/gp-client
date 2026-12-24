@@ -54,6 +54,8 @@ pub enum ProxyRefusal {
   Engine,
   /// The proxy is SOCKS5 with a login, which the sign-in window of Windows cannot give.
   SignInWindow,
+  /// The same, at a portal that does not allow the browser either.
+  SignInWindowOnly,
   /// The stored proxy cannot be used.
   Stored(ProxyError),
 }
@@ -63,7 +65,7 @@ impl fmt::Display for ProxyRefusal {
     match self {
       Self::Backend => f.write_str("the backend does not support a proxy"),
       Self::Engine => f.write_str("the openconnect engine cannot use a proxy"),
-      Self::SignInWindow => f.write_str("the sign-in window cannot log in to a SOCKS5 proxy"),
+      Self::SignInWindow | Self::SignInWindowOnly => f.write_str("the sign-in window cannot log in to a SOCKS5 proxy"),
       Self::Stored(error) => error.fmt(f),
     }
   }

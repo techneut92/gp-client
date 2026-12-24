@@ -194,7 +194,9 @@ fn last_failure(conn: &ConnSnapshot) -> Option<String> {
   match conn.proxy_refused {
     Some(ProxyRefusal::Backend) => return Some("proxy not supported by the backend".into()),
     Some(ProxyRefusal::Engine) => return Some("proxy not supported by openconnect".into()),
-    Some(ProxyRefusal::SignInWindow) => return Some("proxy login not supported by the sign-in window".into()),
+    Some(ProxyRefusal::SignInWindow | ProxyRefusal::SignInWindowOnly) => {
+      return Some("proxy login not supported by the sign-in window".into());
+    }
     Some(ProxyRefusal::Stored(_)) => return Some("proxy not valid".into()),
     None => {}
   }

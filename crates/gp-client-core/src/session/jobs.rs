@@ -344,14 +344,19 @@ impl JobCtx {
     tries: &mut Tries,
   ) -> Result<Signed, Stopped> {
     let browser = identity.browser_sign_in() && prompt.supports_browser;
+    if !browser && identity.sign_in_window_refuses_proxy() {
+      return Err(Stopped::ProxyRefused(if prompt.supports_browser {
+        ProxyRefusal::SignInWindow
+      } else {
+        ProxyRefusal::SignInWindowOnly
+      }));
+    }
     if identity.browser_sign_in() && !prompt.supports_browser && !tries.browser_unsupported_shown {
       tries.browser_unsupported_shown = true;
       self.notify(Notice::BrowserSignInUnsupported);
     }
     let run = if browser {
       self.browser(&prompt).await
-    } else if identity.sign_in_window_refuses_proxy() {
-      return Err(Stopped::ProxyRefused(ProxyRefusal::SignInWindow));
     } else {
       self.helper(identity, server, gateway, &prompt, tries).await?
     };

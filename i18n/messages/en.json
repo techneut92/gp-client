@@ -34,6 +34,7 @@
   "err_proxy_backend": "This backend does not support a proxy. Update the backend to connect.",
   "err_proxy_engine": "The openconnect engine cannot use a proxy. Choose the Native engine in the settings to connect.",
   "err_proxy_sign_in_window": "The sign-in window cannot log in to a SOCKS5 proxy. Choose the system browser for this identity to connect.",
+  "err_proxy_sign_in_window_only": "This portal needs the sign-in window, which cannot log in to a SOCKS5 proxy. Use an HTTP proxy, or a proxy without a login.",
   "err_proxy_stored": "The proxy of this identity cannot be used. Correct it in the identity's connection settings.",
   "err_rejected_certificate": "The certificate cannot be used",
   "err_rejected_key": "The key cannot be used",
