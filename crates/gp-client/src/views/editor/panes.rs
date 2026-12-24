@@ -245,6 +245,8 @@ impl Editor {
     let titles = div()
       .min_w_0()
       .when(!COMPACT, |this| this.pt(px(2.)))
+      // The texts of the compact design are larger in proportion: lower lines leave space around them.
+      .when(COMPACT, |this| this.line_height(relative(LINE_HEIGHT_CONTROL)))
       .flex()
       .flex_col()
       .child(
@@ -259,7 +261,6 @@ impl Editor {
       .child(
         div()
           .debug_selector(|| "editor-sub".into())
-          // The texts of the compact design are larger in proportion, and so is the space between them.
           .mt(if COMPACT { exact(3.) } else { px(1.) })
           .truncate()
           .text_size(text_px(11.))
