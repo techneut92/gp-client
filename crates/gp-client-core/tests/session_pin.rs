@@ -58,6 +58,17 @@ async fn outcome(s: &mut Session, attempt: u64) -> Option<FailureKind> {
   })
 }
 
+/// Types `pin` at the question, and gives how the attempt failed.
+async fn answer(s: &mut Session, pin: &str) -> FailureKind {
+  let attempt = s.conn.borrow().seq;
+  s.answer(ChallengeAnswer::Pin {
+    pin: Zeroizing::new(pin.into()),
+    cert_uri: String::new(),
+  });
+  s.until("the end", |c| c.seq == attempt && !asks(c)).await;
+  outcome(s, attempt).await.expect("an end")
+}
+
 async fn cancel(s: &mut Session) {
   s.answer(ChallengeAnswer::Cancel);
   s.ended_by_user().await;
@@ -125,6 +136,57 @@ fn a_remembered_pin_that_detect_tried_goes_to_the_card_once() {
         let attempt = connect(&s, NAME);
         assert_eq!(outcome(&mut s, attempt).await, None, "{pin}: it asks");
         cancel(&mut s).await;
+      }
+      s.finish().await;
+    },
+  );
+}
+
+/// A locked card did not look at the PIN, and one that rejected it may never have got it. One that called it incorrect
+/// does not get it again.
+#[test]
+fn a_refused_pin_that_is_typed_again_goes_to_the_card_unless_it_was_incorrect() {
+  isolated(
+    "a_refused_pin_that_is_typed_again_goes_to_the_card_unless_it_was_incorrect",
+    None,
+    || async {
+      let looks = REFUSALS.iter().map(|(code, kind)| {
+        let again = match kind {
+          FailureKind::PinIncorrect => String::new(),
+          _ => look(code, code, 0) + &look(code, "noGateways", 0).repeat(3),
+        };
+        look(code, code, 0) + &again
+      });
+      let mut s = Session::start_text(&looks.collect::<String>()).await;
+      for (pin, kind) in REFUSALS {
+        let incorrect = kind == FailureKind::PinIncorrect;
+        let form = remembers(pin);
+        s.save(form.clone()).await;
+        let attempt = connect(&s, NAME);
+        assert_eq!(outcome(&mut s, attempt).await, Some(kind.clone()));
+
+        // A form that was open all the time still has the PIN, and nobody typed it again.
+        s.save(form.clone()).await;
+        assert_eq!(remembered(&s, NAME).await, (String::new(), true), "{pin}");
+        assert_eq!(detect(&s, &form).await, kind);
+
+        let attempt = connect(&s, NAME);
+        assert_eq!(outcome(&mut s, attempt).await, None, "{pin}: it asks");
+        assert_eq!(answer(&mut s, pin).await, kind, "{pin}: typed at the question");
+        s.core.pin_typed(form.pin.clone());
+        let typed = if incorrect { kind } else { FailureKind::NoGateways };
+        assert_eq!(detect(&s, &form).await, typed, "{pin}: typed in the editor");
+
+        s.core.pin_typed(form.pin.clone());
+        s.save(form.clone()).await;
+        let attempt = connect(&s, NAME);
+        if incorrect {
+          assert_eq!(outcome(&mut s, attempt).await, None, "{pin}: it asks");
+          cancel(&mut s).await;
+        } else {
+          assert_eq!(outcome(&mut s, attempt).await, Some(typed), "{pin}: remembered again");
+          assert_eq!(detect(&s, &form).await, FailureKind::NoGateways);
+        }
       }
       s.finish().await;
     },
@@ -205,12 +267,7 @@ fn a_typed_pin_that_the_card_refused_goes_to_it_once() {
     for _ in 0..2 {
       let attempt = connect(&s, NAME);
       assert_eq!(outcome(&mut s, attempt).await, None);
-      s.answer(ChallengeAnswer::Pin {
-        pin: Zeroizing::new("1234".into()),
-        cert_uri: String::new(),
-      });
-      s.until("the end", |c| c.seq == attempt && !asks(c)).await;
-      assert_eq!(outcome(&mut s, attempt).await, Some(FailureKind::PinIncorrect));
+      assert_eq!(answer(&mut s, "1234").await, FailureKind::PinIncorrect);
     }
     s.finish().await;
   });

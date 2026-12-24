@@ -57,10 +57,8 @@ versions **independently** of the backend (which the GUI updates from
   choose. Two certificates with one name show who issued them and until when they
   are valid, and also the end of their serial number when those are the same.
   When a certificate is not in Windows, such as that of an identity that was made
-  on Linux, GP Client asks for one and says why, and the identity keeps its own. A
-  remembered PIN that the card refused is forgotten. While the app
-  runs, no card gets a PIN that one refused, since a card locks after a few wrong
-  ones. The service signs in with the card, so the card stays in while you are
+  on Linux, GP Client asks for one and says why, and the identity keeps its own.
+  The service signs in with the card, so the card stays in while you are
   connected.
 - **A smaller and more readable design on Windows.** The windows, the distances
   and the icons are three quarters of their size on Linux. Texts shrink less, so
@@ -120,6 +118,9 @@ versions **independently** of the backend (which the GUI updates from
 - **A PIN that the smart card refused is forgotten.** GP Client gave a remembered
   PIN to the card at every connection and every "Detect", also when it was wrong,
   and a card locks after a few wrong ones. Now the next connection asks for one.
+  An incorrect PIN does not go to a card again until you restart GP Client. After a
+  card that was locked, or that rejected the PIN for another reason, you can type
+  the same one again.
 - **The pulse around the dot of the connection state is round.** It was a
   square with round corners.
 - **An edit of an identity no longer ends its single sign-on session.** Every save

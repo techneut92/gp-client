@@ -498,6 +498,69 @@ fn detect_probes_the_draft_and_takes_the_answer(cx: &mut TestAppContext) {
   });
 }
 
+/// The card gets a PIN that it refused again only when the user typed it again.
+#[gpui_kit::test]
+fn a_pin_that_the_card_refused_leaves_the_form(cx: &mut TestAppContext) {
+  const PIN: &str = "S3cr3t-PIN-4711";
+  let failed = |kind| {
+    ProbeOutcome::Failed(Failure {
+      kind,
+      detail: String::new(),
+      server: None,
+      unsupported: None,
+    })
+  };
+  let mut h = open(None, Some("editor-auth-card"), cx);
+  h.sent();
+  h.click("button-editor-detect");
+  let probe = h.next("probe");
+  assert_eq!(probe.probed().map(|form| form.draft.pin.expose()), Some(PIN));
+  probe.answer_probe(failed(FailureKind::TokenError));
+  h.settle();
+  assert_eq!(h.draft().pin.expose(), PIN, "the card did not refuse it");
+
+  for kind in [
+    FailureKind::PinIncorrect,
+    FailureKind::PinRejected,
+    FailureKind::PinLocked,
+  ] {
+    let typed = h.editor(|e| e.session.pin_typed);
+    h.click("button-editor-detect");
+    if typed {
+      h.next("pin_typed");
+    }
+    h.next("probe").answer_probe(failed(kind.clone()));
+    h.settle();
+    draw(&mut h.vcx);
+    assert_eq!(
+      (h.draft().pin.expose(), h.shown(Text::Pin).as_str()),
+      ("", ""),
+      "{kind:?}"
+    );
+    assert_eq!(h.editor(|e| e.session.hint.clone()), Hint::Failed(kind));
+    assert!(!h.editor(|e| e.session.pin_typed));
+    h.type_into(Text::Pin, PIN);
+    assert!(h.editor(|e| e.session.pin_typed));
+  }
+
+  h.click("button-editor-detect");
+  h.next("pin_typed");
+  let probe = h.next("probe");
+  h.type_into(Text::Pin, "0");
+  let changed = h.draft().pin;
+  assert_ne!(changed.expose(), PIN);
+  probe.answer_probe(failed(FailureKind::PinIncorrect));
+  h.settle();
+  assert_eq!(h.draft().pin, changed, "the user typed another one meanwhile");
+
+  h.click("button-editor-save");
+  h.next("pin_typed");
+  assert_eq!(
+    h.next("save_identity").saved().map(|(_, saved)| saved.pin.clone()),
+    Some(changed)
+  );
+}
+
 #[gpui_kit::test]
 fn a_probe_from_before_clear_lands_nowhere(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-new-auth"), cx);

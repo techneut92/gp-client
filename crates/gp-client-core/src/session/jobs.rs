@@ -267,7 +267,9 @@ impl JobCtx {
         Some(remembered) => remembered,
         None => {
           let (uri, pin) = self.pin(identity).await?;
-          (uri, Secret::new(pin.as_str()))
+          let pin = Secret::new(pin.as_str());
+          self.core.card_pins().typed(&pin);
+          (uri, pin)
         }
       };
       let request = card_request(&self.core, &uri, &pin).await;
@@ -704,7 +706,7 @@ pub(super) fn target(identity: &Identity) -> Result<Target, ProxyError> {
 }
 
 /// The certificate `uri` of a smart card as a request carries it; `None` when Windows does not list it. A PIN that a
-/// card refused goes no further, also when it is typed again.
+/// card refused goes no further.
 pub(super) async fn card_request(
   core: &Arc<CoreState>,
   uri: &str,
@@ -715,10 +717,12 @@ pub(super) async fn card_request(
     return Ok(None);
   };
   if let Some(kind) = core.card_pins().refused(pin) {
-    return Err(failure(
-      kind.clone(),
-      "a card refused this PIN before, so it gets it again only after a restart of GP Client",
-    ));
+    let detail = if *kind == FailureKind::PinIncorrect {
+      "a card called this PIN incorrect before, so it gets it again only after a restart of GP Client"
+    } else {
+      "a card refused this PIN before, so it gets it again only when you type it again"
+    };
+    return Err(failure(kind.clone(), detail));
   }
   let pin = (!pin.expose().is_empty()).then(|| pin.clone());
   #[cfg(unix)]

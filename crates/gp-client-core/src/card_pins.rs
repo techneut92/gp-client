@@ -1,5 +1,5 @@
 //! The PINs that a smart card refused while the app runs. A card locks after a few wrong ones, so none of them goes to
-//! a card again. Two certificates can be on one card, and nothing here tells, so it holds for all of them.
+//! a card again by itself. Two certificates can be on one card, and nothing here tells, so it holds for all of them.
 
 use crate::protocol::{FailureKind, Secret};
 
@@ -14,14 +14,30 @@ pub(crate) struct CardPins {
   refused: Vec<(Secret, FailureKind)>,
 }
 
+/// Whether the card refused the PIN, as `failure` says.
+pub fn refuses_pin(failure: &FailureKind) -> bool {
+  matches!(
+    failure,
+    FailureKind::PinIncorrect | FailureKind::PinRejected | FailureKind::PinLocked
+  )
+}
+
 impl CardPins {
-  /// How a card refused `pin` before.
+  /// How a card refused `pin` before. Then it goes to no card.
   pub fn refused(&self, pin: &Secret) -> Option<&FailureKind> {
     self
       .refused
       .iter()
       .find(|(refused, _)| refused == pin)
       .map(|(_, kind)| kind)
+  }
+
+  /// The user typed `pin`, so it can go to a card again, unless one called it incorrect: a locked card did not look at
+  /// it, and one that rejected it may never have got it.
+  pub fn typed(&mut self, pin: &Secret) {
+    self
+      .refused
+      .retain(|(refused, kind)| refused != pin || *kind == FailureKind::PinIncorrect);
   }
 
   pub fn give(&mut self, certificate: String, pin: Secret) {
@@ -36,14 +52,11 @@ impl CardPins {
 
   /// Keeps `pin` when `failure` is its refusal, and says whether it is.
   pub fn refuse(&mut self, pin: &Secret, failure: &FailureKind) -> bool {
-    let refusal = matches!(
-      failure,
-      FailureKind::PinIncorrect | FailureKind::PinRejected | FailureKind::PinLocked
-    );
-    if !refusal || pin.expose().is_empty() {
+    if !refuses_pin(failure) || pin.expose().is_empty() {
       return false;
     }
-    if self.refused(pin).is_none() {
+    if self.refused(pin) != Some(&FailureKind::PinIncorrect) {
+      self.refused.retain(|(refused, _)| refused != pin);
       self.refused.push((pin.clone(), failure.clone()));
     }
     true
@@ -75,5 +88,26 @@ mod tests {
     assert_eq!(attempt(&other, locked.as_ref()), (true, locked.clone()));
     assert!(pins.ended(wrong.as_ref()).is_none(), "no PIN was given");
     assert!(!pins.refuse(&Secret::default(), &FailureKind::PinIncorrect), "no PIN");
+  }
+
+  #[test]
+  fn only_an_incorrect_pin_stays_refused_when_it_is_typed_again() {
+    let (pin, other) = (Secret::new("111111"), Secret::new("222222"));
+    let mut pins = CardPins::default();
+    for kind in [FailureKind::PinRejected, FailureKind::PinLocked] {
+      assert!(pins.refuse(&pin, &kind) && pins.refuse(&other, &kind));
+      assert_eq!(pins.refused(&pin), Some(&kind));
+      pins.typed(&pin);
+      assert_eq!((pins.refused(&pin), pins.refused(&other)), (None, Some(&kind)));
+    }
+    for kind in [
+      FailureKind::PinLocked,
+      FailureKind::PinIncorrect,
+      FailureKind::PinRejected,
+    ] {
+      pins.refuse(&pin, &kind);
+    }
+    pins.typed(&pin);
+    assert_eq!(pins.refused(&pin), Some(&FailureKind::PinIncorrect));
   }
 }

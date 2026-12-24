@@ -13,6 +13,7 @@ use gp_sso::proxy::ProxyError;
 use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
 
+pub use crate::card_pins::refuses_pin;
 use crate::identity::Identity;
 use crate::protocol::{DisconnectReason, Failure};
 use crate::runtime::CoreState;

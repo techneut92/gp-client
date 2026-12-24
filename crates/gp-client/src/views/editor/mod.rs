@@ -163,7 +163,10 @@ impl Text {
       Text::Portal => d.portal = value,
       Text::Username => d.username = value,
       Text::Password => d.password = value.into(),
-      Text::Pin => d.pin = value.into(),
+      Text::Pin => {
+        d.pin = value.into();
+        editor.session.pin_typed = true;
+      }
       Text::CertFile => d.cert_file = value,
       Text::KeyFile => d.key_file = value,
       Text::KeyPassword => d.key_password = value.into(),

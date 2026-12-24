@@ -379,7 +379,7 @@ pub(crate) fn build(options: CoreOptions, env: Env, runtime: &tokio::runtime::Ha
   let (store_tx, store_rx) = mpsc::unbounded_channel();
   let (session_tx, session_rx) = mpsc::unbounded_channel();
   let (system_tx, system_rx) = mpsc::unbounded_channel();
-  runtime.spawn(route(commands_rx, store_tx, session_tx, system_tx));
+  runtime.spawn(route(Arc::clone(&state), commands_rx, store_tx, session_tx, system_tx));
   runtime.spawn(store(Arc::clone(&state), store_rx));
   let desktop = Arc::clone(&state);
   runtime.spawn_blocking(move || {
@@ -396,6 +396,7 @@ pub(crate) fn build(options: CoreOptions, env: Env, runtime: &tokio::runtime::Ha
 }
 
 async fn route(
+  state: Arc<CoreState>,
   mut commands: mpsc::UnboundedReceiver<Command>,
   store: mpsc::UnboundedSender<StoreCommand>,
   session: mpsc::UnboundedSender<SessionCommand>,
@@ -406,6 +407,11 @@ async fn route(
       Command::Store(c) => store.send(c).is_ok(),
       Command::Session(c) => session.send(c).is_ok(),
       Command::System(c) => system.send(c).is_ok(),
+      // Here, so that it is known before the command that follows it.
+      Command::PinTyped(pin) => {
+        state.card_pins().typed(&pin);
+        true
+      }
     };
     if !delivered {
       tracing::error!("a core task has stopped; command dropped");
@@ -527,11 +533,16 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
       }
       StoreCommand::SaveIdentity {
         previous_name,
-        identity,
+        mut identity,
         reply,
       } => {
         let result = state
           .vault_op(move |vault, state| {
+            // The form can still have one that a card refused since it was opened.
+            if state.card_pins().refused(&identity.pin).is_some() {
+              let refused = identity.pin.clone();
+              identity.forget_pin(&refused);
+            }
             let name = identity.name.clone();
             let before = previous_name.as_deref().unwrap_or(&name);
             let same = vault
