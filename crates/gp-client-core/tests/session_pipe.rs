@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::protocol::{DisconnectReason, FailureKind, Secret};
-use gp_client_core::session::snapshot::{Challenge, Phase};
+use gp_client_core::session::snapshot::{Challenge, ConnSnapshot, Phase};
 use gp_client_core::session::{ChallengeAnswer, Notice, ProxyRefusal};
 use gp_client_core::system::{BackendGate, test_support};
 use gp_client_core::{Bus, CoreOptions, Zeroizing};
@@ -111,8 +111,35 @@ async fn welcome(pipe: &mut NamedPipeServer) {
   answer(pipe, &hello, reply).await;
 }
 
+/// Answers as a backend in `state` until the app calls `method`, and returns that request.
+async fn until_called(pipe: &mut NamedPipeServer, state: &Value, method: &str) -> Value {
+  loop {
+    let request = receive(pipe).await.unwrap();
+    let result = match request["method"].as_str().unwrap() {
+      called if called == method => return request,
+      "State" => state.clone(),
+      "Probe" => json!({"kind": "prompt", "prompt":
+        {"kind": "password", "usernameLabel": "Username", "passwordLabel": "Password"}}),
+      _ => json!([]),
+    };
+    answer(pipe, &request, result).await;
+  }
+}
+
+async fn state_changed(pipe: &mut NamedPipeServer, state: &Value) {
+  send(pipe, &json!({"event": "StateChanged", "data": state}).to_string()).await;
+}
+
 fn idle() -> Value {
   json!({"attempt": 0, "state": {"kind": "disconnected", "reason": {"kind": "idle"}}})
+}
+
+/// The state of an `attempt` with a tunnel to `gateway`.
+fn up(attempt: u64, gateway: &str) -> Value {
+  let mut state = connected_state(Value::Null, "interactive");
+  state["info"]["establishedAt"] = json!(1);
+  state["info"]["gateway"]["name"] = json!(gateway);
+  json!({"attempt": attempt, "state": state})
 }
 
 /// The end of the pipe is the backend leaving: a connected attempt ends as stopped instead of showing
@@ -300,6 +327,78 @@ fn a_backend_that_dies_after_its_hello_is_not_looked_for_all_the_time() {
   dies_at_each_start(
     "a_backend_that_dies_after_its_hello_is_not_looked_for_all_the_time",
     true,
+  );
+}
+
+/// Only the connection ends, and the backend runs on. The attempt of this app is over then, and stays so while
+/// the backend still ends it: it is not shown again as that of another client. One that is of another client
+/// comes back.
+#[test]
+fn an_attempt_that_ended_with_its_connection_does_not_come_back() {
+  isolated(
+    "an_attempt_that_ended_with_its_connection_does_not_come_back",
+    None,
+    || async {
+      let (cut, mut cuts) = tokio::sync::mpsc::unbounded_channel();
+      let served = tokio::spawn(async move {
+        // Above the limit for a message: the app gives the connection up.
+        let mut again = async |mut pipe: NamedPipeServer| {
+          cuts.recv().await.unwrap();
+          let mut next = free_pipe();
+          pipe.write_all(&(2u32 << 20).to_le_bytes()).await.unwrap();
+          while receive(&mut pipe).await.is_some() {}
+          drop(pipe);
+          greet(&mut next).await;
+          next
+        };
+        let mut pipe = free_pipe();
+        greet(&mut pipe).await;
+        let request = until_called(&mut pipe, &idle(), "ConnectAuth").await;
+        answer(&mut pipe, &request, json!(1)).await;
+        state_changed(&mut pipe, &up(1, "ours")).await;
+
+        let mut pipe = again(pipe).await;
+        let request = until_called(&mut pipe, &idle(), "State").await;
+        answer(&mut pipe, &request, up(1, "ours")).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let ending = json!({"attempt": 1, "state": {"kind": "disconnecting", "cancelling": false}});
+        state_changed(&mut pipe, &ending).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let lost = json!({"attempt": 1, "state": {"kind": "disconnected", "reason": {"kind": "controllerLost"}}});
+        state_changed(&mut pipe, &lost).await;
+        state_changed(&mut pipe, &up(2, "other")).await;
+
+        let mut pipe = again(pipe).await;
+        let request = until_called(&mut pipe, &idle(), "State").await;
+        answer(&mut pipe, &request, up(2, "other")).await;
+        cuts.recv().await;
+      });
+      let mut s = Session::with_mock_elsewhere().await;
+      s.save(identity(AuthMethod::Password)).await;
+      s.connect_and_wait().await;
+      cut.send(()).unwrap();
+      let stopped = |r: &DisconnectReason| {
+        matches!(r, DisconnectReason::Dropped { failure: Some(failure), .. }
+          if failure.kind == FailureKind::BackendStopped)
+      };
+      s.ended("backendStopped", stopped).await;
+      let gateway = |c: &ConnSnapshot| c.connected.as_ref().map(|info| info.gateway.name.clone());
+      let other = |c: &ConnSnapshot| gateway(c).as_deref() == Some("other");
+      s.until("the attempt of another client", other).await;
+      let seen = s.seen();
+      let end = seen.iter().position(|c| c.ended.is_some()).unwrap();
+      let wrong: Vec<_> = seen[end..].iter().filter(|c| c.ended.is_none() && !other(c)).collect();
+      assert!(wrong.is_empty(), "{wrong:?}");
+
+      cut.send(()).unwrap();
+      s.until("the end of the connection", |c| c.phase == Phase::Idle).await;
+      let back = s.until("the attempt of another client again", other).await;
+      assert_eq!((back.identity, back.ended), (None, None));
+      drop(cut);
+      served.await.unwrap();
+      let ends = s.notices().into_iter().filter(ended).count();
+      assert_eq!(ends, 1, "{:?}", s.notices());
+    },
   );
 }
 
