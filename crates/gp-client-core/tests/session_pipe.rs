@@ -101,6 +101,10 @@ async fn answer(pipe: &mut NamedPipeServer, request: &Value, result: Value) {
 /// Waits for the app and answers its `Hello`.
 async fn greet(pipe: &mut NamedPipeServer) {
   pipe.connect().await.unwrap();
+  welcome(pipe).await;
+}
+
+async fn welcome(pipe: &mut NamedPipeServer) {
   let hello = receive(pipe).await.unwrap();
   assert_eq!(hello["method"], "Hello");
   let reply = json!({"range": [6, 6], "version": "1.8.0 (fake)", "features": []});
@@ -247,38 +251,55 @@ fn an_installed_or_updated_backend_is_found() {
   });
 }
 
-/// A backend that dies at each start is looked for now and then, and holds up no command.
-#[test]
-fn a_backend_that_dies_at_start_is_not_looked_for_all_the_time() {
-  isolated(
-    "a_backend_that_dies_at_start_is_not_looked_for_all_the_time",
-    None,
-    || async {
-      let starts = Arc::new(AtomicUsize::new(0));
-      let mut dying = free_pipe();
-      tokio::spawn({
-        let starts = Arc::clone(&starts);
-        async move {
-          loop {
-            dying.connect().await.unwrap();
-            starts.fetch_add(1, Ordering::SeqCst);
-            // There is always one, so that a look finds it.
-            dying = free_pipe();
+/// A backend that dies at each start is looked for now and then, and holds up no command. `greets`: it answers
+/// the `Hello`, and dies at the first call after that.
+fn dies_at_each_start(name: &str, greets: bool) {
+  isolated(name, None, || async move {
+    let starts = Arc::new(AtomicUsize::new(0));
+    let mut free = free_pipe();
+    tokio::spawn({
+      let starts = Arc::clone(&starts);
+      async move {
+        loop {
+          free.connect().await.unwrap();
+          starts.fetch_add(1, Ordering::SeqCst);
+          // There is always one, so that a look finds it.
+          let mut dying = std::mem::replace(&mut free, free_pipe());
+          if greets {
+            welcome(&mut dying).await;
+            receive(&mut dying).await;
           }
         }
-      });
-      let mut s = Session::with_mock_elsewhere().await;
-      s.save(identity(AuthMethod::Password)).await;
-      gate_is(&s, BackendGate::Missing).await;
-      let before = starts.load(Ordering::SeqCst);
-      tokio::time::sleep(Duration::from_secs(5)).await;
-      let looks = starts.load(Ordering::SeqCst) - before;
-      assert!((1..=4).contains(&looks), "{looks} looks in 5 s");
-      let asked = Instant::now();
-      s.core.connect(NAME);
-      s.ended("a refused connect", failed(FailureKind::Internal)).await;
-      assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
-    },
+      }
+    });
+    let mut s = Session::with_mock_elsewhere().await;
+    s.save(identity(AuthMethod::Password)).await;
+    gate_is(&s, BackendGate::Missing).await;
+    let before = starts.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let looks = starts.load(Ordering::SeqCst) - before;
+    assert!((1..=4).contains(&looks), "{looks} looks in 5 s");
+    let asked = Instant::now();
+    s.core.connect(NAME);
+    let refused = |r: &DisconnectReason| {
+      // It dies with the probe in hand.
+      failed(FailureKind::Internal)(r) || greets && failed(FailureKind::BackendStopped)(r)
+    };
+    s.ended("a refused connect", refused).await;
+    assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
+  });
+}
+
+#[test]
+fn a_backend_that_dies_at_start_is_not_looked_for_all_the_time() {
+  dies_at_each_start("a_backend_that_dies_at_start_is_not_looked_for_all_the_time", false);
+}
+
+#[test]
+fn a_backend_that_dies_after_its_hello_is_not_looked_for_all_the_time() {
+  dies_at_each_start(
+    "a_backend_that_dies_after_its_hello_is_not_looked_for_all_the_time",
+    true,
   );
 }
 

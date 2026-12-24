@@ -30,9 +30,9 @@ versions **independently** of the backend (which the GUI updates from
   `demo`, for developers. A release build has no console window and writes its
   log to `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`.
   The app can talk to a backend over a named pipe and finds it again when it
-  comes back, but only tests do so yet: there is no service to install, and
-  until the app can check that the installed service serves the pipe, it does
-  not connect to it.
+  comes back. One that leaves right after each connection counts as missing.
+  Only tests do so yet: there is no service to install, and until the app can
+  check that the installed service serves the pipe, it does not connect to it.
 - **A smaller and more readable design on Windows.** The windows, the distances
   and the icons are three quarters of their size on Linux. Texts shrink less, so
   the smallest ones stay readable, and the greys of the texts are lighter: each of

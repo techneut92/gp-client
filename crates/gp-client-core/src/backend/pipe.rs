@@ -37,8 +37,8 @@ use crate::runtime::{Bus, Trust};
 use crate::single_instance;
 use crate::system::BackendGate;
 
-/// How long a backend that has just gone may stay away before the gate says that it is missing: a service
-/// that is started again is back well within it.
+/// How long a backend that has just gone, or whose pipes are all taken, may stay away before the gate says that
+/// it is missing: a service that is started again is back well within it.
 const RESTART: Duration = Duration::from_secs(5);
 /// Between two looks for a backend during [`RESTART`].
 const SOON: Duration = Duration::from_millis(100);
@@ -189,6 +189,8 @@ impl Backend {
       subscriber: subscriber.clone(),
       looks: asked,
       connections: 0,
+      missing_from: Instant::now(),
+      patient: true,
       complaint: None,
     };
     tokio::spawn(async move {
@@ -378,13 +380,18 @@ struct Supervisor {
   subscriber: Subscriber,
   looks: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
   connections: u64,
+  /// From then on a backend that is not found is missing.
+  missing_from: Instant,
+  /// Whether the next backend that is there but does not serve gets [`RESTART`]. Only a connection that lasted
+  /// as long gives that again: a backend that always leaves at once is as good as missing, and is not looked
+  /// for all the time.
+  patient: bool,
   /// What the last look logged, so that the same is not logged again.
   complaint: Option<String>,
 }
 
 impl Supervisor {
   async fn run(mut self) {
-    let mut missing_from = Instant::now();
     let mut asked = Vec::new();
     loop {
       match self.look().await {
@@ -392,8 +399,11 @@ impl Supervisor {
           let gate = GateRead::answered(Some(hello.range), Some(hello.version), hello.features);
           if gate.gate == BackendGate::Ok {
             asked.clear();
+            let since = Instant::now();
             self.serve(pipe, gate).await;
-            missing_from = Instant::now() + RESTART;
+            self.patient |= since.elapsed() >= RESTART;
+            self.expect_soon();
+            self.absent();
           } else {
             self.show(Link::Refused(gate));
           }
@@ -402,15 +412,18 @@ impl Supervisor {
           self.complain(format!("nothing sent to what serves the pipe of the backend: {reason}"));
           self.show(Link::Missing);
         }
-        Err(failed) => {
-          match failed {
-            Failed::Hello(e) => self.complain(format!("no answer to Hello from the backend: {e}")),
-            Failed::Absent(e) if !is_absent(&e) => self.complain(format!("the pipe of the backend: {e}")),
-            _ => {}
+        Err(Failed::Hello(e)) => {
+          self.complain(format!("no answer to Hello from the backend: {e}"));
+          self.absent();
+        }
+        Err(Failed::Absent(e)) => {
+          if !single_instance::is(&e, ERROR_FILE_NOT_FOUND) {
+            self.complain(format!("the pipe of the backend: {e}"));
           }
-          if Instant::now() >= missing_from {
-            self.show(Link::Missing);
+          if single_instance::is(&e, ERROR_PIPE_BUSY) {
+            self.expect_soon();
           }
+          self.absent();
         }
       }
       asked.clear();
@@ -426,6 +439,19 @@ impl Supervisor {
       while let Ok(look) = self.looks.try_recv() {
         asked.push(look);
       }
+    }
+  }
+
+  /// The backend was there just now, or is there for others.
+  fn expect_soon(&mut self) {
+    if std::mem::take(&mut self.patient) {
+      self.missing_from = Instant::now() + RESTART;
+    }
+  }
+
+  fn absent(&self) {
+    if Instant::now() >= self.missing_from {
+      self.show(Link::Missing);
     }
   }
 
@@ -502,11 +528,6 @@ impl Supervisor {
     self.change(Link::Looking, &owner, "");
     tracing::info!("the pipe to the backend ended: {ended}");
   }
-}
-
-fn is_absent(error: &Error) -> bool {
-  let code = error.raw_os_error().map(i32::cast_unsigned);
-  code == Some(ERROR_FILE_NOT_FOUND) || code == Some(ERROR_PIPE_BUSY)
 }
 
 /// The calls whose reply is still to come.
@@ -894,6 +915,35 @@ mod tests {
       drop(with);
     });
     assert_eq!(reply.unwrap_err(), stopped(PIPE_ENDED), "sent again on the next one");
+  }
+
+  /// All pipes of a backend are taken for a moment when another client was just there first. When that lasts,
+  /// the gate says so in the end.
+  #[tokio::test]
+  async fn a_backend_whose_pipes_are_taken_is_waited_for() {
+    let taken = async |name: &str| {
+      let pipe = Peer::free(name);
+      let client = ClientOptions::new().open(single_instance::path(name)).unwrap();
+      within(pipe.0.connect()).await.unwrap();
+      (pipe, client)
+    };
+    let (short, long) = (name(), name());
+    let _held = (taken(&short).await, taken(&long).await);
+    let asked = Instant::now();
+    let (backend, stuck) = (
+      Backend::at(&short, Trust::SameUser),
+      Backend::at(&long, Trust::SameUser),
+    );
+    let (gate, peer) = tokio::join!(backend.gate(Activation::Allowed), async {
+      tokio::time::sleep(SOON * 3).await;
+      Peer::greet(&short, OURS, &[]).await
+    });
+    assert_eq!(gate.map(|read| read.gate), Some(BackendGate::Ok));
+    assert!(asked.elapsed() < LATER / 2, "{:?}", asked.elapsed());
+    let gate = within(stuck.gate(Activation::Allowed)).await;
+    assert_eq!(gate, Some(GateRead::without_info(BackendGate::Missing)));
+    assert!(asked.elapsed() >= RESTART - SOON, "{:?}", asked.elapsed());
+    drop(peer);
   }
 
   /// A backend that stops sends its last words and leaves. A request that goes out at that moment fails, and

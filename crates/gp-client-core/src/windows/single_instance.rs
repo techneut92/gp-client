@@ -154,7 +154,7 @@ fn acquire_named(name: &str, user: &str, message: &Message, patience: Duration) 
   }
 }
 
-fn is(error: &Error, code: u32) -> bool {
+pub(crate) fn is(error: &Error, code: u32) -> bool {
   error.raw_os_error().map(i32::cast_unsigned) == Some(code)
 }
 
