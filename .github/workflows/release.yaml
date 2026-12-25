@@ -575,10 +575,7 @@ jobs:
           path: GlobalProtect-Service
 
       - name: Install NASM for the assembly of OpenSSL and aws-lc-sys
-        run: |
-          choco install nasm --version 3.2.0 --yes --no-progress
-          & "$env:ProgramFiles\NASM\nasm.exe" -v
-          Add-Content $env:GITHUB_PATH "$env:ProgramFiles\NASM"
+        run: gp-client/scripts/ci-nasm.ps1
 
       # The runner has version 6.
       - name: Install Inno Setup 7

@@ -233,7 +233,8 @@ without it.
 One installer, made with [Inno Setup 7](https://jrsoftware.org/isinfo.php) from `packaging/windows/gp-client.iss`, brings
 the app, the sign-in window and the service to `C:\Program Files\GP Client`. The release workflow builds it, from the tag
 of the app and the release of the service that `packaging/windows/service-tag.txt` names. To take a newer service, change
-that file. Inno Setup and NASM have a fixed version in `release.yaml`, and Inno Setup a SHA-256 too.
+that file. Inno Setup has a fixed version and a SHA-256 in `release.yaml`, and NASM a fixed version in
+`scripts/ci-nasm.ps1`.
 
 By hand it takes a Windows 11 with Rust and its component `rust-docs`, Inno Setup 7, PowerShell 7 and what OpenSSL needs
 to build (Perl and NASM), and a clean checkout of both repositories side by side:
