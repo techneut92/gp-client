@@ -466,11 +466,10 @@ jobs:
 
   flatpak-flows:
     name: sign-in helper flows in the Flatpak
-    needs: [version, flatpak]
+    needs: flatpak
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      GP_PRERELEASE: ${{ needs.version.outputs.prerelease }}
       APP: io.github.techneut92.GPClient
       HELPER: /app/libexec/gp-client/gp-client-sso
     steps:
