@@ -325,8 +325,7 @@ fn no_packet_of_a_page_goes_past_the_proxy() {
   }
 }
 
-/// The files of WebView2 in `data` that hold `text`. It writes some of them only at its end, which a dropped `Helper` cuts
-/// off.
+/// The files of WebView2 in `data` that hold `text`. It writes some of them only at its end.
 fn holders(data: &Path, text: &str) -> Vec<PathBuf> {
   let folder = data.join("EBWebView");
   wait_for("WebView2 to end", LONG, || !folder.join("lockfile").exists());

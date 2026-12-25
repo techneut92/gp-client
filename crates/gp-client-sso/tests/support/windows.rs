@@ -22,7 +22,10 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::Diagnostics::ToolHelp::{
   CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject};
+use windows::Win32::System::JobObjects::{
+  AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+  JobObjectBasicAccountingInformation, QueryInformationJobObject, TerminateJobObject,
+};
 use windows::Win32::System::Threading::{
   CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, GetExitCodeProcess, OpenProcess,
   PROCESS_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, ResumeThread, STARTF_USEPOSITION, STARTF_USESHOWWINDOW,
@@ -348,9 +351,30 @@ impl Child {
   }
 }
 
-/// Ends `child` and all that it started.
+/// Ends `child` and all that it started. As in the app, the processes of a helper that ended by itself get the time to
+/// write its cookies.
 pub fn kill_all(child: &mut Child) {
+  let deadline = Instant::now() + FOLDER_BOUND;
+  while matches!(child.try_wait(), Ok(Some(_))) && runs(&child.job) && Instant::now() < deadline {
+    std::thread::sleep(Duration::from_millis(20));
+  }
   kill_job(&child.job);
+}
+
+/// Whether a process of `job` still runs.
+fn runs(job: &OwnedHandle) -> bool {
+  let mut counted = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+  // SAFETY: the caller keeps the handle open, and `counted` is a local of the length that the call gets.
+  let read = unsafe {
+    QueryInformationJobObject(
+      Some(HANDLE(job.as_raw_handle())),
+      JobObjectBasicAccountingInformation,
+      (&raw mut counted).cast(),
+      size_of_val(&counted) as u32,
+      None,
+    )
+  };
+  read.is_ok() && counted.ActiveProcesses > 0
 }
 
 fn kill_job(job: &OwnedHandle) {
