@@ -334,6 +334,9 @@ nothing after its removal. `test/service.cmd` stands for the service: it writes 
 beside that folder, and fails when a file `fail-install` or `fail-uninstall` lies there. `/WintunUrl=` gives another
 address for the download.
 
+The release workflow installs, updates, restarts and removes the service of the installer on its runner, without Setup and
+without Wintun. A failure there stops a release.
+
 The real installer is for a computer that may get a service and a driver. After it,
 `packaging/windows/check-installed.ps1 -Version <version> -ServiceVersion <version>` looks whether all is as it should be.
 It only reads. Run it as a normal user and as an administrator.

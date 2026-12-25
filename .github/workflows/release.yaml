@@ -609,6 +609,35 @@ jobs:
           path: gp-client/target/installer/gp-client-${{ needs.version.outputs.version }}-x64-setup.exe
           if-no-files-found: error
 
+      # This runner may get a service, which goes with it. It gets no Wintun, which only a tunnel loads.
+      - name: Install, update, restart and remove the service
+        run: |
+          $name = 'io.github.techneut92.GPService'
+          $folder = "$env:ProgramFiles\GP Client"
+          $logs = "$env:ProgramData\GP Client\logs"
+          Copy-Item gp-client\target\installer\files $folder -Recurse
+          function Invoke-Program([string]$Command) {
+            & "$folder\gpservice.exe" $Command
+            if ($LASTEXITCODE) { throw "gpservice $Command ended with $LASTEXITCODE" }
+          }
+          function Test-Running([string]$After) {
+            $status = (Get-Service $name).Status
+            if ($status -ne 'Running') { throw "After $After the service is $status" }
+          }
+          try {
+            Invoke-Program install
+            Test-Running 'its installation'
+            Invoke-Program install
+            Test-Running 'its update'
+            Restart-Service $name
+            Test-Running 'a restart'
+          } finally {
+            Get-ChildItem $logs -File -ErrorAction SilentlyContinue | Get-Content
+          }
+          Invoke-Program uninstall
+          if (Get-Service $name -ErrorAction SilentlyContinue) { throw 'The service is still there' }
+          if (Test-Path $logs) { throw "$logs is still there" }
+
   publish:
     name: publish the release
     # The Alpine job may fail; every other job must have passed.
