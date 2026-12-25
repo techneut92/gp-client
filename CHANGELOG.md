@@ -166,6 +166,10 @@ versions **independently** of the backend (which the GUI updates from
   connection to it, with "Client public key size is invalid", so GP Client could
   not read or store the PIN
   ([#57](https://github.com/techneut92/gp-client/issues/57)).
+- **The tray icon comes after an error of the panel too.** When the panel answered
+  with an error while GP Client started, there was no icon until you started GP
+  Client again. Now GP Client tries again until the panel takes it
+  ([#57](https://github.com/techneut92/gp-client/issues/57)).
 
 ## [2.1.0] - 2026-12-24
 
