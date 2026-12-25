@@ -6,7 +6,7 @@ mod frame;
 mod web;
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use base64::Engine;
@@ -39,6 +39,8 @@ const FORGET_BOUND: Duration = Duration::from_secs(5);
 /// A hidden page keeps its timers at full speed. Chromium runs them once a second there, and the window would show for a
 /// sign-in that needs nobody.
 const HIDDEN_PAGES: &str = "--disable-background-timer-throttling";
+/// Chromium loads a page that failed again after a second, and here the user decides that.
+const FAILED_PAGES: &str = "--disable-auto-reload";
 /// Every document, for the requests that are held back.
 const DOCUMENTS: (PCWSTR, COREWEBVIEW2_WEB_RESOURCE_CONTEXT) = (w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT);
 /// How long the reason of a failed load may come after its end.
@@ -105,7 +107,8 @@ impl View {
     if let Err(err) = std::fs::create_dir_all(&request.data_dir) {
       note!("{} could not be made: {err}", request.data_dir.display());
     }
-    let arguments = [HIDDEN_PAGES.to_owned()]
+    let arguments = [HIDDEN_PAGES, FAILED_PAGES]
+      .map(str::to_owned)
       .into_iter()
       .chain(proxy.map(Proxy::arguments))
       .collect::<Vec<_>>()
@@ -244,6 +247,8 @@ struct Flow {
   request: SsoRequest,
   frame: Rc<Frame>,
   view: RefCell<Rc<View>>,
+  /// The page that asked for a new window, until the load of that one starts.
+  left: RefCell<Option<Rc<View>>>,
   proxy: Option<Proxy>,
   bundles: Bundles,
   machine: RefCell<Machine>,
@@ -275,8 +280,17 @@ struct Load {
   asked: bool,
 }
 
-/// Registers a handler for as long as the process lives.
+/// Registers a handler for as long as the process lives. With `shown` it reacts only while that view is the one shown.
 macro_rules! on {
+  ($this:ident, shown $view:ident, $source:expr, $add:ident, $handler:ident, |$flow:ident, $args:ident| $react:expr) => {{
+    let view = Weak::clone(&$view);
+    on!($this, $source, $add, $handler, |$flow, $args| {
+      if !$flow.shows(&view) {
+        return Ok(());
+      }
+      $react
+    });
+  }};
   ($this:ident, $source:expr, $add:ident, $handler:ident, |$flow:ident, $args:ident| $react:expr) => {{
     let $flow = Rc::clone($this);
     let handler = webview2_com::$handler::create(Box::new(move |_, args| match args {
@@ -296,6 +310,7 @@ impl Flow {
       request,
       frame,
       view: RefCell::new(Rc::new(view)),
+      left: RefCell::default(),
       proxy,
       generation: Cell::new(0),
       held: Cell::new(false),
@@ -307,6 +322,11 @@ impl Flow {
 
   fn view(&self) -> Rc<View> {
     Rc::clone(&self.view.borrow())
+  }
+
+  /// Whether `view` holds the page of the sign-in, and no other page took its place.
+  fn shows(&self, view: &Weak<View>) -> bool {
+    std::ptr::eq(view.as_ptr(), Rc::as_ptr(&self.view.borrow()))
   }
 
   fn react(self: &Rc<Self>, event: Event) {
@@ -332,19 +352,28 @@ impl Flow {
   }
 
   /// Gives the page of `view` its place, and this flow everything that happens in it.
-  fn connect(self: &Rc<Self>, view: &View) -> Result<()> {
+  fn connect(self: &Rc<Self>, view: &Rc<View>) -> Result<()> {
     com!(view.controller.SetBounds(self.frame.page_bounds()))?;
     com!(view.controller.SetIsVisible(self.frame.is_visible()))?;
     let web: ICoreWebView2_18 = view.web.cast()?;
+    let page = Rc::downgrade(view);
+    let [starting, opening, asking] = [(); 3].map(|()| Weak::clone(&page));
     on!(
       self,
       web,
       add_NavigationStarting,
       NavigationStartingEventHandler,
-      |flow, args| { flow.navigates(&args) }
+      |flow, args| {
+        if flow.shows(&starting) {
+          flow.navigates(&args)
+        } else {
+          com!(args.SetCancel(true))
+        }
+      }
     );
     on!(
       self,
+      shown page,
       web,
       add_FrameNavigationStarting,
       NavigationStartingEventHandler,
@@ -365,7 +394,7 @@ impl Flow {
       NewWindowRequestedEventHandler,
       |flow, args| {
         com!(args.SetHandled(true))?;
-        flow.opens(args)
+        if flow.shows(&opening) { flow.opens(args) } else { Ok(()) }
       }
     );
     on!(
@@ -392,6 +421,7 @@ impl Flow {
     );
     on!(
       self,
+      shown page,
       web,
       add_WebResourceResponseReceived,
       WebResourceResponseReceivedEventHandler,
@@ -399,6 +429,7 @@ impl Flow {
     );
     on!(
       self,
+      shown page,
       web,
       add_ContentLoading,
       ContentLoadingEventHandler,
@@ -409,7 +440,7 @@ impl Flow {
         Ok(())
       }
     );
-    on!(self, web, add_SourceChanged, SourceChangedEventHandler, |flow, args| {
+    on!(self, shown page, web, add_SourceChanged, SourceChangedEventHandler, |flow, args| {
       if !com!(value(|out| args.IsNewDocument(out))).as_bool() {
         flow.follow_page(&flow.source());
       }
@@ -417,6 +448,7 @@ impl Flow {
     });
     on!(
       self,
+      shown page,
       web,
       add_DOMContentLoaded,
       DOMContentLoadedEventHandler,
@@ -427,6 +459,7 @@ impl Flow {
     );
     on!(
       self,
+      shown page,
       web,
       add_NavigationCompleted,
       NavigationCompletedEventHandler,
@@ -437,6 +470,7 @@ impl Flow {
     );
     on!(
       self,
+      shown page,
       web,
       add_ServerCertificateErrorDetected,
       ServerCertificateErrorDetectedEventHandler,
@@ -447,7 +481,13 @@ impl Flow {
       web,
       add_BasicAuthenticationRequested,
       BasicAuthenticationRequestedEventHandler,
-      |flow, args| flow.authenticates(&args)
+      |flow, args| {
+        if flow.shows(&asking) {
+          flow.authenticates(&args)
+        } else {
+          com!(args.SetCancel(true))
+        }
+      }
     );
     on!(
       self,
@@ -461,10 +501,11 @@ impl Flow {
     );
     on!(
       self,
+      shown page,
       web,
       add_ScriptDialogOpening,
       ScriptDialogOpeningEventHandler,
-      |flow, args| { flow.shows_dialog(args) }
+      |flow, args| flow.shows_dialog(args)
     );
     on!(
       self,
@@ -488,7 +529,7 @@ impl Flow {
         com!(args.SetHandled(true))
       }
     );
-    on!(self, web, add_ProcessFailed, ProcessFailedEventHandler, |flow, args| {
+    on!(self, shown page, web, add_ProcessFailed, ProcessFailedEventHandler, |flow, args| {
       let kind = com!(value(|out| args.ProcessFailedKind(out)));
       note!("a process of WebView2 ended: kind {}", kind.0);
       if [
@@ -505,6 +546,7 @@ impl Flow {
     let failures = com!(web.GetDevToolsProtocolEventReceiver(&HSTRING::from("Network.loadingFailed")))?;
     on!(
       self,
+      shown page,
       failures,
       add_DevToolsProtocolEventReceived,
       DevToolsProtocolEventReceivedEventHandler,
@@ -523,6 +565,7 @@ impl Flow {
     let controller = &view.controller;
     on!(
       self,
+      shown page,
       controller,
       add_MoveFocusRequested,
       MoveFocusRequestedEventHandler,
@@ -569,30 +612,38 @@ impl Flow {
     let flow = Rc::clone(self);
     // Another page needs the message loop, which stands still during this call.
     frame::after(Duration::ZERO, move || {
-      let before = flow.view();
-      let opened = flow.replace(&before, &args);
+      let opened = flow.replace(&args);
       let _ = com!(deferral.Complete());
-      match opened {
-        Ok(()) => {
-          let _ = com!(before.controller.Close());
-        }
-        Err(err) => note!("the new window could not open: {err}"),
+      if let Err(err) = opened {
+        note!("the new window could not open: {err}");
       }
     });
     Ok(())
   }
 
-  fn replace(self: &Rc<Self>, before: &View, args: &ICoreWebView2NewWindowRequestedEventArgs) -> Result<()> {
-    let controller = web::controller(&before.environment, self.frame.page(), self.request.ignore_tls_errors)?;
-    let view = View::with(before.environment.clone(), controller, &self.request)?;
+  fn replace(self: &Rc<Self>, args: &ICoreWebView2NewWindowRequestedEventArgs) -> Result<()> {
+    let environment = self.view().environment.clone();
+    let controller = web::controller(&environment, self.frame.page(), self.request.ignore_tls_errors)?;
+    let view = Rc::new(View::with(environment, controller, &self.request)?);
     self.connect(&view)?;
     com!(args.SetNewWindow(&view.web))?;
-    self.view.replace(Rc::new(view));
+    self.left.replace(Some(self.view.replace(view)));
     Ok(())
+  }
+
+  /// Closes the page that the one shown came from. That page posts a form into its new window itself, so without it the
+  /// window stays empty.
+  fn close_left(&self) {
+    if let Some(left) = self.left.take() {
+      frame::after(Duration::ZERO, move || {
+        let _ = com!(left.controller.Close());
+      });
+    }
   }
 
   /// The page asks to go on to another address, or a server sends it there.
   fn navigates(self: &Rc<Self>, args: &ICoreWebView2NavigationStartingEventArgs) -> Result<()> {
+    self.close_left();
     let target = com!(text(|out| args.Uri(out)));
     if self.route(&target, false) {
       return com!(args.SetCancel(true));
@@ -797,9 +848,10 @@ impl Flow {
   }
 
   /// A load of a document failed, for a reason that the end of the load does not tell. It comes just before or after it.
+  /// A request that was aborted is another one, and says nothing about this load.
   fn explains(self: &Rc<Self>, failure: &str) {
     let failure: serde_json::Value = serde_json::from_str(failure).unwrap_or_default();
-    if failure["type"] == "Document" {
+    if failure["type"] == "Document" && failure["errorText"] != "net::ERR_ABORTED" {
       let mut load = self.load.borrow_mut();
       load.reason = failure["errorText"].as_str().map(str::to_owned);
       let id = load.id;

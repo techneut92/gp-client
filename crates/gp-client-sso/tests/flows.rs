@@ -1453,6 +1453,8 @@ fn a_closed_stderr_never_costs_the_result() {
 #[cfg(target_os = "linux")]
 #[test]
 fn test_desktops_leave_no_display_behind() {
+  // Another desktop would take the number that this one leaves.
+  let _gui = gui();
   let desktop = Desktop::new(Backend::X11);
   let number = desktop.display().trim_start_matches(':').to_owned();
   drop(desktop);
