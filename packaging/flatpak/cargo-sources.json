@@ -5111,14 +5111,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/ksni/ksni-0.3.8.crate",
-        "sha256": "d49a7ac89853917f01d75f6bac3e7c8e282ae621dd63fbbfc50fe331304fa580",
-        "dest": "cargo/vendor/ksni-0.3.8"
+        "url": "https://static.crates.io/crates/ksni/ksni-0.4.0.crate",
+        "sha256": "9099ded0b0743cfa2f5a3ac0794528a51f0f22fb340b74e0c1df2e33202c76e0",
+        "dest": "cargo/vendor/ksni-0.4.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"d49a7ac89853917f01d75f6bac3e7c8e282ae621dd63fbbfc50fe331304fa580\", \"files\": {}}",
-        "dest": "cargo/vendor/ksni-0.3.8",
+        "contents": "{\"package\": \"9099ded0b0743cfa2f5a3ac0794528a51f0f22fb340b74e0c1df2e33202c76e0\", \"files\": {}}",
+        "dest": "cargo/vendor/ksni-0.4.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {

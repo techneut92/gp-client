@@ -17,8 +17,8 @@ use gp_client_core::{CoreHandle, paths};
 use gpui_kit::App;
 use image::ImageFormat;
 use ksni::blocking::TrayMethods as _;
-use ksni::menu::{MenuItem, StandardItem, SubMenu};
-use ksni::{Icon, OfflineReason, ToolTip, Tray};
+use ksni::menu::{MenuItem, StandardItem, Submenu};
+use ksni::{Error, Icon, ToolTip, Tray};
 
 use crate::app::{self, UiCmd};
 use crate::store;
@@ -118,7 +118,7 @@ impl Presence {
     self.core.set_tray_online(online);
   }
 
-  /// After the first registration, which went to [`Tray::watcher_offline`] if no watcher was there.
+  /// After the first registration, which went to [`Tray::tray_unavailable`] if no watcher was there.
   fn report(&self) {
     let current = self.online.lock().unwrap_or_else(PoisonError::into_inner);
     self.core.set_tray_online(*current);
@@ -148,7 +148,7 @@ impl Item {
           let identity = name.clone();
           StandardItem {
             label: label(name),
-            activate: Box::new(move |item: &mut Self| item.core.connect(&identity)),
+            activate: Box::new(move |item: &mut Self, _token| item.core.connect(&identity)),
             ..StandardItem::default()
           }
           .into()
@@ -163,11 +163,11 @@ impl Item {
         .into(),
       ],
     };
-    SubMenu {
+    Submenu {
       label: label(self.model.connect_with),
       enabled: !self.model.active(),
       submenu,
-      ..SubMenu::default()
+      ..Submenu::default()
     }
     .into()
   }
@@ -183,7 +183,7 @@ impl Tray for Item {
   }
 
   /// A left click opens the main window. A middle click does nothing, as in 1.6.1.
-  fn activate(&mut self, _x: i32, _y: i32) {
+  fn activate(&mut self, _x: i32, _y: i32, _token: Option<String>) {
     self.send(UiCmd::Reveal);
   }
 
@@ -209,7 +209,7 @@ impl Tray for Item {
     vec![
       StandardItem {
         label: label(self.model.open),
-        activate: Box::new(|item: &mut Self| item.send(UiCmd::Reveal)),
+        activate: Box::new(|item: &mut Self, _token| item.send(UiCmd::Reveal)),
         ..StandardItem::default()
       }
       .into(),
@@ -224,30 +224,30 @@ impl Tray for Item {
       StandardItem {
         label: label(self.model.disconnect),
         enabled: self.model.active(),
-        activate: Box::new(|item: &mut Self| item.core.disconnect()),
+        activate: Box::new(|item: &mut Self, _token| item.core.disconnect()),
         ..StandardItem::default()
       }
       .into(),
       MenuItem::Separator,
       StandardItem {
         label: label(self.model.quit),
-        activate: Box::new(|item: &mut Self| item.send(UiCmd::Quit)),
+        activate: Box::new(|item: &mut Self, _token| item.send(UiCmd::Quit)),
         ..StandardItem::default()
       }
       .into(),
     ]
   }
 
-  fn watcher_online(&self) {
+  fn tray_available(&self) {
     tracing::info!("the tray host is back");
     self.presence.set(true);
   }
 
   /// Keeps the item, which registers again when a watcher comes back.
-  fn watcher_offline(&self, reason: OfflineReason) -> bool {
+  fn tray_unavailable(&self, reason: Error) -> bool {
     match reason {
-      OfflineReason::Error(e) => tracing::warn!("no tray host: {e}"),
-      _ => tracing::info!("the tray host is gone"),
+      Error::NoWatcher | Error::NoHost => tracing::info!("no tray host: {reason}"),
+      e => tracing::warn!("no tray host: {e}"),
     }
     self.presence.set(false);
     true
@@ -884,8 +884,7 @@ mod tests {
       }
       let core = Arc::new(Recorder::default());
       let _tray = serve_tray(core.clone(), false, english(&ConnSnapshot::default(), &unlocked(&[])));
-      // Offline twice: from the registration, and from the report after it. Only from the second on does the tray
-      // listen for a watcher.
+      // Offline twice: from the registration, and from the report after it.
       let mut start = Vec::new();
       until("the tray reported offline twice", || {
         start.extend(core.take());
