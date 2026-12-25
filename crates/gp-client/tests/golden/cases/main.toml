@@ -1,7 +1,5 @@
 # The main window (ui-main, design 1.18 and 5.1), 345x618. The unlocked cases use the identities of the
-# fixture vault (app "vault"); their connection states select "Auto detect". The backend screens, the
-# details and the list of gateways scroll, so text cut at the top or bottom of those is accepted; the
-# allowed rectangle is wider than the area, so text cut at its left or right edge still fails.
+# fixture vault (app "vault"); their connection states select "Auto detect".
 
 # Startup and vault screens.
 
@@ -38,6 +36,7 @@ window = "main"
 app = "locked"
 stage = ["open:language"]
 phase_ms = 300
+scrolls = ["language-list"]
 
 [[case]]
 name = "setup-mismatch"
@@ -65,19 +64,13 @@ app = "import"
 name = "backend-missing"
 window = "main"
 app = "backend-missing"
-
-[[case.clip]]
-rect = [-8, 39, 361, 579]
-reason = "the backend screen scrolls; in some languages the install commands continue below the fold"
+scrolls = ["backend"]
 
 [[case]]
 name = "backend-too-old"
 window = "main"
 app = "backend-too-old"
-
-[[case.clip]]
-rect = [-8, 39, 361, 579]
-reason = "the backend screen scrolls; in some languages the install commands continue below the fold"
+scrolls = ["backend"]
 
 [[case]]
 name = "backend-too-new"
@@ -107,10 +100,7 @@ window = "main"
 app = "vault"
 stage = ["open:identity"]
 phase_ms = 300
-
-[[case.clip]]
-rect = [31, 334, 283, 185]
-reason = "the list of identities scrolls, and goes on below its edge"
+scrolls = ["identity-list"]
 
 [[case]]
 name = "idle-card"
@@ -208,14 +198,7 @@ window = "main"
 conn = "gateway"
 app = "vault"
 phase_ms = 300
-
-[[case.clip]]
-rect = [19, 265, 307, 162]
-reason = "the list scrolls: three gateways and the name of the fourth fit"
-
-[[case.clip]]
-rect = [19, 280, 307, 162]
-reason = "the same list, below a title of two lines in some languages"
+scrolls = ["gateways-list"]
 
 [[case]]
 name = "gateway-password"
@@ -293,6 +276,7 @@ window = "main"
 conn = "details"
 app = "vault"
 ui = "details"
+scrolls = ["details-view-list"]
 
 # An identity with a proxy that does not connect past it: the backend does not take a proxy, or the stored
 # proxy cannot be used.
@@ -330,6 +314,7 @@ window = "main"
 conn = "engine"
 app = "vault"
 ui = "details"
+scrolls = ["details-view-list"]
 
 [[case]]
 name = "details-engine-end"
@@ -338,7 +323,4 @@ conn = "engine"
 app = "vault"
 ui = "details"
 stage = ["scroll:details-view-list"]
-
-[[case.clip]]
-rect = [5, 275, 335, 256]
-reason = "the details list scrolls; its first rows end above the fold"
+scrolls = ["details-view-list"]

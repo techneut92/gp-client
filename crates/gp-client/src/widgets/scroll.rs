@@ -10,6 +10,7 @@ use gpui_kit::{
   StatefulInteractiveElement, Styled, Window, div,
 };
 
+use super::Mark as _;
 use crate::theme::px;
 use crate::theme::tokens::{SCROLL_THUMB, SCROLL_THUMB_HOVER};
 
@@ -68,6 +69,7 @@ impl RenderOnce for ScrollArea {
     let gutter = window.use_keyed_state(key, cx, |_, _| false);
     let shown = *gutter.read(cx);
     let handle = self.handle.clone();
+    let name = self.id.to_string();
     let bar_id = ElementId::NamedChild(Arc::new(self.id.clone()), "bar".into());
     let content = div()
       .id(self.id)
@@ -82,6 +84,7 @@ impl RenderOnce for ScrollArea {
       .when(shown, |this| this.pr(px(TRACK)))
       .children(self.children);
     div()
+      .mark(name)
       .relative()
       .w_full()
       .when(self.max_h.is_none(), |this| this.h_full().min_h_0())

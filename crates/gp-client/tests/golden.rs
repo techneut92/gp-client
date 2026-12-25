@@ -61,8 +61,10 @@ struct Mask {
   rect: [f32; 4],
 }
 
+/// A scroll area that the case names, where it lies in one language.
 #[derive(Debug, Deserialize)]
-struct Allow {
+struct Scroll {
+  locale: String,
   rect: [f32; 4],
 }
 
@@ -92,7 +94,7 @@ struct Entry {
   pending_review: Option<String>,
   thresholds: Option<Thresholds>,
   mask: Vec<Mask>,
-  clip: Vec<Allow>,
+  scrolled: Vec<Scroll>,
   png: String,
   error: Option<String>,
   overflow: Vec<Clip>,
@@ -222,19 +224,17 @@ fn limits(thresholds: Option<&Thresholds>) -> Limits {
 
 const EDGE: f32 = 1.0;
 
-/// A cut is accepted when the case names the rectangle whose edges cut it: the clip's mask lies inside
-/// the rectangle and meets it on every side the text crosses (a scrolling pane, a label that
-/// is truncated). Text cut by a mask of its own inside that rectangle is still found.
-fn allowed(clip: &Clip, allows: &[Allow]) -> bool {
+/// A cut is accepted at the top and the bottom of a scroll area that the case names: the clip's mask lies
+/// inside the area and meets it on every side the text crosses. Text cut at the left or the right, or by a
+/// mask of its own inside the area, is still found.
+fn allowed(clip: &Clip, areas: &[Scroll]) -> bool {
   let [mx, my, mw, mh] = clip.mask;
-  allows.iter().any(|allow| {
-    let [ax, ay, aw, ah] = allow.rect;
+  areas.iter().filter(|area| area.locale == clip.locale).any(|area| {
+    let [ax, ay, aw, ah] = area.rect;
     let inside = mx >= ax - EDGE && my >= ay - EDGE && mx + mw <= ax + aw + EDGE && my + mh <= ay + ah + EDGE;
     inside
       && clip.sides.iter().all(|side| match side.as_str() {
-        "left" => (mx - ax).abs() <= EDGE,
         "top" => (my - ay).abs() <= EDGE,
-        "right" => (mx + mw - ax - aw).abs() <= EDGE,
         "bottom" => (my + mh - ay - ah).abs() <= EDGE,
         _ => false,
       })
@@ -271,7 +271,7 @@ fn judge<'a>(entry: &'a Entry, out: &Path) -> Row<'a> {
   let clipped: Vec<&Clip> = entry
     .overflow
     .iter()
-    .filter(|clip| !allowed(clip, &entry.clip))
+    .filter(|clip| !allowed(clip, &entry.scrolled))
     .collect();
   let mut row = Row {
     entry,
@@ -723,7 +723,7 @@ fn a_case_fails_without_a_golden_unless_it_is_pending_and_with_a_wrong_one_eithe
     pending_review: pending.then(|| "new".to_owned()),
     thresholds: None,
     mask: Vec::new(),
-    clip: Vec::new(),
+    scrolled: Vec::new(),
     png: format!("main/{name}.png"),
     error: None,
     overflow: Vec::new(),
@@ -755,8 +755,9 @@ fn a_size_mismatch_is_reported() {
 }
 
 #[test]
-fn a_cut_is_accepted_only_at_the_edges_the_case_names() {
-  let pane = Allow {
+fn a_cut_is_accepted_only_at_the_top_and_the_bottom_of_a_scroll_area() {
+  let area = |locale: &str| Scroll {
+    locale: locale.into(),
     rect: [0.0, 52.0, 560.0, 500.0],
   };
   let clip = |mask: [f32; 4], sides: &[&str]| Clip {
@@ -766,10 +767,12 @@ fn a_cut_is_accepted_only_at_the_edges_the_case_names() {
     mask,
     sides: sides.iter().map(|s| (*s).to_owned()).collect(),
   };
-  let allows = [pane];
-  assert!(allowed(&clip([0.0, 52.0, 560.0, 500.0], &["bottom"]), &allows));
-  assert!(allowed(&clip([20.0, 52.0, 200.0, 80.0], &["top"]), &allows));
-  assert!(!allowed(&clip([20.0, 60.0, 200.0, 80.0], &["right"]), &allows));
-  assert!(!allowed(&clip([0.0, 600.0, 560.0, 100.0], &["bottom"]), &allows));
-  assert!(!allowed(&clip([0.0, 52.0, 560.0, 500.0], &["bottom"]), &[]));
+  let areas = [area("en"), area("nl")];
+  assert!(allowed(&clip([0.0, 52.0, 560.0, 500.0], &["bottom"]), &areas));
+  assert!(allowed(&clip([20.0, 52.0, 200.0, 80.0], &["top"]), &areas));
+  assert!(!allowed(&clip([20.0, 60.0, 200.0, 80.0], &["top"]), &areas));
+  assert!(!allowed(&clip([0.0, 52.0, 560.0, 500.0], &["left"]), &areas));
+  assert!(!allowed(&clip([0.0, 52.0, 560.0, 500.0], &["bottom", "right"]), &areas));
+  assert!(!allowed(&clip([0.0, 600.0, 560.0, 100.0], &["bottom"]), &areas));
+  assert!(!allowed(&clip([0.0, 52.0, 560.0, 500.0], &["bottom"]), &areas[..1]));
 }

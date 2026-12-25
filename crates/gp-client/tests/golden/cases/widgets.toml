@@ -17,67 +17,46 @@ name = "gallery"
 window = "gallery"
 page = "rest"
 phase_ms = 1000
-
-[[case.clip]]
-rect = [675, 466, 295, 162]
-reason = "the list of gateways scrolls"
+scrolls = ["g-gateways-list"]
 
 [[case]]
 name = "gallery-select"
 window = "gallery"
 page = "select"
 phase_ms = 1000
-
-[[case.clip]]
-rect = [675, 466, 295, 162]
-reason = "the list of gateways scrolls"
+scrolls = ["g-gateways-list"]
 
 [[case]]
 name = "gallery-identity"
 window = "gallery"
 page = "identity"
 phase_ms = 1000
-
-[[case.clip]]
-rect = [675, 466, 295, 162]
-reason = "the list of gateways scrolls"
+scrolls = ["g-gateways-list"]
 
 [[case]]
 name = "gallery-certificate"
 window = "gallery"
 page = "certificate"
 phase_ms = 1000
-
-[[case.clip]]
-rect = [675, 466, 295, 162]
-reason = "the list of gateways scrolls"
+scrolls = ["g-gateways-list"]
 
 [[case]]
 name = "gallery-flipped"
 window = "gallery"
 page = "flipped"
 phase_ms = 1000
-
-[[case.clip]]
-rect = [675, 466, 295, 162]
-reason = "the list of gateways scrolls"
+scrolls = ["g-gateways-list"]
 
 [[case]]
 name = "gallery-context-menu"
 window = "gallery"
 page = "context-menu"
 phase_ms = 1000
-
-[[case.clip]]
-rect = [675, 466, 295, 162]
-reason = "the list of gateways scrolls"
+scrolls = ["g-gateways-list"]
 
 [[case]]
 name = "gallery-focus"
 window = "gallery"
 page = "focus"
 phase_ms = 1000
-
-[[case.clip]]
-rect = [675, 466, 295, 162]
-reason = "the list of gateways scrolls"
+scrolls = ["g-gateways-list"]

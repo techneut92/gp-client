@@ -3,49 +3,34 @@
 # both lookups up to date. The `settings-*` ui fixtures pick the tab; the `settings-update-*` ones
 # stage "Update all" of backend 1.7.1 and GP Client 99.0.0 on About. The `settings-general-language*`
 # cases open the language menu and type into its search.
-#
-# Every tab scrolls inside the pane right of the rail, so text cut at its top or bottom is accepted;
-# the allowed rectangle is wider than the pane, so text cut at its left or right edge still fails.
 
 [[case]]
 name = "settings-identities"
 window = "settings"
 app = "settings"
 ui = "settings-identities"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-identities"]
 
 [[case]]
 name = "settings-deleted"
 window = "settings"
 app = "settings-deleted"
 ui = "settings-identities"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-identities"]
 
 [[case]]
 name = "settings-renamed"
 window = "settings"
 app = "settings-renamed"
 ui = "settings-identities-end"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-identities"]
 
 [[case]]
 name = "settings-general"
 window = "settings"
 app = "settings"
 ui = "settings-general"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-general"]
 
 [[case]]
 name = "settings-general-language"
@@ -54,10 +39,7 @@ app = "settings"
 ui = "settings-general"
 stage = ["open:language"]
 phase_ms = 300
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-general", "language-list"]
 
 [[case]]
 name = "settings-general-language-search"
@@ -66,10 +48,7 @@ app = "settings"
 ui = "settings-general"
 stage = ["open:language", "type:ned"]
 phase_ms = 300
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-general"]
 
 [[case]]
 name = "settings-general-language-none"
@@ -78,80 +57,56 @@ app = "settings"
 ui = "settings-general"
 stage = ["open:language", "type:xyz"]
 phase_ms = 300
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-general"]
 
 [[case]]
 name = "settings-support"
 window = "settings"
 app = "settings"
 ui = "settings-support"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-support"]
 
 [[case]]
 name = "settings-about"
 window = "settings"
 app = "settings"
 ui = "settings-about"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-identities-locked"
 window = "settings"
 app = "settings-locked"
 ui = "settings-identities"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-identities"]
 
 [[case]]
 name = "settings-identities-empty"
 window = "settings"
 app = "settings-empty"
 ui = "settings-identities"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-identities"]
 
 [[case]]
 name = "settings-general-no-keyring"
 window = "settings"
 app = "settings-no-keyring"
 ui = "settings-general"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-general"]
 
 [[case]]
 name = "settings-general-config-unreadable"
 window = "settings"
 app = "settings-config-unreadable"
 ui = "settings-general"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-general"]
 
 [[case]]
 name = "settings-about-update"
 window = "settings"
 app = "settings-update"
 ui = "settings-about"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-checking"
@@ -159,150 +114,105 @@ window = "settings"
 app = "settings-checking"
 ui = "settings-about"
 phase_ms = 350
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-check-failed"
 window = "settings"
 app = "settings-check-failed"
 ui = "settings-about"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-backend-missing"
 window = "settings"
 app = "settings-backend-missing"
 ui = "settings-about"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-flathub"
 window = "settings"
 app = "settings-flathub"
 ui = "settings-about"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-native"
 window = "settings"
 app = "settings-native"
 ui = "settings-about-end"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-end"
 window = "settings"
 app = "settings"
 ui = "settings-about-end"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-update-backend-running"
 window = "settings"
 app = "settings-update"
 ui = "settings-update-backend-running"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-update-app-running"
 window = "settings"
 app = "settings-update"
 ui = "settings-update-app-running"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-update-restart"
 window = "settings"
 app = "settings-update"
 ui = "settings-update-restart"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-update-reboot"
 window = "settings"
 app = "settings-update"
 ui = "settings-update-reboot"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-update-backend-failed"
 window = "settings"
 app = "settings-update"
 ui = "settings-update-backend-failed"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-update-app-failed"
 window = "settings"
 app = "settings-update"
 ui = "settings-update-app-failed"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-update-opened"
 window = "settings"
 app = "settings-native-update"
 ui = "settings-update-opened"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-about-no-installer"
 window = "settings"
 app = "settings-no-installer"
 ui = "settings-about"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-about"]
 
 [[case]]
 name = "settings-general-save-error"
 window = "settings"
 app = "settings"
 ui = "settings-general-save-error"
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-general"]
 
 [[case]]
 name = "settings-general-saved"
@@ -310,7 +220,4 @@ window = "settings"
 app = "settings"
 ui = "settings-general-saved"
 phase_ms = 400
-
-[[case.clip]]
-rect = [131, 39, 375, 561]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
+scrolls = ["settings-pane-general"]
