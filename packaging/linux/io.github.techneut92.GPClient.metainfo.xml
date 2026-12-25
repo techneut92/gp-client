@@ -380,6 +380,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="2.2.0" date="2026-12-25" type="development">
+      <description>
+        <p>A smaller and more readable design, and twelve more languages: Danish, Finnish, German, Irish, Norwegian Bokmål and Nynorsk, Portuguese, Scots, Scottish Gaelic, Spanish, Swedish and Welsh. A PIN that the smart card refused is not given to it again. Every connection runs on the backend's own tunnel engine: the choice of openconnect is gone, and so is the switch "Remember sign-in", since a new connection signs in by itself while the single sign-on session lasts. Requires backend 1.7.0.</p>
+      </description>
+    </release>
     <release version="2.1.0" date="2026-12-24">
       <description>
         <p>With backend 1.8.0 each identity can choose the engine that runs the tunnel and when its keys are renewed, and can connect through an HTTP or SOCKS5 proxy. The backend's own engine is the default there, and the openconnect engine is deprecated. Notifications show text from a server literally. Requires backend 1.7.0.</p>

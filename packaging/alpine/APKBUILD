@@ -4,7 +4,7 @@
 # alpine:3.25, the first release with Rust 1.100, and ships the package only when the musl build also
 # passes the capture tests.
 pkgname=gp-client
-pkgver=2.1.0
+pkgver=2.2.0
 pkgrel=0
 pkgdesc="GlobalProtect-compatible VPN client"
 url="https://github.com/techneut92/gp-client"

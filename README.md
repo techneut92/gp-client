@@ -155,7 +155,8 @@ it with `abuild -r` in `packaging/alpine`.
 
 ### Windows 11
 
-There is no release for Windows yet. This is what its installer does.
+Windows is new in 2.2.0. Until that is out, the installer is in its release candidates, on the
+[releases page](https://github.com/techneut92/gp-client/releases).
 
 > **Does an organization manage the computer?** Then its security team has to know about GP Client, and agree, before
 > you install it. GP Client installs a service that runs with all rights and a network adapter, and it connects without

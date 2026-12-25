@@ -3,7 +3,7 @@
 
 Name:           gp-client
 # packaging/rpm/srpm.sh sets prerelease for an rc tag: 2.0.0~rc.1 sorts before 2.0.0, and its programs say 2.0.0-rc.1.
-Version:        2.1.0%{?prerelease:~%{prerelease}}
+Version:        2.2.0%{?prerelease:~%{prerelease}}
 Release:        1%{?dist}
 Summary:        GlobalProtect-compatible VPN client
 
@@ -87,6 +87,13 @@ test "$(%{buildroot}%{_bindir}/gp-client --version)" = "gp-client $(echo '%{vers
 %{_datadir}/icons/hicolor/256x256/apps/io.github.techneut92.GPClient.png
 
 %changelog
+* Fri Dec 25 2026 Dylan Westra <dylanwestra@gmail.com> - 2.2.0-1
+- A smaller and more readable design.
+- Twelve more languages: Danish, Finnish, German, Irish, Norwegian Bokmal and
+  Nynorsk, Portuguese, Scots, Scottish Gaelic, Spanish, Swedish and Welsh.
+- The openconnect engine is gone: every connection runs on the backend's own.
+- A PIN that the smart card refused is not given to it again.
+
 * Thu Dec 24 2026 Dylan Westra <dylanwestra@gmail.com> - 2.1.0-1
 - With backend 1.8.0 each identity can choose the tunnel engine and its rekey
   policy, and can connect through an HTTP or SOCKS5 proxy.
