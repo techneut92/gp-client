@@ -753,18 +753,21 @@ fn certificate_row(
             .child(choice.label.clone()),
         )
         .when_some(choice.sub.clone(), |this, sub| {
-          this.child(
-            div()
-              .mt(px(1.))
-              .truncate()
-              .text_size(text_px(11.))
-              .line_height(control_line_height(11.))
-              .text_color(MUTED)
-              .child(sub),
-          )
+          this.child(certificate_sub(sub).line_height(control_line_height(11.)))
         }),
     )
     .when(chosen, |this| this.child(check(15.)))
+}
+
+/// What the certificate is for and when it expires: it wraps, so that the date stays whole.
+fn certificate_sub(sub: SharedString) -> gpui_kit::Div {
+  div()
+    .mt(px(1.))
+    .line_clamp(2)
+    .text_ellipsis()
+    .text_size(text_px(11.))
+    .text_color(MUTED)
+    .child(sub)
 }
 
 fn certificate_tile(icon_size: f32) -> impl IntoElement {
@@ -852,16 +855,7 @@ fn certificate_body(
         .text_color(TEXT)
         .child(label),
     )
-    .when_some(sub, |this, sub| {
-      this.child(
-        div()
-          .mt(px(1.))
-          .truncate()
-          .text_size(text_px(11.))
-          .text_color(MUTED)
-          .child(sub),
-      )
-    });
+    .children(sub.map(certificate_sub));
   vec![certificate_tile(17.).into_any_element(), body.into_any_element()]
 }
 
