@@ -884,8 +884,14 @@ mod tests {
       }
       let core = Arc::new(Recorder::default());
       let _tray = serve_tray(core.clone(), false, english(&ConnSnapshot::default(), &unlocked(&[])));
-      until("the tray reported offline", || core.online() == Some(false));
-      assert!(core.take().iter().all(|call| *call == Call::Online(false)));
+      // Offline twice: from the registration, and from the report after it. Only from the second on does the tray
+      // listen for a watcher.
+      let mut start = Vec::new();
+      until("the tray reported offline twice", || {
+        start.extend(core.take());
+        start.len() >= 2
+      });
+      assert_eq!(start, [Call::Online(false), Call::Online(false)]);
 
       let watcher = Watcher::start();
       let item = watcher.registered();
@@ -895,14 +901,10 @@ mod tests {
       let watcher = Watcher::start();
       assert_eq!(watcher.registered(), item);
       until("the tray reported online again", || core.online() == Some(true));
-      // The start reports offline twice, from the registration and from the report after it; the second
-      // can come after the first take.
-      let calls: Vec<_> = core
-        .take()
-        .into_iter()
-        .skip_while(|call| *call == Call::Online(false))
-        .collect();
-      assert_eq!(calls, [Call::Online(true), Call::Online(false), Call::Online(true)]);
+      assert_eq!(
+        core.take(),
+        [Call::Online(true), Call::Online(false), Call::Online(true)]
+      );
       assert_eq!(Host::new(item).property::<String>("Id"), "gp-client");
     }
 

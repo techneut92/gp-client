@@ -12,7 +12,7 @@ pub mod usage;
 
 use gpui_kit::{Pixels, Styled, relative};
 
-#[cfg(test)]
+#[cfg(all(test, feature = "capture"))]
 pub use size::drawn;
 pub use size::{exact, px, text_px, text_size};
 use tokens::{FONT_SIZE_BASE, LINE_HEIGHT_CONTROL, LINE_HEIGHT_TEXT, TEXT};
