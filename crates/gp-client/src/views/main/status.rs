@@ -101,9 +101,11 @@ impl MainView {
       }
     });
     let chips = self.chips(&selected);
-    // The five rows of a smart card need more height than the texts leave. In the design of Windows so do the
-    // banner and a refused script, which takes two lines.
-    let tight = chips.len() > 4 || DESIGN == Design::Windows && (banner || selected.vpnc_script_rejected);
+    // What has no room for rows of the usual height. A refused script takes two lines.
+    let tight = match DESIGN {
+      Design::Linux => chips.len() > if banner { 3 } else { 4 },
+      Design::Windows => banner || selected.vpnc_script_rejected || chips.len() > 4,
+    };
     card::card()
       .child(card::label(i18n::main_identity()))
       .child(

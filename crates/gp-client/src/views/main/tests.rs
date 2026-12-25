@@ -22,7 +22,7 @@ use crate::store::headless::{Core, english, real_text, start_with};
 use crate::store::{GatewayChoice, Install, MainRoute};
 use crate::theme::fonts::UI_FAMILY;
 use crate::theme::motion::{RECHECK_RESET, T_RECHECK_ROTATE};
-use crate::theme::tokens::LINE_HEIGHT_TEXT;
+use crate::theme::tokens::{DESIGN, Design, LINE_HEIGHT_TEXT};
 use crate::theme::{exact, text_px, text_size};
 use crate::views::SurfaceView;
 use crate::windows::{self, Surface};
@@ -392,7 +392,14 @@ fn a_full_identity_fits_in_a_window_of_full_height() {
   });
   let mut script = unlocked();
   script.identities[0].vpnc_script_rejected = true;
-  for (case, app) in [("card", &card), ("script", &script), ("update", &update())] {
+  let mut cases = vec![("card", card), ("script", script), ("update", update())];
+  // The design of Windows scrolls a little for this one.
+  if DESIGN == Design::Linux {
+    let mut password = update();
+    password.identities[0].auth_method = AuthMethod::Password;
+    cases.push(("update and password", password));
+  }
+  for (case, app) in &cases {
     in_every_language(|locale, cx| {
       let (_core, mut vcx) = open_in(locale, ConnSnapshot::default(), app.clone(), cx);
       view(&mut vcx).update(&mut vcx, |view, cx| {
