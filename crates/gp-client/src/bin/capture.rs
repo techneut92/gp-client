@@ -45,10 +45,11 @@
 //! A stage step is `click:<mark>` (a left click on the centre of the element marked so with
 //! `widgets::Mark`, such as `button-unlock` or `link-forgot`), `open:<dropdown id>` (a click on that
 //! dropdown's trigger), `scroll:<mark>` (the wheel over the element marked so, down to its end),
-//! `type:<text>` (typed into the focused field) or `key:<keys>` (keystrokes as GPUI parses them, such as
-//! `enter` or `shift-tab`, separated by spaces). The window is drawn before every
-//! step, and the pointer leaves the window after the last. No core serves the capture, so a step that
-//! calls core fails; a state that needs core's answer is a `ui` fixture.
+//! `type:<text>` (typed into the focused field), `key:<keys>` (keystrokes as GPUI parses them, such as
+//! `enter` or `shift-tab`, separated by spaces) or `wait:<ms>` (simulated time: a menu closes when its
+//! trigger moves, so a card has to be in its place first). The window is drawn before every step, and the
+//! pointer leaves the window after the last. No core serves the capture, so a step that calls core fails; a
+//! state that needs core's answer is a `ui` fixture.
 //!
 //! The `en` cases show the language picker on "System default", so the system language must be English:
 //! `tests/golden.rs` runs the binary with `LANGUAGE=en`. The gallery window is the widget gallery at
@@ -238,6 +239,7 @@ enum Step<'a> {
   Scroll(String),
   Type(&'a str),
   Keys(Vec<gpui_kit::Keystroke>),
+  Wait(Duration),
 }
 
 impl<'a> Step<'a> {
@@ -261,7 +263,12 @@ impl<'a> Step<'a> {
           })
           .collect::<Result<_>>()?,
       ),
-      _ => bail!("the stage step {step:?} is not click, open, scroll, type or key"),
+      "wait" => Step::Wait(Duration::from_millis(
+        arg
+          .parse()
+          .with_context(|| format!("{step:?} is not in milliseconds"))?,
+      )),
+      _ => bail!("the stage step {step:?} is not click, open, scroll, type, key or wait"),
     })
   }
 }
@@ -942,17 +949,13 @@ mod overflow {
       found.collect()
     }
 
-    /// The run when it is a text of the app whose end made way for dots. Names, such as that of a
+    /// The run when it ends in a text of the app whose end made way for dots. Names, such as that of a
     /// certificate, may end so.
     fn elided(&self, run: &Run) -> Option<Fault> {
       let text = run.text();
-      let start = text.strip_suffix('\u{2026}')?.trim_end();
-      let shortened = |whole: &String| match whole.split_once('{') {
-        Some((head, _)) => head.trim().chars().count() > 2 && start.starts_with(head) && !whole.ends_with('\u{2026}'),
-        None => whole.contains(start),
-      };
-      let ends_so = |whole: &String| whole.ends_with(&text);
-      if start.is_empty() || !self.texts.iter().any(shortened) || self.texts.iter().any(ends_so) {
+      // The text can stand behind a name, with a dot between the two.
+      let last = text.rsplit('\u{b7}').next()?.trim_start();
+      if !self.shortened(&text) && !self.shortened(last) {
         return None;
       }
       let (left, right) = (run.glyphs.first()?.left, run.glyphs.last()?.right);
@@ -962,6 +965,22 @@ mod overflow {
         what: format!("{text:?} is not whole"),
         rect: rect.map(|side| logical(side, run.scale)),
       })
+    }
+
+    /// Whether `text` is the start of a text of the app with dots in place of the rest.
+    fn shortened(&self, text: &str) -> bool {
+      let Some(start) = text.strip_suffix('\u{2026}').map(str::trim_end) else {
+        return false;
+      };
+      let from = |whole: &String| {
+        let behind_head = whole.split_once('{').is_some_and(|(head, _)| {
+          head.trim().chars().count() > 2 && start.starts_with(head) && !whole.ends_with('\u{2026}')
+        });
+        // What stands around the placeholders.
+        behind_head || whole.split(['{', '}']).step_by(2).any(|part| part.contains(start))
+      };
+      let ends_so = |whole: &String| whole.ends_with(text);
+      !start.is_empty() && self.texts.iter().any(from) && !self.texts.iter().any(ends_so)
     }
 
     /// The run as a [`Clip`] in logical pixels when a mask cuts any of its glyphs.
@@ -1130,6 +1149,10 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
   for step in &case.stage {
     let parsed = Step::parse(step)?;
     cx.run_until_parked();
+    if let Step::Wait(time) = parsed {
+      cx.advance_clock(time);
+      continue;
+    }
     cx.update_window(window, |_, window, cx| -> Result<()> {
       widgets::marks::MARKS.with_borrow_mut(HashMap::clear);
       window.draw(cx).clear(cx);
@@ -1164,6 +1187,7 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
             window.dispatch_keystroke(keystroke, cx);
           }
         }
+        Step::Wait(_) => {}
       }
       Ok(())
     })??;
@@ -1277,8 +1301,9 @@ struct Manifest<'a> {
 
 /// A label wider than its box, a label that fits, a paragraph taller than its box, two texts that lie over
 /// each other, two with a background between them, a text of the app that ends in dots, a name that does, a
-/// text that is wider than its button, one that is wider than its outlined button and one that fits: the
-/// pass must find the first, the third, the fourth, the sixth, the eighth and the ninth, and nothing else.
+/// text of the app behind a name that ends in dots after and before its date, a text that is wider than its
+/// button, one that is wider than its outlined button and one that fits: the pass must find the first, the
+/// third, the fourth, the sixth, the eighth, the ninth, the tenth and the eleventh, and nothing else.
 struct Sample;
 
 impl Render for Sample {
@@ -1296,6 +1321,7 @@ impl Render for Sample {
         .whitespace_nowrap()
         .child("Verbinding wordt verbroken")
     };
+    let behind = format!("A key \u{b7} {}", i18n::manager_expires("2027-06-30"));
     theme::text_root(div())
       // The boxes are made for this size of the text, whatever the design.
       .text_size(exact(theme::tokens::FONT_SIZE_BASE))
@@ -1315,15 +1341,17 @@ impl Render for Sample {
       )
       .children(
         [
-          (20., i18n::main_manage_identities_title()),
-          (40., "A long name of someone"),
+          (380., 20., 70., i18n::main_manage_identities_title().to_owned()),
+          (380., 40., 70., "A long name of someone".to_owned()),
+          (20., 140., 130., behind.clone()),
+          (20., 160., 80., behind),
         ]
-        .map(|(top, text)| {
+        .map(|(left, top, width, text)| {
           div()
             .absolute()
-            .left(exact(380.))
+            .left(exact(left))
             .top(exact(top))
-            .w(exact(70.))
+            .w(exact(width))
             .truncate()
             .child(text)
         }),
@@ -1400,18 +1428,27 @@ fn self_test(text: &Arc<overflow::Text>) -> Result<Vec<Clip>> {
     clips.len() == narrow.len() + paragraph.len(),
     "unexpected clips: {clips:?}"
   );
-  let faults: Vec<&str> = faults.iter().map(|fault| &*fault.what).collect();
+  let (dots, faults): (Vec<&str>, Vec<&str>) = faults
+    .iter()
+    .map(|fault| &*fault.what)
+    .partition(|what| what.ends_with("is not whole"));
   ensure!(
-    matches!(
-      faults[..],
-      [
+    faults
+      == [
         "the texts of \"PortalGateway\" lie over each other",
         "\"Disconnect\" is larger than its box",
         "\"Reconnect\" is larger than its box",
-        dots
-      ] if dots.ends_with("is not whole")
-    ),
+      ],
     "the faults: {faults:?}"
+  );
+  let behind: Vec<bool> = dots
+    .iter()
+    .filter(|what| what.contains("A key"))
+    .map(|what| what.contains("20"))
+    .collect();
+  ensure!(
+    dots.len() == 3 && behind.len() == 2 && behind.contains(&true) && behind.contains(&false),
+    "the shortened texts: {dots:?}"
   );
   Ok(clips)
 }

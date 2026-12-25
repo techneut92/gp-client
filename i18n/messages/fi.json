@@ -258,7 +258,7 @@
   "manager_dns_add": "Lisää",
   "manager_dns_all_hint": "Tyhjä: yhteyden aikana kaikki DNS-liikenne kulkee VPN:n kautta.",
   "manager_dns_chrome_learn": "Lisätietoja",
-  "manager_dns_chrome_warn": "Käytätkö Chromea? Poista sen sisäinen ”Async DNS” -selvitin käytöstä (chrome://flags). Se voi aiheuttaa satunnaisia aikakatkaisuja VPN:n DNS-kyselyissä.",
+  "manager_dns_chrome_warn": "Käytätkö Chromea? Poista sen sisäinen selvitin ”Async DNS” käytöstä (chrome://flags). Se voi aiheuttaa satunnaisia aikakatkaisuja VPN:n DNS-kyselyissä.",
   "manager_dns_domains": "DNS-toimialueet",
   "manager_dns_domains_placeholder": "corp.example.com",
   "manager_dns_invalid": "Virheellinen toimialue: {tokens}",
