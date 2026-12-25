@@ -101,6 +101,9 @@ included, is in `[package.metadata.deb]` and
   stops a release tag that names another one, and an rc gets a note in the job
   summary. To keep an older one on purpose, add the line
   `without vX.Y.Z: <reason>` below the tag, with the newest release in it.
+  While the service does not have that release yet, a pull request, a manual
+  run and an rc tag take the commit or the rc tag of the line
+  `until then <ref>`.
 - The release checks also run the tests marked `at_release`. No text waits for
   a caller (`i18n/pending-keys.txt` is empty), no item in
   `crates/gp-client/src` expects to be dead code (`expect(dead_code)`), every

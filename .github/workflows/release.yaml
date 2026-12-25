@@ -539,14 +539,28 @@ jobs:
         with:
           path: gp-client
 
+      # A release tag takes the release that the file names, or fails. Before the service has that one, any other
+      # run takes the commit or the rc tag of the line "until then <ref>".
       - id: service
-        name: The release of the service that goes into the installer
-        run: Add-Content $env:GITHUB_OUTPUT "tag=$(Get-Content gp-client\packaging\windows\service-tag.txt -TotalCount 1)"
+        name: The service that goes into the installer
+        shell: bash
+        env:
+          GATE: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-rc.') }}
+        run: |
+          file=gp-client/packaging/windows/service-tag.txt
+          ref=refs/tags/$(head -n 1 "$file")
+          early=$(sed -n 's/^until then //p' "$file")
+          if [ "$GATE" != true ] && [ -n "$early" ] &&
+            ! git ls-remote --exit-code https://github.com/techneut92/GlobalProtect-Service "$ref"; then
+            ref=$early
+          fi
+          echo "The service is $ref" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "ref=$ref" >>"$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v7
         with:
           repository: techneut92/GlobalProtect-Service
-          ref: refs/tags/${{ steps.service.outputs.tag }}
+          ref: ${{ steps.service.outputs.ref }}
           path: GlobalProtect-Service
 
       - name: Install NASM for the assembly of OpenSSL and aws-lc-sys
