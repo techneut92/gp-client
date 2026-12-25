@@ -27,6 +27,13 @@ pub const fn exact(size: f32) -> Pixels {
   gpui_kit::px(size)
 }
 
+/// [`px`] as the test screen draws it, which has two pixels to a length of 1: in whole pixels, without a half.
+#[cfg(test)]
+pub fn drawn(size: f32) -> Pixels {
+  let pixels = f32::from(px(size)) * 2.;
+  exact((pixels - 0.5).ceil() / 2.)
+}
+
 const fn scaled(size: f32, design: Design) -> f32 {
   match design {
     Design::Linux => size * 0.875,

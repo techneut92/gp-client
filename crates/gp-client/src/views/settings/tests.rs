@@ -28,7 +28,7 @@ use crate::store::headless::{Core, english, real_text, start};
 use crate::store::{self, SettingsTab, Store, UiState, UpdateRun, UpdateStep};
 use crate::theme::fonts::UI_FAMILY;
 use crate::theme::tokens::{LINE_HEIGHT_TEXT, W600};
-use crate::theme::{exact, motion, px, text_px, text_size};
+use crate::theme::{drawn, exact, motion, px, text_px, text_size};
 use crate::views::SurfaceView;
 use crate::windows::{self, Surface};
 
@@ -1019,12 +1019,8 @@ fn the_portal_and_the_method_are_whole_in_the_list_of_identities() {
       );
       let place = w.vcx.debug_bounds(name).expect("the method");
       let text = super::identities::auth_name(method);
-      let needs = width(w, text, 11., W600) + px(20.) + exact(2.);
-      // A length is drawn in whole pixels of the test screen, whose scale is 2.
-      assert!(
-        place.size.width + exact(0.5) >= needs,
-        "{locale:?} {text}: {place:?} for {needs:?}"
-      );
+      let needs = width(w, text, 11., W600) + drawn(10.) * 2. + exact(2.);
+      assert!(place.size.width >= needs, "{locale:?} {text}: {place:?} for {needs:?}");
     }
   });
 }

@@ -32,9 +32,9 @@ use super::switch::{self as switch_mod, CheckRow, OptinRow, Switch, SwitchRow};
 use super::toast::{Toast, ToastState};
 use crate::i18n::Locale;
 use crate::theme::tokens::{
-  BG, DISABLED_BG, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
+  BG, DESIGN, DISABLED_BG, Design, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
 };
-use crate::theme::{exact, motion, px};
+use crate::theme::{drawn, exact, motion, px};
 
 type Build<S> = Rc<dyn Fn(&S, &mut Window, &mut Context<Host<S>>) -> AnyElement>;
 
@@ -577,9 +577,10 @@ fn every_language_can_be_reached_with_the_wheel_and_the_keys(cx: &mut TestAppCon
     let trigger = bounds(&mut vcx, "dropdown-language");
     click(&mut vcx, "dropdown-language");
     let menu = bounds(&mut vcx, "language-menu");
-    let (first, last) = (px(menu::WINDOW_MARGIN), px(height - menu::WINDOW_MARGIN));
+    // Its parts are each drawn in whole pixels, and those of Linux can be one more together.
+    let more = exact(if DESIGN == Design::Linux { 0.5 } else { 0. });
     assert!(
-      menu.top() >= first - PIXEL && menu.bottom() <= last + PIXEL,
+      menu.top() >= px(menu::WINDOW_MARGIN) - more && menu.bottom() <= px(height - menu::WINDOW_MARGIN) + more,
       "{menu:?} in a window of {height}"
     );
     assert!(!menu.intersects(&trigger), "{menu:?} over {trigger:?}");
@@ -856,7 +857,7 @@ fn a_scroll_area_takes_its_gutter_only_while_the_content_overflows(cx: &mut Test
   assert!(!scroll::overflows(&short));
   let long = bounds(&mut vcx, "long-row").size.width;
   let short = bounds(&mut vcx, "short-row").size.width;
-  assert_near(short, px(280.), "no gutter without overflow");
+  assert_eq!(short, px(300.) - drawn(10.) * 2., "no gutter without overflow");
   assert_near(long, short - px(scroll::TRACK), "the rows make room for the bar");
 }
 
@@ -898,12 +899,9 @@ fn the_gallery_draws_every_component(cx: &mut TestAppContext) {
   );
 }
 
-/// A pixel of the test screen, whose scale is 2. Every length is drawn in whole ones.
-const PIXEL: Pixels = exact(0.5);
-
 fn assert_near(actual: Pixels, expected: Pixels, what: &str) {
   assert!(
-    (actual - expected).abs() <= PIXEL,
+    (f32::from(actual) - f32::from(expected)).abs() <= 0.5,
     "{what}: {actual:?}, not {expected:?}"
   );
 }
@@ -1406,10 +1404,9 @@ fn a_long_state_leaves_the_window_buttons_in_the_header(cx: &mut TestAppContext)
     },
   );
   let close = bounds(&mut vcx, "button-close");
-  assert_near(close.size.width, px(30.), "the whole button");
-  assert_eq!(close.right(), px(292.));
+  assert_eq!((close.size.width, close.right()), (drawn(30.), px(292.)));
   let (brand, state) = (bounds(&mut vcx, "brand"), bounds(&mut vcx, "state"));
-  assert_near(state.left() - brand.right(), px(10.), "the gap");
+  assert_eq!(state.left() - brand.right(), drawn(10.));
 }
 
 #[gpui_kit::test]
@@ -1606,10 +1603,12 @@ fn the_identity_picker_draws_its_avatar_and_rows_and_picks(cx: &mut TestAppConte
     },
   );
   let picker = host.read_with(&vcx, |host, _| host.state.0.clone());
-  assert_near(bounds(&mut vcx, "dropdown-pick").size.height, px(62.), "the picker");
-  let avatar = bounds(&mut vcx, "pick-avatar").size;
-  assert_near(avatar.width, px(42.), "the avatar");
-  assert_eq!(avatar.width, avatar.height, "the avatar is square");
+  let around_the_avatar = drawn(9.) * 2. + exact(2.);
+  assert_eq!(
+    bounds(&mut vcx, "dropdown-pick").size.height,
+    drawn(42.) + around_the_avatar
+  );
+  assert_eq!(bounds(&mut vcx, "pick-avatar").size, size(drawn(42.), drawn(42.)));
   assert!(
     fill(&mut vcx, "pick-avatar").as_solid().is_none(),
     "a chosen identity's avatar has the accent gradient"
@@ -1623,9 +1622,7 @@ fn the_identity_picker_draws_its_avatar_and_rows_and_picks(cx: &mut TestAppConte
   click(&mut vcx, "dropdown-pick");
   assert!(picker.read_with(&vcx, |picker, _| picker.is_open()));
   for icon in ["pick-option-0-icon", "pick-option-1-icon"] {
-    let drawn = bounds(&mut vcx, icon).size;
-    assert_near(drawn.width, px(30.), icon);
-    assert_eq!(drawn.width, drawn.height, "{icon} is square");
+    assert_eq!(bounds(&mut vcx, icon).size, size(drawn(30.), drawn(30.)), "{icon}");
   }
   let trigger = bounds(&mut vcx, "dropdown-pick");
   assert!(bounds(&mut vcx, "pick-menu").top() > trigger.bottom());
