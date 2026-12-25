@@ -90,7 +90,7 @@ fn secret_label(text: &str) -> Div {
     .text_size(text_px(11.))
     .font_weight(W600)
     .text_color(usage::BODY_FAINT.text)
-    .child(text.to_uppercase())
+    .child(i18n::capitals(text))
     .child(
       div()
         .debug_selector(|| "secret-note".into())

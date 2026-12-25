@@ -1,7 +1,7 @@
 {
   "$schema": "https://inlang.com/schema/project-settings",
   "baseLocale": "en",
-  "locales": ["en", "nl", "fy"],
+  "locales": ["en", "cy", "da", "de", "es", "fi", "fy", "ga", "gd", "nb", "nl", "nn", "pt", "sco", "sv"],
   "modules": [
     "https://cdn.jsdelivr.net/npm/@inlang/plugin-message-format@4/dist/index.js"
   ],

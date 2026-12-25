@@ -24,7 +24,7 @@ pub struct Config {
   pub start_minimized: bool,
   pub remember_unlock: bool,
   pub conn_migrated_to_identity: bool,
-  /// `"en"`, `"nl"` or `"fy"`; absent follows the system.
+  /// The code of a language, such as `"en"`; absent follows the system.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub locale: Option<String>,
   /// The identity picked in the main window (Q24).

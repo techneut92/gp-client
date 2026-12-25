@@ -116,14 +116,15 @@ fn index(locale: Locale) -> u8 {
     .expect("every locale is in ALL") as u8
 }
 
-/// The first system language whose primary subtag is a catalog locale, else the base locale.
-/// `fy` never falls back to `nl` (theme-i18n 9.10).
+/// The first system language whose primary subtag is a catalog locale, else the base locale: Portuguese
+/// for that of Brazil, and Bokmål for a Norwegian that does not say which. `fy` never falls back to `nl`
+/// (theme-i18n 9.10).
 fn first_supported(tags: impl IntoIterator<Item = String>) -> Locale {
   tags
     .into_iter()
     .find_map(|tag| {
       let primary = tag.split(['-', '_']).next()?.to_ascii_lowercase();
-      Locale::from_code(&primary)
+      Locale::from_code(if primary == "no" { "nb" } else { &primary })
     })
     .unwrap_or(Locale::BASE)
 }
@@ -161,13 +162,25 @@ pub(crate) struct LanguageOption {
 
 const fn names(locale: Locale) -> (&'static str, &'static str) {
   match locale {
+    Locale::Cy => ("Cymraeg", "Welsh"),
+    Locale::Da => ("Dansk", "Danish"),
+    Locale::De => ("Deutsch", "German"),
     Locale::En => ("English", "English"),
-    Locale::Nl => ("Nederlands", "Dutch"),
+    Locale::Es => ("Español", "Spanish"),
+    Locale::Fi => ("Suomi", "Finnish"),
     Locale::Fy => ("Frysk", "Frisian"),
+    Locale::Ga => ("Gaeilge", "Irish"),
+    Locale::Gd => ("Gàidhlig", "Scottish Gaelic"),
+    Locale::Nb => ("Norsk bokmål", "Norwegian Bokmål"),
+    Locale::Nl => ("Nederlands", "Dutch"),
+    Locale::Nn => ("Norsk nynorsk", "Norwegian Nynorsk"),
+    Locale::Pt => ("Português", "Portuguese"),
+    Locale::Sco => ("Scots", "Scots"),
+    Locale::Sv => ("Svenska", "Swedish"),
   }
 }
 
-/// `text` for a search that looks at neither case nor accents.
+/// `text` for a search or an order that looks at neither case nor accents.
 pub(crate) fn folded(text: &str) -> String {
   DecomposingNormalizerBorrowed::new_nfd()
     .normalize_iter(text.chars())
@@ -176,15 +189,26 @@ pub(crate) fn folded(text: &str) -> String {
     .collect()
 }
 
-/// The language list of every picker, in the order of 1.6.1's `localeOptions()`.
+/// `text` in capitals. Gaelic keeps an h-, n- or t- in front of a word small: "NA h-IUCHRACH".
+pub(crate) fn capitals(text: &str) -> String {
+  let word = |word: &str| match word.split_at_checked(2) {
+    Some((small @ ("h-" | "n-" | "t-"), rest)) if current() == Locale::Gd => small.to_owned() + &rest.to_uppercase(),
+    _ => word.to_uppercase(),
+  };
+  text.split(' ').map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// The language list of every picker: the system's, then each language in the order of its own name.
 pub(crate) fn language_options() -> Vec<LanguageOption> {
   let system = LanguageOption {
     choice: LocaleChoice::System,
     label: language_system().into(),
     sub: None,
   };
+  let mut locales = Locale::ALL;
+  locales.sort_by_cached_key(|locale| folded(names(*locale).0));
   std::iter::once(system)
-    .chain(Locale::ALL.into_iter().map(|locale| {
+    .chain(locales.into_iter().map(|locale| {
       let (label, sub) = names(locale);
       LanguageOption {
         choice: LocaleChoice::Fixed(locale.code().to_owned()),
@@ -729,6 +753,24 @@ mod tests {
     });
   }
 
+  /// What the texts of each language call the installer. Only in its own language: "installer" is a verb in
+  /// Danish and Norwegian.
+  const fn installer(locale: Locale) -> &'static str {
+    match locale {
+      Locale::Cy => "aglen osod",
+      Locale::Da | Locale::Sv => "installationsprogram",
+      Locale::De => "Installationsprogramm",
+      Locale::En | Locale::Sco => "installer",
+      Locale::Es | Locale::Pt => "instalador",
+      Locale::Fi => "asennusohjelma",
+      Locale::Fy => "ynstallaasjeprogramma",
+      Locale::Ga => "suiteálaí",
+      Locale::Gd => "stàlaichear",
+      Locale::Nb | Locale::Nn => "installasjonsprogram",
+      Locale::Nl => "installatieprogramma",
+    }
+  }
+
   #[test]
   fn each_system_has_texts_that_name_its_own_parts() {
     for locale in Locale::ALL {
@@ -758,10 +800,8 @@ mod tests {
           main_bknew_sub(),
           settings_about_desc(),
         ];
-        let installer = ["installer", "installatieprogramma", "ynstallaasjeprogramma"];
         for text in with_an_installer {
-          let named = installer.iter().any(|word| text.contains(word));
-          assert_eq!(named, cfg!(windows), "{locale:?} {text}");
+          assert_eq!(text.contains(installer(locale)), cfg!(windows), "{locale:?} {text}");
         }
       });
     }
@@ -947,24 +987,10 @@ mod tests {
 
   #[test]
   fn an_unsupported_gateway_has_its_own_text_in_every_locale() {
-    let expected = [
-      (
-        Locale::En,
-        "The tunnel engine cannot serve this gateway: no common TLS version.",
-      ),
-      (
-        Locale::Nl,
-        "De tunnelengine kan deze gateway niet bedienen: no common TLS version.",
-      ),
-      (
-        Locale::Fy,
-        "De tunnelengine kin dizze gateway net betsjinje: no common TLS version.",
-      ),
-    ];
-    assert_eq!(expected.len(), Locale::ALL.len());
     let body = |reason| notice(&Notice::Ended(reason), 0).body;
-    for (locale, text) in expected {
+    for locale in Locale::ALL {
       with_locale(locale, || {
+        let text = SharedString::from(err_engine_unsupported("no common TLS version"));
         for kind in [FailureKind::TunnelFailed, FailureKind::AllGatewaysFailed { count: 2 }] {
           let failure = Failure {
             unsupported: Some("no common\nTLS version".into()),
@@ -978,44 +1004,32 @@ mod tests {
             text
           );
           for retries in [0, 3] {
-            assert_eq!(dropped_sub(retries, Some(&failure)).as_deref(), Some(text));
+            assert_eq!(dropped_sub(retries, Some(&failure)).as_deref(), Some(text.as_ref()));
             let failure = Some(failure.clone());
             assert_eq!(body(DisconnectReason::Dropped { retries, failure }), text);
           }
         }
       });
     }
+    with_locale(Locale::En, || {
+      assert_eq!(
+        err_engine_unsupported("no common TLS version"),
+        "The tunnel engine cannot serve this gateway: no common TLS version."
+      );
+    });
   }
 
   #[test]
   fn an_attempt_that_would_pass_the_proxy_has_its_own_text_in_every_locale() {
-    let expected = [
-      (
-        Locale::En,
-        "This backend does not support a proxy. Update the backend to connect.",
-        "The proxy of this identity cannot be used. Correct it in the identity's connection settings.",
-      ),
-      (
-        Locale::Nl,
-        "Deze backend ondersteunt geen proxy. Werk de backend bij om verbinding te maken.",
-        "De proxy van deze identiteit kan niet worden gebruikt. Pas hem aan in de verbindingsinstellingen van de \
-         identiteit.",
-      ),
-      (
-        Locale::Fy,
-        "Dizze backend stipet gjin proxy. Wurkje de backend by om ferbining te meitsjen.",
-        "De proxy fan dizze identiteit kin net br\u{fb}kt wurde. Pas him oan yn de ferbiningsynstellingen fan de \
-         identiteit.",
-      ),
-    ];
-    assert_eq!(expected.len(), Locale::ALL.len());
-    for (locale, backend, stored) in expected {
+    for locale in Locale::ALL {
       with_locale(locale, || {
         for (refusal, text) in [
-          (ProxyRefusal::Backend, backend),
-          (ProxyRefusal::Stored(ProxyError::LoginInAddress), stored),
+          (ProxyRefusal::Backend, err_proxy_backend()),
+          (ProxyRefusal::SignInWindow, err_proxy_sign_in_window()),
+          (ProxyRefusal::SignInWindowOnly, err_proxy_sign_in_window_only()),
+          (ProxyRefusal::Stored(ProxyError::LoginInAddress), err_proxy_stored()),
         ] {
-          assert_eq!(notice(&Notice::ProxyRefused(refusal), 0).body, text);
+          assert_eq!(notice(&Notice::ProxyRefused(refusal), 0).body, text, "{locale:?}");
         }
       });
     }
@@ -1100,16 +1114,54 @@ mod tests {
 
   #[test]
   fn system_locale_takes_the_first_supported_primary_subtag() {
-    let tags = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    assert_eq!(first_supported(tags(&["fy-NL", "nl-NL"])), Locale::Fy);
-    assert_eq!(first_supported(tags(&["de_DE", "nl_BE"])), Locale::Nl);
-    assert_eq!(first_supported(tags(&["FY"])), Locale::Fy);
-    assert_eq!(first_supported(tags(&["de-DE"])), Locale::En);
-    assert_eq!(first_supported(tags(&[])), Locale::BASE);
+    let first = |tags: &[&str]| first_supported(tags.iter().map(|tag| (*tag).to_owned()));
+    assert_eq!(first(&["fy-NL", "nl-NL"]), Locale::Fy);
+    assert_eq!(first(&["it_IT", "nl_BE"]), Locale::Nl);
+    assert_eq!(first(&["FY"]), Locale::Fy);
+    assert_eq!(first(&["pt_BR"]), Locale::Pt);
+    assert_eq!(first(&["no_NO"]), Locale::Nb);
+    assert_eq!(first(&["nn-NO", "no"]), Locale::Nn);
+    assert_eq!(first(&["sco"]), Locale::Sco);
+    assert_eq!(first(&["it-IT"]), Locale::En);
+    assert_eq!(first(&[]), Locale::BASE);
     assert_eq!(choice(Some("fy")), LocaleChoice::Fixed("fy".into()));
     assert_eq!(choice(Some("xx")), LocaleChoice::System);
     assert_eq!(choice(None), LocaleChoice::System);
     assert_eq!(resolve(Some("nl")), Locale::Nl);
+  }
+
+  #[test]
+  fn the_languages_stand_in_the_order_of_their_own_names() {
+    for locale in Locale::ALL {
+      with_locale(locale, || {
+        let options = language_options();
+        assert_eq!(options[0].choice, LocaleChoice::System);
+        assert_eq!(options[0].label, language_system());
+        assert_eq!(options.len(), Locale::ALL.len() + 1);
+        let rows: Vec<(&str, Option<&str>)> = options[1..].iter().map(|o| (o.label.as_ref(), o.sub)).collect();
+        assert_eq!(
+          rows,
+          [
+            ("Cymraeg", Some("Welsh")),
+            ("Dansk", Some("Danish")),
+            ("Deutsch", Some("German")),
+            ("English", Some("English")),
+            ("Español", Some("Spanish")),
+            ("Frysk", Some("Frisian")),
+            ("Gaeilge", Some("Irish")),
+            ("Gàidhlig", Some("Scottish Gaelic")),
+            ("Nederlands", Some("Dutch")),
+            ("Norsk bokmål", Some("Norwegian Bokmål")),
+            ("Norsk nynorsk", Some("Norwegian Nynorsk")),
+            ("Português", Some("Portuguese")),
+            ("Scots", Some("Scots")),
+            ("Suomi", Some("Finnish")),
+            ("Svenska", Some("Swedish")),
+          ]
+        );
+        assert_eq!(options[6].choice, LocaleChoice::Fixed("fy".into()));
+      });
+    }
   }
 
   #[test]
@@ -1121,21 +1173,41 @@ mod tests {
   }
 
   #[test]
-  fn language_list_matches_1_6_1() {
-    with_locale(Locale::En, || {
-      let options = language_options();
-      let rows: Vec<(&str, Option<&str>)> = options.iter().map(|o| (o.label.as_ref(), o.sub)).collect();
-      assert_eq!(
-        rows,
-        [
-          ("System default", None),
-          ("English", Some("English")),
-          ("Nederlands", Some("Dutch")),
-          ("Frysk", Some("Frisian"))
-        ]
-      );
-      assert_eq!(options[3].choice, LocaleChoice::Fixed("fy".into()));
+  fn gaelic_keeps_the_letter_in_front_of_a_word_small() {
+    let text = "Faidhle na h-iuchrach (an t-ainm)";
+    with_locale(Locale::Gd, || {
+      assert_eq!(capitals(text), "FAIDHLE NA h-IUCHRACH (AN t-AINM)")
     });
+    with_locale(Locale::En, || assert_eq!(capitals("USB t-shirt"), "USB T-SHIRT"));
+  }
+
+  /// The labels that a view shows in capitals too.
+  #[test]
+  fn the_fonts_have_every_letter_of_every_language() {
+    let fonts = crate::theme::fonts::tests::text_system();
+    for locale in Locale::ALL {
+      let file = format!(
+        "{}/../../i18n/messages/{}.json",
+        env!("CARGO_MANIFEST_DIR"),
+        locale.code()
+      );
+      let text = std::fs::read_to_string(&file).expect("the catalog is readable");
+      let catalog: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&text).expect("the catalog parses");
+      let texts = catalog
+        .values()
+        .filter_map(serde_json::Value::as_str)
+        .collect::<String>();
+      let letters: std::collections::BTreeSet<char> = texts.chars().chain(texts.to_uppercase().chars()).collect();
+      for letter in letters.into_iter().chain("ŴŵŶŷ".chars()).filter(|c| !c.is_control()) {
+        for family in [crate::theme::fonts::UI_FAMILY, crate::theme::fonts::MONO_FAMILY] {
+          assert!(
+            crate::theme::fonts::tests::covers(&*fonts, family, letter),
+            "{locale:?}: {family} lacks {letter:?}"
+          );
+        }
+      }
+    }
   }
 
   #[test]
@@ -1151,13 +1223,10 @@ mod tests {
       phase,
       ..ConnSnapshot::default()
     });
-    for (locale, words) in [
-      (Locale::En, ["Disconnecting…", "Reconnecting…"]),
-      (Locale::Nl, ["Verbreken…", "Herverbinden…"]),
-      (Locale::Fy, ["Ferbrekke…", "Opnij ferbine…"]),
-    ] {
+    for locale in Locale::ALL {
       with_locale(locale, || {
-        assert_eq!([&disconnecting, &reconnecting].map(status_short), words);
+        assert_eq!(status_short(&disconnecting), status_disconnecting_short());
+        assert_eq!(status_short(&reconnecting), status_reconnecting_short());
         assert_eq!(status(&disconnecting), status_disconnecting());
         assert_eq!(status(&reconnecting), status_reconnecting());
         assert_eq!(status_short(&ConnSnapshot::default()), status_disconnected());

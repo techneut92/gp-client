@@ -601,15 +601,12 @@ mod tests {
       assert_eq!(valid(&draft, None, true), ok, "{minutes}");
       assert!(valid(&draft, None, false), "a backend without the option: {minutes}");
     }
-    for (locale, text) in [
-      (Locale::En, "Rekey (min): Use a number from 1 to 1440"),
-      (Locale::Nl, "Vernieuwen (min): Gebruik een getal van 1 tot en met 1440"),
-      (Locale::Fy, "Fernije (min): Brûk in getal fan 1 oant en mei 1440"),
-    ] {
-      with_locale(locale, || {
-        assert_eq!(invalid(&draft, None, true).as_deref(), Some(text));
-      });
-    }
+    with_locale(Locale::En, || {
+      assert_eq!(
+        invalid(&draft, None, true).as_deref(),
+        Some("Rekey (min): Use a number from 1 to 1440")
+      );
+    });
   }
 
   #[test]
@@ -657,52 +654,41 @@ mod tests {
     let cases = [
       (
         proxied("proxy.example.com:3128", "", ""),
-        [
-          "Proxy: Use http://host:port or socks5://host:port",
-          "Proxy: Gebruik http://host:port of socks5://host:port",
-          "Proxy: Br\u{fb}k http://host:port of socks5://host:port",
-        ],
+        "Proxy: Use http://host:port or socks5://host:port",
+        i18n::manager_err_proxy_address as fn() -> &'static str,
       ),
       (
         proxied("http://jdoe:hunter2-pw@proxy.example.com:3128", "", ""),
-        [
-          "Proxy: Enter the username and password in their own fields, not in the address",
-          "Proxy: Vul de gebruikersnaam en het wachtwoord in hun eigen velden in, niet in het adres",
-          "Proxy: Folje de br\u{fb}kersnamme en it wachtwurd yn har eigen fjilden yn, net yn it adres",
-        ],
+        "Proxy: Enter the username and password in their own fields, not in the address",
+        i18n::manager_err_proxy_login,
       ),
       (
         proxied("http://proxy.example.com:3128", "", "hunter2-pw"),
-        [
-          "Proxy: Enter the username that goes with the password",
-          "Proxy: Vul de gebruikersnaam in die bij het wachtwoord hoort",
-          "Proxy: Folje de br\u{fb}kersnamme yn dy't by it wachtwurd heart",
-        ],
+        "Proxy: Enter the username that goes with the password",
+        i18n::manager_err_proxy_no_username,
       ),
       (
         proxied("http://proxy.example.com:3128", "j:doe", ""),
-        [
-          "Proxy: The username of an HTTP proxy cannot have a colon in it",
-          "Proxy: De gebruikersnaam van een HTTP-proxy mag geen dubbele punt bevatten",
-          "Proxy: De br\u{fb}kersnamme fan in HTTP-proxy mei gjin d\u{fb}bele punt hawwe",
-        ],
+        "Proxy: The username of an HTTP proxy cannot have a colon in it",
+        i18n::manager_err_proxy_login_http,
       ),
       (
         proxied("socks5://proxy.example.com:1080", &"j".repeat(256), ""),
-        [
-          "Proxy: The username and password of a SOCKS5 proxy can have at most 255 bytes each",
-          "Proxy: De gebruikersnaam en het wachtwoord van een SOCKS5-proxy mogen elk hoogstens 255 bytes lang zijn",
-          "Proxy: De br\u{fb}kersnamme en it wachtwurd fan in SOCKS5-proxy meie elk op syn heechst 255 bytes lang w\u{ea}ze",
-        ],
+        "Proxy: The username and password of a SOCKS5 proxy can have at most 255 bytes each",
+        i18n::manager_err_proxy_login_socks5,
       ),
     ];
-    for (draft, texts) in cases {
+    for (draft, english, error) in cases {
       assert!(!valid(&draft, None, false));
-      for (locale, text) in [Locale::En, Locale::Nl, Locale::Fy].into_iter().zip(texts) {
+      for locale in Locale::ALL {
         with_locale(locale, || {
-          assert_eq!(invalid(&draft, None, false).as_deref(), Some(text))
+          let text = format!("{}: {}", i18n::settings_lbl_proxy(), error());
+          assert_eq!(invalid(&draft, None, false), Some(text));
         });
       }
+      with_locale(Locale::En, || {
+        assert_eq!(invalid(&draft, None, false).as_deref(), Some(english))
+      });
     }
     for draft in [
       proxied("", "jdoe", ""),

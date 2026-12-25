@@ -907,24 +907,8 @@ mod tests {
     let mut mixed = others.to_vec();
     mixed.insert(1, skipped("US-East", SkipReason::TunnelFailed, reason));
     mixed.push(skipped("", SkipReason::TunnelFailed, reason));
-    let names = unsupported_names(&connected(mixed)).expect("two gateways have a reason");
-    for (locale, text) in [
-      (
-        i18n::Locale::En,
-        "Skipped: the tunnel engine cannot serve US-East, gw2.example.com.",
-      ),
-      (
-        i18n::Locale::Nl,
-        "Overgeslagen: de tunnelengine kan US-East, gw2.example.com niet bedienen.",
-      ),
-      (
-        i18n::Locale::Fy,
-        "Oerslein: de tunnelengine kin US-East, gw2.example.com net betsjinje.",
-      ),
-    ] {
-      let shown = i18n::with_locale(locale, || i18n::main_engine_skipped(&names));
-      assert_eq!(shown, text);
-    }
+    let names = unsupported_names(&connected(mixed));
+    assert_eq!(names.as_deref(), Some("US-East, gw2.example.com"));
     assert_eq!(unsupported_names(&connected(others.to_vec())), None);
     assert_eq!(unsupported_names(&connected(Vec::new())), None);
   }

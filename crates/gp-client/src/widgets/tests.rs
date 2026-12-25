@@ -25,10 +25,12 @@ use super::header::{self, Header, StatusPill, WindowButton, WindowKind};
 use super::hero::Hero;
 use super::icons::{self, Art, Icon};
 use super::language::{self, LanguagePicker};
+use super::menu;
 use super::rail::{Entry, Rail, Tab};
 use super::scroll::{self, ScrollArea};
 use super::switch::{self as switch_mod, CheckRow, OptinRow, Switch, SwitchRow};
 use super::toast::{Toast, ToastState};
+use crate::i18n::Locale;
 use crate::theme::tokens::{
   BG, COMPACT, DISABLED_BG, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
 };
@@ -524,14 +526,19 @@ fn the_certificate_picker_opens_only_with_a_choice_to_make(cx: &mut TestAppConte
   assert!(open(&host, &mut vcx));
 }
 
-#[gpui_kit::test]
-fn the_language_search_filters_and_the_arrow_keys_reach_the_list_from_the_field(cx: &mut TestAppContext) {
-  let (host, mut vcx) = mount(
+/// The language picker `top` px down a window of the width of the main one.
+fn languages_at(
+  cx: &mut TestAppContext,
+  height: f32,
+  top: f32,
+  configured: &'static str,
+) -> (Entity<Host<Picker>>, VisualTestContext) {
+  mount(
     cx,
-    500.,
-    400.,
-    |window, cx| {
-      let state = language::state(Some("en"), window, cx);
+    MAIN_SIZE.0,
+    height,
+    move |window, cx| {
+      let state = language::state(Some(configured), window, cx);
       let events = Rc::new(RefCell::new(Vec::new()));
       let record = events.clone();
       cx.subscribe(&state, move |_, _, event: &DropdownEvent, _| {
@@ -540,13 +547,90 @@ fn the_language_search_filters_and_the_arrow_keys_reach_the_list_from_the_field(
       .detach();
       Picker { state, events }
     },
-    |picker, _, _| {
+    move |picker, _, _| {
       div()
-        .p(px(20.))
+        .pt(px(top))
+        .px(px(20.))
         .child(LanguagePicker::new(&picker.state))
         .into_any_element()
     },
+  )
+}
+
+/// The rows of the language menu: the first and the last one.
+const LANGUAGE_ROWS: [&str; 2] = ["language-option-0", "language-option-15"];
+
+fn assert_in_view(vcx: &mut VisualTestContext, row: &'static str) {
+  let (menu, place) = (bounds(vcx, "language-menu"), bounds(vcx, row));
+  assert!(
+    place.top() >= menu.top() && place.bottom() <= menu.bottom(),
+    "{row} at {place:?} in {menu:?}"
   );
+}
+
+/// Also where neither side of the trigger has room for a whole menu, as on the screen of a low window.
+#[gpui_kit::test]
+fn every_language_can_be_reached_with_the_wheel_and_the_keys(cx: &mut TestAppContext) {
+  assert_eq!(LANGUAGE_ROWS[1], format!("language-option-{}", Locale::ALL.len()));
+  for (height, top) in [(824., 20.), (824., 740.), (560., 260.), (430., 190.)] {
+    let (host, mut vcx) = languages_at(cx, height, top, "en");
+    let trigger = bounds(&mut vcx, "dropdown-language");
+    click(&mut vcx, "dropdown-language");
+    let menu = bounds(&mut vcx, "language-menu");
+    assert!(
+      menu.top() >= px(menu::WINDOW_MARGIN) && menu.bottom() <= px(height - menu::WINDOW_MARGIN),
+      "{menu:?} in a window of {height}"
+    );
+    assert!(!menu.intersects(&trigger), "{menu:?} over {trigger:?}");
+    assert_in_view(&mut vcx, "language-option-4");
+
+    vcx.simulate_event(ScrollEvent {
+      position: point(menu.center().x, menu.bottom() - px(20.)),
+      delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+      ..ScrollEvent::default()
+    });
+    draw(&mut vcx);
+    assert_in_view(&mut vcx, LANGUAGE_ROWS[1]);
+    click(&mut vcx, LANGUAGE_ROWS[1]);
+    assert_eq!(selected(&host, &mut vcx).as_deref(), Some("sv"));
+
+    click(&mut vcx, "dropdown-language");
+    assert_in_view(&mut vcx, LANGUAGE_ROWS[1]);
+    keys(&mut vcx, "pageup");
+    assert_in_view(&mut vcx, LANGUAGE_ROWS[0]);
+    for _ in 1..Locale::ALL.len() {
+      keys(&mut vcx, "down");
+    }
+    assert_in_view(&mut vcx, "language-option-14");
+    keys(&mut vcx, "enter");
+    assert_eq!(selected(&host, &mut vcx).as_deref(), Some("fi"));
+  }
+}
+
+#[gpui_kit::test]
+fn the_language_search_finds_a_language_by_both_names_without_accents(cx: &mut TestAppContext) {
+  let (host, mut vcx) = languages_at(cx, 400., 20., "en");
+  for (query, found) in [
+    ("espanol", "es"),
+    ("Spanish", "es"),
+    ("portugues", "pt"),
+    ("gaidhlig", "gd"),
+    ("scottish", "gd"),
+    ("bokmal", "nb"),
+    ("cym", "cy"),
+    ("welsh", "cy"),
+  ] {
+    click(&mut vcx, "dropdown-language");
+    vcx.simulate_input(query);
+    keys(&mut vcx, "down enter");
+    assert!(!open(&host, &mut vcx), "{query}");
+    assert_eq!(selected(&host, &mut vcx).as_deref(), Some(found), "{query}");
+  }
+}
+
+#[gpui_kit::test]
+fn the_language_search_filters_and_the_arrow_keys_reach_the_list_from_the_field(cx: &mut TestAppContext) {
+  let (host, mut vcx) = languages_at(cx, 400., 20., "en");
   click(&mut vcx, "dropdown-language");
   assert!(open(&host, &mut vcx));
   let search = host.read_with(&vcx, |host, cx| {
@@ -558,7 +642,7 @@ fn the_language_search_filters_and_the_arrow_keys_reach_the_list_from_the_field(
   vcx.simulate_input("fris");
   draw(&mut vcx);
   let visible = host.read_with(&vcx, |host, cx| host.state.state.read(cx).visible());
-  assert_eq!(visible, [3], "the English sub-line matches too");
+  assert_eq!(visible, [6], "the English sub-line matches too");
   keys(&mut vcx, "down enter");
   assert!(!open(&host, &mut vcx));
   assert_eq!(events(&host, &mut vcx), [DropdownEvent::Changed("fy".into())]);

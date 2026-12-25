@@ -58,6 +58,7 @@ use gpui_kit::{App, AsyncApp, QuitMode};
 use serde::Deserialize;
 use tokio::sync::{broadcast, watch};
 
+use crate::i18n::Locale;
 use crate::windows::Surface;
 
 /// The states with a short name: the window, and the names in `fixtures`.
@@ -70,7 +71,6 @@ const SHORT: [(&str, Window, &str, &str, &str); 7] = [
   ("missing", Window::Main, "idle", "backend-missing", "default"),
   ("untrusted", Window::Main, "idle", "backend-untrusted", "default"),
 ];
-const LANGUAGES: [&str; 3] = ["en", "nl", "fy"];
 /// How often a window is drawn before its picture is taken, with [`LOOK`] between two frames: a view
 /// can measure in one frame what it shows in the next.
 const FRAMES: usize = 4;
@@ -189,9 +189,9 @@ fn args() -> Result<Args> {
       "--lang" => {
         let language = value()?;
         ensure!(
-          LANGUAGES.contains(&language.as_str()),
+          Locale::from_code(&language).is_some(),
           "--lang is one of {}",
-          LANGUAGES.join(", ")
+          Locale::ALL.map(Locale::code).join(", ")
         );
         args.languages.push(language);
       }
@@ -199,7 +199,7 @@ fn args() -> Result<Args> {
       "--tray" => args.tray = true,
       "--toast" => args.toast = true,
       _ if arg.starts_with('-') => {
-        bail!("usage: demo [STATE]... [--lang en|nl|fy]... [--pictures FOLDER | --tray --toast]")
+        bail!("usage: demo [STATE]... [--lang CODE]... [--pictures FOLDER | --tray --toast]")
       }
       _ => args.states.push(state(&arg, &cases)?),
     }
@@ -212,8 +212,8 @@ fn args() -> Result<Args> {
   }
   if args.languages.is_empty() {
     args.languages = match &args.pictures {
-      Some(_) => LANGUAGES.map(str::to_owned).to_vec(),
-      None => vec![LANGUAGES[0].into()],
+      Some(_) => Locale::ALL.map(|locale| locale.code().to_owned()).to_vec(),
+      None => vec![Locale::BASE.code().into()],
     };
   }
   Ok(args)

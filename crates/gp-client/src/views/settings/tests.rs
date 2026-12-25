@@ -511,7 +511,7 @@ fn remember_unlock_is_off_and_disabled_without_a_keyring(cx: &mut TestAppContext
 fn the_language_picker_sends_the_choice_to_core(cx: &mut TestAppContext) {
   let mut w = open(up_to_date(), SettingsTab::General, cx);
   click(&mut w, "dropdown-language");
-  click(&mut w, "language-option-0");
+  click(&mut w, "language-option-3");
   assert_eq!(sent(&mut w), ["set_locale"]);
 }
 

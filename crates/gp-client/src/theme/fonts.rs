@@ -74,7 +74,7 @@ pub fn register(cx: &App) {
 
 #[cfg(test)]
 pub(crate) mod tests {
-  use std::sync::Arc;
+  use std::sync::{Arc, LazyLock};
 
   use gpui_kit::{Font, FontWeight, PlatformTextSystem, RenderGlyphParams, font, point};
 
@@ -83,10 +83,14 @@ pub(crate) mod tests {
   use crate::theme::tokens::WEIGHTS;
 
   /// The system's own text with the bundled fonts. A headless platform has it on Linux, not on Windows.
+  /// All tests share one, since every platform leaves its threads behind.
   pub(crate) fn text_system() -> Arc<dyn PlatformTextSystem> {
-    let text_system = gpui_kit::platform::current_platform(!cfg!(windows)).text_system();
-    text_system.add_fonts(sources()).expect("the bundled fonts load");
-    text_system
+    static SHARED: LazyLock<Arc<dyn PlatformTextSystem>> = LazyLock::new(|| {
+      let text_system = gpui_kit::platform::current_platform(!cfg!(windows)).text_system();
+      text_system.add_fonts(sources()).expect("the bundled fonts load");
+      text_system
+    });
+    SHARED.clone()
   }
 
   fn face(family: &str, weight: FontWeight) -> Font {
@@ -120,7 +124,7 @@ pub(crate) mod tests {
     assert!(inks.windows(2).all(|w| w[0] < w[1]), "{inks:?}");
   }
 
-  fn covers(text_system: &dyn PlatformTextSystem, family: &str, ch: char) -> bool {
+  pub(crate) fn covers(text_system: &dyn PlatformTextSystem, family: &str, ch: char) -> bool {
     let id = text_system.font_id(&font(family)).expect("the family resolves");
     // DirectWrite gives the first glyph for a character that a face lacks.
     text_system.glyph_for_char(id, ch).is_some_and(|glyph| glyph.0 != 0)
