@@ -13,6 +13,14 @@ versions **independently** of the backend (which the GUI updates from
 ## [Unreleased]
 
 ### Added
+- **Twelve more languages.** GP Client now also speaks Danish, Finnish, German, Irish,
+  Norwegian Bokmål and Nynorsk, Portuguese, Scots, Scottish Gaelic, Spanish, Swedish and
+  Welsh, and so does its entry in the menu and the software centre of Linux. It follows
+  the system language: a Norwegian system gets Bokmål unless it asks for Nynorsk, and
+  one in the Portuguese of Brazil gets Portuguese. The language menus list each language
+  by its own name, in alphabetical order. Their search finds "espanol" and "Spanish"
+  too, and they stay whole in a low window
+  ([#54](https://github.com/techneut92/gp-client/issues/54)).
 - **GP Client runs on Windows 11.** The program carries the C runtime with it, and
   the tunnel runs in a service of Windows. The tray and the notifications are
   those of Windows. A second start shows the window of the first, the remembered
@@ -64,13 +72,14 @@ versions **independently** of the backend (which the GUI updates from
 - **A question before another VPN on Windows can stop working.** When connecting
   can remove or stop the network adapter of another program, GP Client names it and
   asks first. It asks once for each adapter, and Cancel leaves everything as it is.
-- **An installer for Windows 11.** One program installs the app and the service,
-  in English or Dutch. It downloads the network adapter Wintun from its makers,
-  after you accept their licence, and takes the official zip beside it when there
-  is no internet. An update closes the app and ends a VPN connection. The app opens
-  again at the end, always without the rights of an administrator and not after a
-  silent update, and you connect again yourself. The removal leaves your identities
-  and says where they are.
+- **An installer for Windows 11.** One program installs the app and the service. It
+  speaks the languages of the app that Inno Setup has texts for: English, Danish,
+  Dutch, Finnish, German, Norwegian Bokmål, Portuguese, Spanish and Swedish. It
+  downloads the network adapter Wintun from its makers, after you accept their
+  licence, and takes the official zip beside it when there is no internet. An update
+  closes the app and ends a VPN connection. The app opens again at the end, always
+  without the rights of an administrator and not after a silent update, and you
+  connect again yourself. The removal leaves your identities and says where they are.
 - **GP Client updates itself on Windows.** The About tab says when there is a newer
   release. "Update" downloads its installer, compares it with the `SHA256SUMS` of
   the release and opens it, and that updates the app and the service. Windows asks
