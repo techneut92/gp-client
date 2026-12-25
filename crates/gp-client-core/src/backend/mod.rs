@@ -175,14 +175,6 @@ impl GateRead {
   }
 }
 
-/// A running backend that lists the feature `proxy`.
-pub(crate) struct ProxyBackend {
-  /// Its unique name.
-  owner: String,
-  /// It lists `tunnelEngine` too, so it runs the engine that an identity asks for.
-  pub takes_engine: bool,
-}
-
 /// The one D-Bus connection of the process (R25), shared by the session actor and the editor's probes.
 #[derive(Clone)]
 pub(crate) struct Backend {
@@ -218,7 +210,7 @@ impl Backend {
     body: &B,
   ) -> Result<Message, CallError> {
     let destination = match target.proxy {
-      Some(_) => self.takes_proxy().await?.owner,
+      Some(_) => self.takes_proxy().await?,
       None => BUS_NAME.to_owned(),
     };
     self
@@ -228,9 +220,9 @@ impl Backend {
       .map_err(|e| call_error(&e))
   }
 
-  /// The backend, when it lists the feature `proxy`; may start the service. What the gate read earlier can be
-  /// of a backend replaced since.
-  pub(crate) async fn takes_proxy(&self) -> Result<ProxyBackend, CallError> {
+  /// The unique name of the backend, when it lists the feature `proxy`; may start the service. What the gate
+  /// read earlier can be of a backend replaced since.
+  pub(crate) async fn takes_proxy(&self) -> Result<String, CallError> {
     read("Features", async {
       let reply = self
         .conn
@@ -238,13 +230,9 @@ impl Backend {
         .await
         .map_err(|e| call_error(&e))?;
       let GateRead { gate, info } = answered(decode("Features", &reply)?);
-      let info = info.filter(|info| gate == BackendGate::Ok && info.has(features::PROXY));
+      let takes_it = gate == BackendGate::Ok && info.is_some_and(|info| info.has(features::PROXY));
       let owner = reply.header().sender().map(ToString::to_string);
-      let (info, owner) = info.zip(owner).ok_or(CallError::NoProxy)?;
-      Ok(ProxyBackend {
-        owner,
-        takes_engine: info.has(features::TUNNEL_ENGINE),
-      })
+      owner.filter(|_| takes_it).ok_or(CallError::NoProxy)
     })
     .await
   }

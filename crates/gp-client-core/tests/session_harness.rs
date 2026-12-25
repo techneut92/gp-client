@@ -33,6 +33,8 @@ const RUN_LIMIT: Duration = Duration::from_secs(240);
 
 pub const PORTAL: &str = "vpn.example.com";
 pub const NAME: &str = "work";
+/// The master PIN of the vault of a [`Session`].
+pub const VAULT_PIN: &str = "000000";
 /// The key file of scenario 5, and its bytes as they travel in a request.
 pub const KEY_FILE: &str = "cookie-KEYFILE";
 pub const KEY_FILE_B64: &str = "Y29va2llLUtFWUZJTEU=";
@@ -507,7 +509,7 @@ impl Session {
         }
       }
     });
-    tokio::time::timeout(WAIT, core.create_vault(Zeroizing::new("000000".into()), false))
+    tokio::time::timeout(WAIT, core.create_vault(Zeroizing::new(VAULT_PIN.into()), false))
       .await
       .expect("vault not created in time")
       .unwrap()

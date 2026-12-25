@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use gp_client_core::identity::{AuthMethod, EngineSetting, Identity, RekeySetting};
+use gp_client_core::identity::{AuthMethod, Identity, RekeySetting};
 use gp_client_core::protocol::{Failure, FailureKind, features};
 use gp_client_core::session::{ProbeOutcome, ProxyRefusal};
 use gp_client_core::system::BackendInfo;
@@ -604,43 +604,27 @@ fn numbers_and_the_script_are_checked_from_the_first_render(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-fn the_engine_and_the_rekey_policy_follow_the_backend_and_the_engine(cx: &mut TestAppContext) {
-  const SHOWN: [&str; 2] = ["dropdown-editor-engine", "dropdown-editor-rekey"];
+fn the_rekey_policy_follows_the_backend(cx: &mut TestAppContext) {
+  const SHOWN: &str = "dropdown-editor-rekey";
   let mut h = open(None, Some("editor-new-connection"), cx);
-  assert!(!SHOWN.iter().any(|selector| h.drawn(selector)), "an unknown backend");
+  assert!(!h.drawn(SHOWN), "an unknown backend");
   h.backend(&[features::PROXY]);
-  assert!(!SHOWN.iter().any(|selector| h.drawn(selector)), "a backend without it");
+  assert!(!h.drawn(SHOWN), "a backend without it");
   h.backend(&[features::TUNNEL_ENGINE]);
-  assert!(SHOWN.iter().all(|selector| h.drawn(selector)));
+  assert!(h.drawn(SHOWN));
   let choice = |h: &mut Harness| {
     let draft = h.draft();
-    (draft.tunnel_engine(), draft.rekey_policy(), draft.rekey_minutes)
+    (draft.rekey_policy(), draft.rekey_minutes)
   };
-  assert_eq!(choice(&mut h), (EngineSetting::Default, RekeySetting::Default, 60));
-  assert!(!h.drawn("editor-rekey-native") && !h.drawn("editor-engine-deprecated"));
+  assert_eq!(choice(&mut h), (RekeySetting::Default, 60));
   assert!(!h.editor(|e| e.dirty));
 
-  h.click("dropdown-editor-rekey");
+  h.click(SHOWN);
   h.click("editor-rekey-option-3");
-  assert_eq!(choice(&mut h), (EngineSetting::Default, RekeySetting::Minutes, 60));
+  assert_eq!(choice(&mut h), (RekeySetting::Minutes, 60));
   assert!(h.editor(|e| e.dirty), "an unsaved change");
   assert_eq!(h.shown(Text::RekeyMinutes), "60");
   assert!(!h.drawn("editor-rekey-error"));
-
-  h.click("dropdown-editor-engine");
-  h.click("editor-engine-option-2");
-  assert_eq!(choice(&mut h).0, EngineSetting::Openconnect);
-  assert!(h.drawn("editor-rekey-native") && h.drawn("editor-engine-deprecated"));
-  h.click("dropdown-editor-rekey");
-  assert!(!h.drawn("editor-rekey-option-0"), "the menu is disabled");
-  assert_eq!(choice(&mut h).1, RekeySetting::Minutes, "and keeps its choice");
-
-  h.click("dropdown-editor-engine");
-  h.click("editor-engine-option-1");
-  assert_eq!(choice(&mut h).0, EngineSetting::Native);
-  assert!(!h.drawn("editor-rekey-native") && !h.drawn("editor-engine-deprecated"));
-  h.click("dropdown-editor-rekey");
-  assert!(h.drawn("editor-rekey-option-0"));
 }
 
 #[gpui_kit::test]
@@ -664,21 +648,22 @@ fn the_rekey_minutes_have_limits_where_they_show(cx: &mut TestAppContext) {
   let save = h.next("save_identity");
   let (_, identity) = save.saved().expect("an identity");
   assert_eq!(
-    (
-      identity.tunnel_engine(),
-      identity.rekey_policy(),
-      identity.rekey_minutes
-    ),
-    (EngineSetting::Native, RekeySetting::Minutes, 1440)
+    (identity.rekey_policy(), identity.rekey_minutes),
+    (RekeySetting::Minutes, 1440)
   );
 }
 
-/// The choice is out of sight without the feature: it neither blocks a save nor gets lost in one.
+/// The policy is out of sight without the feature, and the engine that 2.1.0 stored always: they neither
+/// block a save nor get lost in one.
 #[gpui_kit::test]
-fn a_hidden_engine_choice_survives_a_save(cx: &mut TestAppContext) {
+fn a_hidden_choice_survives_a_save(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-engine-invalid"), cx);
   h.backend(&[]);
-  assert!(!h.drawn("dropdown-editor-engine") && !h.drawn("editor-rekey-error"));
+  h.update(|e| {
+    let draft = e.draft.as_mut().expect("a form");
+    draft.rest.insert("tunnel_engine".into(), "openconnect".into());
+  });
+  assert!(!h.drawn("dropdown-editor-rekey") && !h.drawn("editor-rekey-error"));
   h.type_into(Text::Mtu, "1");
   h.keys("ctrl-a");
   h.type_into(Text::Mtu, "1400");
@@ -687,13 +672,10 @@ fn a_hidden_engine_choice_survives_a_save(cx: &mut TestAppContext) {
   let (_, identity) = save.saved().expect("an identity");
   assert_eq!(identity.mtu, 1400);
   assert_eq!(
-    (
-      identity.tunnel_engine(),
-      identity.rekey_policy(),
-      identity.rekey_minutes
-    ),
-    (EngineSetting::Native, RekeySetting::Minutes, 1441)
+    (identity.rekey_policy(), identity.rekey_minutes),
+    (RekeySetting::Minutes, 1441)
   );
+  assert_eq!(identity.rest["tunnel_engine"], "openconnect");
 }
 
 /// The former name of a policy, which no release stored, is an unknown value: it means the default and
@@ -781,25 +763,6 @@ fn a_stored_proxy_can_always_be_seen_and_removed(cx: &mut TestAppContext) {
     [&identity.proxy, &identity.proxy_username, &identity.proxy_password].map(|value| value.expose()),
     [""; 3]
   );
-}
-
-#[gpui_kit::test]
-fn openconnect_with_a_proxy_is_not_saved(cx: &mut TestAppContext) {
-  let mut h = open(None, Some("editor-proxy-openconnect"), cx);
-  h.backend(&[features::PROXY]);
-  assert!(!h.drawn("editor-proxy-error"), "no engine to choose");
-  h.backend(&[features::TUNNEL_ENGINE, features::PROXY]);
-  assert!(h.drawn("editor-proxy-error"));
-  h.click("button-editor-save");
-  assert!(h.sent().is_empty(), "Save is disabled");
-  h.click("dropdown-editor-engine");
-  h.click("editor-engine-option-1");
-  assert!(!h.drawn("editor-proxy-error"));
-  h.click("button-editor-save");
-  let save = h.next("save_identity");
-  let (_, identity) = save.saved().expect("an identity");
-  assert_eq!(identity.tunnel_engine(), EngineSetting::Native);
-  assert!(identity.has_proxy());
 }
 
 #[gpui_kit::test]

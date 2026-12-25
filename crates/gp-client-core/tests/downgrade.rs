@@ -1,12 +1,12 @@
 //! Design 6.4 and 7.3 (G9): a downgraded 1.6.1 decodes the vault and the config 2.0 writes, with every
-//! 2.0 field set, and sees every 1.6.1 field unchanged.
+//! 2.0 field set, and sees every 1.6.1 field unchanged. A downgraded 2.1.0 finds the engines it stored.
 
 #[path = "compat/fixtures.rs"]
 mod fixtures;
 #[path = "compat/v161.rs"]
 mod v161;
 
-use fixtures::{copy, key_of};
+use fixtures::{copy, key_of, plaintext};
 use gp_client_core::config::{ConfigStore, SsoGraphics};
 use gp_client_core::identity::{LastCert, StoredGateway, StoredSignIn};
 use gp_client_core::protocol::Secret;
@@ -42,7 +42,6 @@ fn a_downgraded_1_6_1_reads_the_vault_2_0_writes() {
         address: "gw1.example.com".into(),
       });
       i.gateway_ip = "ipv6".into();
-      i.tunnel_engine = "native".into();
       i.rekey_policy = "minutes".into();
       i.rekey_minutes = 90;
       i.proxy = Secret::new("http://proxy.example.com:3128");
@@ -81,6 +80,49 @@ fn a_downgraded_1_6_1_reads_the_vault_2_0_writes() {
   for (old, written) in old.iter().zip(written.as_array().unwrap()) {
     assert_1_6_1_fields_equal(old, written, 30);
   }
+}
+
+/// 2.1.0 let an identity choose the engine. Only native is still asked for, with a proxy or without one.
+#[test]
+fn of_the_engines_2_1_0_stored_only_native_is_asked_for_and_all_survive_a_save() {
+  const PROXY: &str = "http://proxy.example.com:3128";
+  let engines = [
+    ("openconnect", Value::Null),
+    ("native", json!("native")),
+    ("later", Value::Null),
+  ];
+  let engine = |index: usize| &engines[index % engines.len()];
+  let has_proxy = |index: usize| index % 2 == 1;
+  let dir = tempfile::tempdir().unwrap();
+  let path = copy("identities.enc", dir.path());
+  let key = key_of(&path);
+  let mut stored = plaintext(&path, &key);
+  for (index, identity) in stored.as_array_mut().unwrap().iter_mut().enumerate() {
+    identity["tunnel_engine"] = json!(engine(index).0);
+    if has_proxy(index) {
+      identity["proxy"] = json!(PROXY);
+    }
+  }
+  let salt = format::salt_of(&std::fs::read(&path).unwrap()).unwrap();
+  let text = serde_json::to_vec(&stored).unwrap();
+  std::fs::write(&path, format::seal(&key, &salt, &text)).unwrap();
+
+  let mut vault = Vault::load(path.clone());
+  vault.unlock_with_key(key.clone()).unwrap();
+  let identities = vault.identities().unwrap().to_vec();
+  assert!(identities.len() >= 2 * engines.len());
+  for (index, identity) in identities.iter().enumerate() {
+    let proxy = identity.proxy_options().unwrap().map(|proxy| proxy.url);
+    assert_eq!(proxy.as_deref(), has_proxy(index).then_some(PROXY));
+    let tunnel = serde_json::to_value(identity.tunnel_options()).unwrap();
+    assert_eq!(tunnel["engine"], engine(index).1, "{}", identity.name);
+
+    let mut changed = identity.clone();
+    changed.mtu = 1300;
+    vault.save_identity(Some(&identity.name), changed).unwrap();
+    stored[index]["mtu"] = json!(1300);
+  }
+  assert_eq!(plaintext(&path, &key), stored);
 }
 
 #[test]

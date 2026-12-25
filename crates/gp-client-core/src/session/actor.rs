@@ -225,7 +225,6 @@ struct Actor {
   gate: Option<BackendGate>,
   seq: u64,
   identity_name: Option<String>,
-  has_proxy: bool,
   ended: Option<DisconnectReason>,
   proxy_refused: Option<ProxyRefusal>,
   attempt: Option<Attempt>,
@@ -437,7 +436,6 @@ pub(super) async fn run(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<
     gate: None,
     seq: 0,
     identity_name: None,
-    has_proxy: false,
     ended: None,
     proxy_refused: None,
     attempt: None,
@@ -622,7 +620,6 @@ impl Actor {
     let snapshot = ConnSnapshot {
       seq: self.seq,
       identity: self.identity_name.clone(),
-      has_proxy: self.has_proxy,
       phase,
       step,
       challenge,
@@ -668,7 +665,6 @@ impl Actor {
     let identity = self.core.identity(&name).await;
     self.seq += 1;
     self.identity_name = Some(name);
-    self.has_proxy = identity.as_ref().is_ok_and(Identity::has_proxy);
     self.ended = None;
     self.proxy_refused = None;
     let refused = match (&self.backend, self.gate, identity) {
@@ -1090,7 +1086,6 @@ impl Actor {
       adopted.owner = owner.to_owned();
       self.attempt = Some(adopted);
       self.identity_name = None;
-      self.has_proxy = false;
       self.ended = None;
       self.proxy_refused = None;
     }
@@ -1582,13 +1577,6 @@ async fn editor_probe(backend: &Backend, draft: Identity) -> ProbeOutcome {
     Ok(target) => target,
     Err(error) => return ProbeOutcome::ProxyRefused(ProxyRefusal::Stored(error)),
   };
-  if draft.engine_refuses_proxy() {
-    match backend.takes_proxy().await {
-      Ok(backend) if backend.takes_engine => return ProbeOutcome::ProxyRefused(ProxyRefusal::Engine),
-      Ok(_) => {}
-      Err(error) => return probe_refused(error),
-    }
-  }
   target.client_certificate = match draft.auth_method() {
     AuthMethod::SmartCard => draft.cert_uri().map(|uri| ClientCertificate::Pkcs11 {
       uri,

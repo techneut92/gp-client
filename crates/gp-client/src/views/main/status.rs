@@ -3,8 +3,8 @@
 
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::protocol::{
-  ConnectedInfo, DisconnectReason, Extension, FailureKind, SkipReason, SkippedGateway, TunnelAddress,
-  TunnelConfiguration, TunnelEngine, TunnelStatistics, TunnelTransport,
+  ConnectedInfo, DisconnectReason, Extension, Failure, FailureKind, SkipReason, SkippedGateway, TunnelAddress,
+  TunnelConfiguration, TunnelStatistics, TunnelTransport,
 };
 use gp_client_core::session::snapshot::{AppSnapshot, ConnSnapshot, IdentitySummary, Phase};
 use gp_client_core::system::RestartKind;
@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use super::{DASH, IconLink, MainView, elapsed, expires_soon, or_dash};
-use crate::store::{self, MainRoute, SettingsTab, UiState};
+use crate::store::{self, MainRoute, SettingsTab};
 use crate::theme::gradient;
 use crate::theme::tokens::*;
 use crate::views::unix_now_ms;
@@ -201,10 +201,10 @@ impl MainView {
       });
       store::core(cx).set_details_open(true);
     });
-    let mut card: Vec<AnyElement> = [self.skipped_notice(info, cx), self.advice_notice(info, cx)]
-      .into_iter()
-      .flatten()
+    let mut card: Vec<AnyElement> = self
+      .skipped_notice(info, cx)
       .map(IntoElement::into_any_element)
+      .into_iter()
       .collect();
     card.extend([
       tiles.into_any_element(),
@@ -223,50 +223,29 @@ impl MainView {
     card
   }
 
-  /// The gateways automatic mode skipped because the native engine cannot serve them, until the user
+  /// The gateways automatic mode skipped because the engine cannot serve them, until the user
   /// closes it for this connection. The details give the reasons.
   fn skipped_notice(&self, info: Option<&ConnectedInfo>, cx: &mut Context<Self>) -> Option<Div> {
     if self.store.read(cx).ui.skipped_closed {
       return None;
     }
-    let text = i18n::main_engine_skipped(unsupported_names(info?)?);
-    let close = |ui: &mut UiState| ui.skipped_closed = true;
-    Some(self.notice(["engine-skipped", "engine-skipped-close"], text, close, cx))
-  }
-
-  /// The engine of this connection is going to be removed, until the user closes it for this connection.
-  /// Whether there is such advice is up to the backend.
-  fn advice_notice(&self, info: Option<&ConnectedInfo>, cx: &mut Context<Self>) -> Option<Div> {
-    if self.store.read(cx).ui.advice_closed || info?.advised_engine != Some(TunnelEngine::Native) {
-      return None;
-    }
-    let text = i18n::main_engine_deprecated();
-    let close = |ui: &mut UiState| ui.advice_closed = true;
-    Some(self.notice(["engine-advice", "engine-advice-close"], text, close, cx))
-  }
-
-  /// A notice beside the connection, with the ids of its box and its close button.
-  fn notice(
-    &self,
-    [id, close_id]: [&'static str; 2],
-    text: impl Into<SharedString>,
-    close: fn(&mut UiState),
-    cx: &mut Context<Self>,
-  ) -> Div {
-    let close = self.act(cx, move |this, _, cx| {
+    let names = unsupported_names(info?)?;
+    let close = self.act(cx, |this, _, cx| {
       this.store.update(cx, |store, cx| {
-        close(&mut store.ui);
+        store.ui.skipped_closed = true;
         cx.notify();
       });
     });
-    strip()
-      .debug_selector(move || id.into())
-      .mb(px(12.))
-      .child(div().flex_1().min_w_0().child(text.into()))
-      .child(
-        WindowButton::new(close_id, Icon::Close, 11., 2.2, i18n::common_close())
-          .on_click(move |window, cx| close(window, cx)),
-      )
+    Some(
+      strip()
+        .debug_selector(|| "engine-skipped".into())
+        .mb(px(12.))
+        .child(div().flex_1().min_w_0().child(i18n::main_engine_skipped(names)))
+        .child(
+          WindowButton::new("engine-skipped-close", Icon::Close, 11., 2.2, i18n::common_close())
+            .on_click(move |window, cx| close(window, cx)),
+        ),
+    )
   }
 
   /// "Session expires": the time left, and Extend while the portal allows it (1.18, Q4).
@@ -408,8 +387,8 @@ impl MainView {
       .children(action)
   }
 
-  /// The log line: the step while connecting, the failure's detail unless the hero already gives its
-  /// reason, the gateway's message when it ended the session, the card-removed notice (1.18, Q5).
+  /// The log line: the step while connecting, the failure's detail without what the hero says already, the
+  /// gateway's message when it ended the session, the card-removed notice (1.18, Q5).
   pub(super) fn footer_log(&self, conn: &ConnSnapshot) -> (SharedString, bool) {
     if self.local.no_identity {
       return (i18n::main_add_identity_first().into(), true);
@@ -417,20 +396,8 @@ impl MainView {
     match (conn.kind(), &conn.ended) {
       (3, _) if conn.proxy_refused.is_some() => (SharedString::default(), false),
       (1, _) => (conn.step.as_ref().map(i18n::progress).unwrap_or_default(), false),
-      (
-        3,
-        Some(
-          DisconnectReason::Failed { failure }
-          | DisconnectReason::Dropped {
-            failure: Some(failure), ..
-          },
-        ),
-      ) if i18n::unsupported(failure, conn.has_proxy).is_some() => (SharedString::default(), false),
-      (3, Some(DisconnectReason::Failed { failure })) => (failure.detail.clone().into(), true),
-      (3, Some(DisconnectReason::Dropped { failure, .. })) => (
-        failure.as_ref().map(|f| f.detail.clone()).unwrap_or_default().into(),
-        true,
-      ),
+      (3, Some(DisconnectReason::Failed { failure })) => (detail(failure), true),
+      (3, Some(DisconnectReason::Dropped { failure, .. })) => (failure.as_ref().map(detail).unwrap_or_default(), true),
       (0, Some(DisconnectReason::SessionEnded { message })) => (
         message.as_deref().map(str::trim).unwrap_or_default().to_owned().into(),
         false,
@@ -454,6 +421,17 @@ impl MainView {
       None => self.local.no_identity = true,
     }
     cx.notify();
+  }
+}
+
+/// The detail of a failure. For a gateway the engine cannot serve, only what comes after the reason: the hero
+/// gives that one.
+fn detail(failure: &Failure) -> SharedString {
+  let reason = failure.unsupported.as_deref().filter(|reason| !reason.is_empty());
+  let after = reason.and_then(|reason| failure.detail.split_once(reason));
+  match after.map(|(_, after)| after.trim_start_matches(['.', ' '])) {
+    Some(advice) if !advice.is_empty() => advice.to_owned().into(),
+    _ => failure.detail.clone().into(),
   }
 }
 
@@ -487,7 +465,7 @@ fn hero(conn: &ConnSnapshot, app: &AppSnapshot, compact: bool) -> Hero {
     (4, _, _) => (i18n::status_reconnecting().into(), None),
     (3, _, Some(DisconnectReason::Dropped { retries, failure })) => (
       i18n::main_status_dropped().into(),
-      i18n::dropped_sub(*retries, failure.as_ref(), conn.has_proxy),
+      i18n::dropped_sub(*retries, failure.as_ref()),
     ),
     (3, _, _) if restart_helps(conn, app) => (
       i18n::main_status_failed().into(),
@@ -497,10 +475,9 @@ fn hero(conn: &ConnSnapshot, app: &AppSnapshot, compact: bool) -> Hero {
       i18n::main_status_failed().into(),
       Some(i18n::proxy_refused(refusal).into()),
     ),
-    (3, _, Some(DisconnectReason::Failed { failure })) => (
-      i18n::main_status_failed().into(),
-      Some(i18n::failed(failure, conn.has_proxy)),
-    ),
+    (3, _, Some(DisconnectReason::Failed { failure })) => {
+      (i18n::main_status_failed().into(), Some(i18n::failed(failure)))
+    }
     (_, _, Some(DisconnectReason::SessionEnded { .. })) => (
       i18n::main_status_session_ended().into(),
       Some(i18n::main_sub_session_ended().into()),
@@ -517,7 +494,7 @@ fn hero(conn: &ConnSnapshot, app: &AppSnapshot, compact: bool) -> Hero {
   }
 }
 
-/// The accent-tinted box of the update banner and of a notice beside the connection.
+/// The accent-tinted box of a notice: the update banner and the skipped gateways.
 fn strip() -> Div {
   div()
     .flex()
@@ -726,12 +703,12 @@ fn skipped_name(skipped: &SkippedGateway) -> String {
   }
 }
 
-/// Why the native engine cannot serve the skipped gateway; `None` when it was skipped for another reason.
+/// Why the engine cannot serve the skipped gateway; `None` when it was skipped for another reason.
 fn unsupported(skipped: &SkippedGateway) -> Option<String> {
   skipped.unsupported.as_deref().and_then(i18n::reason)
 }
 
-/// The skipped gateways the native engine cannot serve, as the notice names them.
+/// The skipped gateways the engine cannot serve, as the notice names them.
 fn unsupported_names(info: &ConnectedInfo) -> Option<String> {
   let names: Vec<String> = info
     .skipped
@@ -742,7 +719,7 @@ fn unsupported_names(info: &ConnectedInfo) -> Option<String> {
   i18n::reason(&names.join(", "))
 }
 
-/// Why the gateway was skipped: the backend's reason when the native engine cannot serve it.
+/// Why the gateway was skipped: the backend's reason when the engine cannot serve it.
 fn skipped_reason(skipped: &SkippedGateway) -> SharedString {
   if let Some(reason) = unsupported(skipped) {
     return reason.into();
@@ -789,11 +766,6 @@ fn details_sections(info: &ConnectedInfo, statistics: Option<&TunnelStatistics>)
     DetailRow::new(i18n::main_details_mtu(), tunnel.mtu.to_string()),
     DetailRow::new(i18n::main_details_transport(), transport),
   ]);
-  tunnel_rows.extend(
-    info
-      .engine
-      .map(|engine| DetailRow::new(i18n::settings_engine(), i18n::engine(engine))),
-  );
   let fresh = statistics.filter(|s| s.age_ms <= STATISTICS_MAX_AGE_MS);
   let traffic = |count: fn(&TunnelStatistics) -> u64| fresh.map_or_else(|| DASH.to_owned(), |s| bytes(count(s)));
   let mut sections = vec![
@@ -890,22 +862,15 @@ mod tests {
   }
 
   #[test]
-  fn the_details_name_the_engine_and_why_a_gateway_was_skipped() {
+  fn the_details_say_why_a_gateway_was_skipped() {
     let failed = SkipReason::TunnelFailed;
-    let mut info = connected(vec![
+    let info = connected(vec![
       skipped("US-East", failed, Some("no common\nTLS version")),
       skipped("", failed, None),
       skipped("AP-South", failed, Some(" ")),
     ]);
     for locale in i18n::Locale::ALL {
       i18n::with_locale(locale, || {
-        let engine = i18n::settings_engine();
-        info.engine = None;
-        assert_eq!(value(&info, engine), None, "the backend does not say");
-        info.engine = Some(TunnelEngine::Native);
-        assert_eq!(value(&info, engine).as_deref(), Some("Native"));
-        info.engine = Some(TunnelEngine::Openconnect);
-        assert_eq!(value(&info, engine).as_deref(), Some("openconnect"));
         assert_eq!(value(&info, "US-East").as_deref(), Some("no common TLS version"));
         for other in ["gw2.example.com", "AP-South"] {
           assert_eq!(value(&info, other).as_deref(), Some(i18n::err_tunnel_failed()));
@@ -915,7 +880,7 @@ mod tests {
   }
 
   #[test]
-  fn the_notice_names_only_the_gateways_the_native_engine_cannot_serve() {
+  fn the_notice_names_only_the_gateways_the_engine_cannot_serve() {
     let reason = Some("no common TLS version");
     let others = [
       skipped("AP-South", SkipReason::Unreachable, None),
@@ -929,15 +894,15 @@ mod tests {
     for (locale, text) in [
       (
         i18n::Locale::En,
-        "Skipped: the native tunnel engine cannot serve US-East, gw2.example.com.",
+        "Skipped: the tunnel engine cannot serve US-East, gw2.example.com.",
       ),
       (
         i18n::Locale::Nl,
-        "Overgeslagen: de native tunnelengine kan US-East, gw2.example.com niet bedienen.",
+        "Overgeslagen: de tunnelengine kan US-East, gw2.example.com niet bedienen.",
       ),
       (
         i18n::Locale::Fy,
-        "Oerslein: de native tunnelengine kin US-East, gw2.example.com net betsjinje.",
+        "Oerslein: de tunnelengine kin US-East, gw2.example.com net betsjinje.",
       ),
     ] {
       let shown = i18n::with_locale(locale, || i18n::main_engine_skipped(&names));

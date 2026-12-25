@@ -1,11 +1,12 @@
-// ConnectAuth carries tunnel.engine and tunnel.rekey. The backend offers the option, names the engine that
-// runs, advises the native one while openconnect runs, and says why the native engine cannot serve a
-// gateway: a skipped one, then the only one.
+// ConnectAuth carries tunnel.rekey and leaves tunnel.engine to the backend. The backend names the engine that
+// runs: native, then openconnect with the advice to choose native, as 1.8 does when its own settings file asks
+// for openconnect. It says why the engine cannot serve a gateway: a skipped one, then the only one, where the
+// detail of the failure also says what to do about it.
 {"property":"Version","value":"1.8.0 (mock)"}
 {"property":"Features","value":["tunnelEngine"]}
 {"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com"}}}}
 {"reply":{"ok":{"kind":"prompt","prompt":{"kind":"password","usernameLabel":"Username","passwordLabel":"Password"}}}}
-{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"},"tunnel":{"engine":"native","rekey":{"seconds":5400}}}}}
+{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"},"tunnel":{"engine":null,"rekey":{"seconds":5400}}}}}
 {"reply":{"ok":1}}
 {"emit":{"attempt":1,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
 {"emit":{"attempt":1,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"gateways":[{"name":"EU-West","address":"gw1.example.com"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[],"signIn":"interactive","engine":"native"}}},"afterMs":50}
@@ -14,7 +15,7 @@
 {"emit":{"attempt":1,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}
 {"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com"}}}}
 {"reply":{"ok":{"kind":"prompt","prompt":{"kind":"password","usernameLabel":"Username","passwordLabel":"Password"}}}}
-{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"},"tunnel":{"engine":"openconnect","rekey":"gateway"}}}}
+{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"},"tunnel":{"engine":null,"rekey":"gateway"}}}}
 {"reply":{"ok":2}}
 {"emit":{"attempt":2,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
 {"emit":{"attempt":2,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"gateways":[{"name":"EU-West","address":"gw1.example.com"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[],"signIn":"interactive","engine":"openconnect","advisedEngine":"native"}}},"afterMs":50}
@@ -35,4 +36,4 @@
 {"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"},"tunnel":{"engine":null,"rekey":"lifetime"}}}}
 {"reply":{"ok":4}}
 {"emit":{"attempt":4,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
-{"emit":{"attempt":4,"state":{"kind":"disconnected","reason":{"kind":"failed","failure":{"kind":{"code":"tunnelFailed"},"detail":"The native tunnel engine cannot serve this gateway: no common TLS version. To connect, choose the openconnect engine (engine = openconnect in /etc/gpservice/tunnel.conf)","server":"gw1.example.com","unsupported":"no common TLS version"}}}},"afterMs":50}
+{"emit":{"attempt":4,"state":{"kind":"disconnected","reason":{"kind":"failed","failure":{"kind":{"code":"tunnelFailed"},"detail":"The native tunnel engine cannot serve this gateway: no common TLS version. To connect, choose the openconnect engine in the app. If the app makes no choice, set engine = openconnect in /etc/gpservice/tunnel.conf, with this gateway in its gateways line if there is one","server":"gw1.example.com","unsupported":"no common TLS version"}}}},"afterMs":50}

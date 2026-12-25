@@ -141,10 +141,8 @@ impl JobCtx {
   async fn prepared(&mut self, mut identity: Identity, use_saved: bool) -> Result<JobEnd, Stopped> {
     let mut target = target(&identity).map_err(|e| Stopped::ProxyRefused(ProxyRefusal::Stored(e)))?;
     if target.proxy.is_some() {
-      let backend = self.call(self.backend.takes_proxy()).await?;
-      if backend.takes_engine && identity.engine_refuses_proxy() {
-        return Err(Stopped::ProxyRefused(ProxyRefusal::Engine));
-      }
+      // A backend without the feature ends the attempt here, before anything is asked for.
+      self.call(self.backend.takes_proxy()).await?;
     }
     target.client_certificate = self.client_certificate(&identity).await?;
     if use_saved

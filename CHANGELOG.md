@@ -10,6 +10,36 @@ Client, where the GUI and the `gpservice` backend were released in lockstep. Fro
 versions **independently** of the backend (which the GUI updates from
 [GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)).
 
+## [Unreleased]
+
+### Removed
+- **The choice of a tunnel engine.** Which engine runs is up to the backend. An
+  identity that had chosen openconnect now uses the backend's own engine, also
+  with a proxy, which 2.1.0 refused. That includes a 1.8 backend, where only
+  its own settings file, `/etc/gpservice/tunnel.conf`, can still ask for
+  openconnect (`engine = openconnect` or `native = off`). An identity that had
+  chosen Native keeps it, also when that file has `engine = openconnect`. The
+  Rekey menu stays, and a policy that an identity had beside openconnect now
+  counts. The stored choice is kept, so 2.1.0 finds it again after a downgrade
+  ([#51](https://github.com/techneut92/gp-client/issues/51)).
+- **The engine in the main window.** The connection details no longer name the
+  engine, and the notice that advised another one is gone. The diagnostics
+  still name the engine that runs
+  ([#51](https://github.com/techneut92/gp-client/issues/51)).
+
+### Changed
+- **One message for a gateway that the tunnel engine cannot serve.** It gives
+  the reason and no longer advises the openconnect engine. The line above the
+  button now shows what the backend advises to do next
+  ([#51](https://github.com/techneut92/gp-client/issues/51)).
+- **The example in the VPNC script field** is the path of the script that comes
+  with the backend, `/usr/libexec/gpclient/vpnc-script`
+  ([#51](https://github.com/techneut92/gp-client/issues/51)).
+
+### Fixed
+- **The pulse around the dot of the connection state is round.** It was a
+  square with round corners.
+
 ## [2.1.0] - 2026-12-24
 
 The choice of a tunnel engine, the rekey policy and the proxy need backend

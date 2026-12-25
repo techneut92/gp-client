@@ -156,10 +156,7 @@ fn tunnel_options(identity: &IdentitySummary) -> String {
     Some(TunnelRekey::Off) => "off".into(),
     Some(TunnelRekey::Seconds(seconds)) => format!("every {seconds} s"),
   };
-  format!(
-    "engine {}, rekey {rekey}",
-    identity.tunnel_engine.map_or("default", engine)
-  )
+  format!("rekey {rekey}")
 }
 
 fn engine(engine: TunnelEngine) -> &'static str {
@@ -173,7 +170,6 @@ fn engine(engine: TunnelEngine) -> &'static str {
 fn last_failure(conn: &ConnSnapshot) -> Option<String> {
   match conn.proxy_refused {
     Some(ProxyRefusal::Backend) => return Some("proxy not supported by the backend".into()),
-    Some(ProxyRefusal::Engine) => return Some("proxy not supported by openconnect".into()),
     Some(ProxyRefusal::Stored(_)) => return Some("proxy not valid".into()),
     None => {}
   }
@@ -334,7 +330,6 @@ mod tests {
       cert_file_name: None,
       smart_card: None,
       vpnc_script_rejected: false,
-      tunnel_engine: None,
       tunnel_rekey: None,
       proxy: Ok(None),
     });
@@ -399,7 +394,7 @@ mod tests {
          Session: wayland, COSMIC\n\
          Backend: 1.7.0 (abcdef123), protocol 5-6, gate ok\n\
          State: connected, transport esp, retries 0\n\
-         Tunnel options: engine default, rekey default\n\
+         Tunnel options: rekey default\n\
          Proxy: none\n\
          Last failure: tlsHandshake at vpn.example.com\n\
          SSO graphics: default; helper last exit: 0\n\
@@ -412,11 +407,21 @@ mod tests {
   }
 
   #[test]
-  fn the_engine_the_rekey_policy_and_the_features_are_named() {
+  fn the_engine_that_runs_the_rekey_policy_and_the_features_are_named() {
     let (mut app, mut conn) = (app(), conn());
-    let mut info = connected();
-    info.engine = Some(TunnelEngine::Native);
-    conn.connected = Some(Arc::new(info));
+    let running = |engine| {
+      Some(Arc::new(ConnectedInfo {
+        engine: Some(engine),
+        ..connected()
+      }))
+    };
+    conn.connected = running(TunnelEngine::Openconnect);
+    let other = report(&app, &conn);
+    assert!(
+      other.contains("\nState: connected, engine openconnect, transport esp, retries 0\n"),
+      "{other}"
+    );
+    conn.connected = running(TunnelEngine::Native);
     conn.ended = Some(DisconnectReason::Failed {
       failure: Failure {
         unsupported: Some("S3cr3t-PIN-4711".into()),
@@ -437,25 +442,16 @@ mod tests {
       first.contains("\nLast failure: tunnelFailed at gw.example.com\n"),
       "{first}"
     );
-    for (engine, rekey, expected) in [
-      (
-        Some(TunnelEngine::Native),
-        Some(TunnelRekey::Seconds(5400)),
-        "native, rekey every 5400 s",
-      ),
-      (
-        Some(TunnelEngine::Openconnect),
-        Some(TunnelRekey::Gateway),
-        "openconnect, rekey gateway",
-      ),
-      (None, Some(TunnelRekey::Lifetime), "default, rekey lifetime"),
-      (None, Some(TunnelRekey::Off), "default, rekey off"),
+    for (rekey, expected) in [
+      (TunnelRekey::Seconds(5400), "every 5400 s"),
+      (TunnelRekey::Gateway, "gateway"),
+      (TunnelRekey::Lifetime, "lifetime"),
+      (TunnelRekey::Off, "off"),
     ] {
-      app.identities[0].tunnel_engine = engine;
-      app.identities[0].tunnel_rekey = rekey;
+      app.identities[0].tunnel_rekey = Some(rekey);
       let report = report(&app, &conn);
       assert!(
-        report.contains(&format!("\nTunnel options: engine {expected}\n")),
+        report.contains(&format!("\nTunnel options: rekey {expected}\n")),
         "{report}"
       );
       for canary in CANARIES {
@@ -486,7 +482,6 @@ mod tests {
       for (refused, failure) in [
         (None, "tlsHandshake at vpn.example.com"),
         (Some(ProxyRefusal::Backend), "proxy not supported by the backend"),
-        (Some(ProxyRefusal::Engine), "proxy not supported by openconnect"),
         (
           Some(ProxyRefusal::Stored(ProxyError::LoginInAddress)),
           "proxy not valid",

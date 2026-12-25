@@ -4,9 +4,8 @@
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  Animation, AnimationExt as _, AnyElement, App, BoxShadow, Div, ElementId, InteractiveElement, IntoElement,
-  MouseButton, ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, div, point,
-  px,
+  Animation, AnimationExt as _, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
+  ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use super::icons::{self, Art, Icon};
@@ -139,37 +138,46 @@ impl StatusPill {
   }
 }
 
-/// The `dotPulse` shadow at phase `t`: a ring growing to 5 px while it fades, gone after 70 %.
-pub fn dot_pulse(color: Rgba, t: f32) -> Vec<BoxShadow> {
-  match motion::pulse(t, motion::ease()) {
-    Some((p, alpha)) => vec![BoxShadow {
-      color: Rgba {
-        a: color.a * alpha,
-        ..color
-      }
-      .into(),
-      offset: point(px(0.), px(0.)),
-      blur_radius: px(0.),
-      spread_radius: px(5. * p),
-      inset: false,
-    }],
-    None => Vec::new(),
-  }
+/// The dot of the pill, in pixels, and how far its pulse grows beyond it.
+const DOT: f32 = 8.;
+const PULSE: f32 = 5.;
+
+/// `dotPulse` at phase `t`: a disc behind the dot that grows while it fades, gone after 70 %. It is an
+/// element, since the shadow of an element keeps the corner radius of that element: grown by its spread,
+/// the shadow of a dot is a square with round corners.
+fn dot_pulse(disc: Div, color: Rgba, t: f32) -> Div {
+  let Some((p, alpha)) = motion::pulse(t, motion::ease()) else {
+    return disc;
+  };
+  let grown = px(-PULSE * p);
+  disc
+    .top(grown)
+    .left(grown)
+    .right(grown)
+    .bottom(grown)
+    .rounded(px(DOT / 2. + PULSE * p))
+    .bg(Rgba {
+      a: color.a * alpha,
+      ..color
+    })
 }
 
 impl RenderOnce for StatusPill {
   fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
     let color = self.color;
-    let dot = div().flex_none().size(px(8.)).rounded_full().bg(color);
-    let dot = if self.live && motion::looping(cx) {
-      dot
-        .with_animation("pill-dot", Animation::new(motion::T_PULSE).repeat(), move |dot, t| {
-          dot.shadow(dot_pulse(color, t))
+    let pulse = (self.live && motion::looping(cx)).then(|| {
+      div()
+        .absolute()
+        .with_animation("pill-dot", Animation::new(motion::T_PULSE).repeat(), move |disc, t| {
+          dot_pulse(disc, color, t)
         })
-        .into_any_element()
-    } else {
-      dot.into_any_element()
-    };
+    });
+    let dot = div()
+      .relative()
+      .flex_none()
+      .size(px(DOT))
+      .children(pulse)
+      .child(div().size_full().rounded_full().bg(color));
     div()
       .flex()
       .items_center()

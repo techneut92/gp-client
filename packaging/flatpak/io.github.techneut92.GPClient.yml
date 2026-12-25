@@ -1,5 +1,5 @@
 # GP Client and its sign-in helper, built from one Cargo workspace. The privileged backend (gpservice:
-# openconnect and the tun device) cannot run in a sandbox; it is a host package, reached over the system
+# the tunnel and its tun device) cannot run in a sandbox; it is a host package, reached over the system
 # bus, and the app's backend screen installs it.
 #
 # This file is the Flathub manifest: the source is the release tag, and cargo-sources.json (generated

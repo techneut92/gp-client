@@ -130,6 +130,7 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-new-connection"
 window = "editor"
 ui = "editor-new-connection"
+pending_review = true
 
 [[case.clip]]
 rect = [160, 52, 538, 623]
@@ -181,6 +182,7 @@ window = "editor"
 ui = "editor-new-connection"
 stage = ["open:editor-os"]
 phase_ms = 300
+pending_review = true
 
 [[case.clip]]
 rect = [160, 52, 538, 623]
@@ -327,6 +329,7 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-connection"
 window = "editor"
 ui = "editor-connection"
+pending_review = true
 
 [[case.clip]]
 rect = [160, 52, 538, 623]
@@ -378,13 +381,14 @@ phase_ms = 1000
 rect = [160, 52, 538, 623]
 reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 
-# The tunnel engine and the rekey policy, which show only for a backend that lists tunnelEngine.
+# The rekey policy, which shows only for a backend that lists tunnelEngine.
 
 [[case]]
 name = "editor-engine"
 window = "editor"
 app = "tunnel-engine"
 ui = "editor-engine"
+pending_review = true
 
 [[case.clip]]
 rect = [160, 52, 538, 623]
@@ -395,16 +399,7 @@ name = "editor-engine-minutes"
 window = "editor"
 app = "tunnel-engine"
 ui = "editor-engine-minutes"
-
-[[case.clip]]
-rect = [160, 52, 538, 623]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
-
-[[case]]
-name = "editor-engine-openconnect"
-window = "editor"
-app = "tunnel-engine"
-ui = "editor-engine-openconnect"
+pending_review = true
 
 [[case.clip]]
 rect = [160, 52, 538, 623]
@@ -415,6 +410,7 @@ name = "editor-engine-invalid"
 window = "editor"
 app = "tunnel-engine"
 ui = "editor-engine-invalid"
+pending_review = true
 
 [[case.clip]]
 rect = [160, 52, 538, 623]
@@ -427,6 +423,7 @@ name = "editor-proxy"
 window = "editor"
 app = "proxy"
 ui = "editor-proxy"
+pending_review = true
 
 [[case.clip]]
 rect = [160, 52, 538, 623]
@@ -437,6 +434,7 @@ name = "editor-proxy-login"
 window = "editor"
 app = "proxy"
 ui = "editor-proxy-login"
+pending_review = true
 
 [[case.clip]]
 rect = [160, 52, 538, 623]
@@ -447,16 +445,7 @@ name = "editor-proxy-refused"
 window = "editor"
 app = "proxy"
 ui = "editor-proxy-refused"
-
-[[case.clip]]
-rect = [160, 52, 538, 623]
-reason = "the pane scrolls: its top and bottom cut text, its sides do not"
-
-[[case]]
-name = "editor-proxy-openconnect"
-window = "editor"
-app = "proxy"
-ui = "editor-proxy-openconnect"
+pending_review = true
 
 [[case.clip]]
 rect = [160, 52, 538, 623]

@@ -382,8 +382,7 @@ mod fixtures {
   use gp_client_core::identity::AuthMethod;
   use gp_client_core::protocol::{
     ConnectedInfo, DisconnectReason, Extension, Failure, FailureKind, Gateway, SessionInfo, SessionWarning, SignInUse,
-    SkipReason, SkippedGateway, TunnelAddress, TunnelConfiguration, TunnelEngine, TunnelStatistics, TunnelTransport,
-    features,
+    SkipReason, SkippedGateway, TunnelAddress, TunnelConfiguration, TunnelStatistics, TunnelTransport, features,
   };
   use gp_client_core::session::ProxyRefusal;
   use gp_client_core::session::snapshot::{
@@ -420,7 +419,6 @@ mod fixtures {
       cert_file_name: None,
       smart_card: None,
       vpnc_script_rejected: false,
-      tunnel_engine: None,
       tunnel_rekey: None,
       proxy: Ok(None),
     }
@@ -624,28 +622,24 @@ mod fixtures {
           unsupported: None,
         },
       }),
-      "unsupported" | "unsupported-proxy" => ConnSnapshot {
-        has_proxy: name == "unsupported-proxy",
-        ..ended(DisconnectReason::Failed {
-          failure: Failure {
-            kind: FailureKind::TunnelFailed,
-            detail: "The native tunnel engine cannot serve this gateway: client key: no signature scheme the gateway \
-                     accepts. To connect, choose the openconnect engine (engine = openconnect in \
-                     /etc/gpservice/tunnel.conf)"
-              .into(),
-            server: Some("gw1.example.com".into()),
-            unsupported: Some("client key: no signature scheme the gateway accepts".into()),
-          },
-        })
-      },
-      "proxy-backend" | "proxy-engine" | "proxy-stored" => {
+      "unsupported" => ended(DisconnectReason::Failed {
+        failure: Failure {
+          kind: FailureKind::TunnelFailed,
+          // As backend 1.9 words it, with what to do about it.
+          detail: "The tunnel engine cannot serve this gateway: client key: no signature scheme the gateway accepts. \
+                   Report it at https://github.com/techneut92/GlobalProtect-Service/issues, without the name of your \
+                   gateway"
+            .into(),
+          server: Some("gw1.example.com".into()),
+          unsupported: Some("client key: no signature scheme the gateway accepts".into()),
+        },
+      }),
+      "proxy-backend" | "proxy-stored" => {
         let refusal = match name {
           "proxy-backend" => ProxyRefusal::Backend,
-          "proxy-engine" => ProxyRefusal::Engine,
           _ => ProxyRefusal::Stored(ProxyError::Address),
         };
         ConnSnapshot {
-          has_proxy: true,
           proxy_refused: Some(refusal),
           ..ended(DisconnectReason::Failed {
             failure: Failure {
@@ -700,20 +694,9 @@ mod fixtures {
         }
         up(Phase::Connected, info)
       }
-      "engine-advice" => {
-        let mut info = connected_info();
-        info.engine = Some(TunnelEngine::Openconnect);
-        info.advised_engine = Some(TunnelEngine::Native);
-        up(Phase::Connected, info)
-      }
-      "engine" | "engine-both" => {
+      "engine" => {
         let mut info = connected_info();
         info.gateway = gateway("AP-South", "gw3.example.com");
-        info.engine = Some(TunnelEngine::Native);
-        if name == "engine-both" {
-          info.engine = Some(TunnelEngine::Openconnect);
-          info.advised_engine = Some(TunnelEngine::Native);
-        }
         info.skipped = vec![
           SkippedGateway {
             gateway: gateway("EU-West", "gw1.example.com"),

@@ -1,6 +1,6 @@
 //! What the editor draws: the header, the rail, the three tabs (ui-manager 18.2) and the footer.
 
-use gp_client_core::identity::{AuthMethod, EngineSetting, Identity, NumericField};
+use gp_client_core::identity::{AuthMethod, Identity, NumericField};
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -31,15 +31,15 @@ use crate::windows::{self, Surface};
 /// Where "Learn more" under the DNS domains leads (ui-manager 9.1).
 const SCOPED_DNS_DOC: &str = "https://github.com/techneut92/gp-client/blob/main/docs/scoped-dns.md#google-chrome-disable-the-built-in-async-dns-resolver";
 /// The VPNC script field's placeholder, a path rather than a message.
-const VPNC_SCRIPT_PLACEHOLDER: &str = "/usr/libexec/openconnect/vpnc-script";
+const VPNC_SCRIPT_PLACEHOLDER: &str = "/usr/libexec/gpclient/vpnc-script";
 const PROXY_PLACEHOLDER: &str = "http://host:port";
 
 /// One render's copy of the editor state.
 pub(super) struct Frame {
   draft: Identity,
   session: Session,
-  /// The backend takes an engine and a rekey policy.
-  engine: bool,
+  /// The backend takes a rekey policy.
+  rekey: bool,
   /// The backend takes a proxy, or the identity has one.
   proxy: bool,
   editing: bool,
@@ -48,7 +48,7 @@ pub(super) struct Frame {
 }
 
 impl Frame {
-  pub(super) fn of(editor: &EditorState, engine: bool, proxy: bool) -> Self {
+  pub(super) fn of(editor: &EditorState, rekey: bool, proxy: bool) -> Self {
     let draft = editor.draft.clone().unwrap_or_else(|| Identity {
       name: editor.identity.clone().unwrap_or_default(),
       ..form::blank(None)
@@ -57,7 +57,7 @@ impl Frame {
       proxy: proxy || editor.session.had_proxy || draft.has_proxy(),
       draft,
       session: editor.session.clone(),
-      engine,
+      rekey,
       editing: editor.identity.is_some(),
       unsaved: editor
         .pending
@@ -316,7 +316,7 @@ impl Editor {
   }
 
   pub(super) fn footer(&self, frame: &Frame, cx: &mut Context<Self>) -> impl IntoElement {
-    let invalid = form::invalid(&frame.draft, frame.session.scripts.as_deref(), frame.engine);
+    let invalid = form::invalid(&frame.draft, frame.session.scripts.as_deref(), frame.rekey);
     let (log, color): (Option<SharedString>, _) = if frame.unsaved {
       (Some(i18n::manager_unsaved_switch().into()), usage::FOOTER_LOG.text)
     } else {
@@ -597,50 +597,27 @@ impl Editor {
       .child(self.input(Text::Password, ""))
   }
 
-  /// The tunnel engine with, beside it, the rekey policy that only the native engine uses.
-  fn engine(&self, draft: &Identity) -> Div {
+  /// The rekey policy with, beside it, the minutes where it uses them.
+  fn rekey(&self, draft: &Identity) -> Div {
     let minutes = NumericField::RekeyMinutes;
-    let openconnect = draft.tunnel_engine() == EngineSetting::Openconnect;
-    let rekey = div()
+    let policy = div()
       .child(label(i18n::settings_rekey()))
-      .child(self.menu("editor-rekey", Pick::Rekey).disabled(openconnect))
-      .when(openconnect, |column| {
-        column.child(
-          line()
-            .debug_selector(|| "editor-rekey-native".into())
-            .child(i18n::settings_rekey_native()),
-        )
-      })
-      .when(draft.uses_rekey_minutes(), |column| {
-        column
-          .child(label(i18n::settings_lbl_rekey_minutes()).mt(px(14.)))
-          .child(self.input(Text::RekeyMinutes, ""))
-          .when(!minutes.accepts(draft.rekey_minutes), |column| {
-            column.child(error(form::numeric_rule(minutes)).debug_selector(|| "editor-rekey-error".into()))
-          })
+      .child(self.menu("editor-rekey", Pick::Rekey));
+    if !draft.uses_rekey_minutes() {
+      return policy;
+    }
+    let minutes = div()
+      .child(label(i18n::settings_lbl_rekey_minutes()))
+      .child(self.input(Text::RekeyMinutes, ""))
+      .when(!minutes.accepts(draft.rekey_minutes), |field| {
+        field.child(error(form::numeric_rule(minutes)).debug_selector(|| "editor-rekey-error".into()))
       });
-    grid(
-      12.,
-      vec![
-        div()
-          .child(label(i18n::settings_engine()))
-          .child(self.menu("editor-engine", Pick::Engine))
-          .when(openconnect, |column| {
-            column.child(
-              line()
-                .debug_selector(|| "editor-engine-deprecated".into())
-                .child(i18n::settings_engine_deprecated()),
-            )
-          }),
-        rekey,
-      ],
-    )
+    grid(12., vec![policy, minutes])
   }
 
   /// The proxy and, once it is filled in, its login. Each error shows under the value it is about.
-  fn proxy(&self, frame: &Frame) -> Div {
-    let draft = &frame.draft;
-    let errors = form::proxy_errors(draft, frame.engine);
+  fn proxy(&self, draft: &Identity) -> Div {
+    let errors = form::proxy_errors(draft);
     let line =
       |found: Option<&'static str>| found.map(|found| error(found).debug_selector(|| "editor-proxy-error".into()));
     let field = |text: Text, placeholder: &'static str, name: &'static str| {
@@ -720,8 +697,8 @@ impl Editor {
       .child(self.menu("editor-gateway-mode", Pick::GatewayMode))
       .child(label(i18n::settings_gateway_ip()).mt(px(14.)))
       .child(self.menu("editor-gateway-ip", Pick::GatewayIp))
-      .when(frame.engine, |tab| tab.child(self.engine(draft).mt(px(14.))))
-      .when(frame.proxy, |tab| tab.child(self.proxy(frame).mt(px(14.))))
+      .when(frame.rekey, |tab| tab.child(self.rekey(draft).mt(px(14.))))
+      .when(frame.proxy, |tab| tab.child(self.proxy(draft).mt(px(14.))))
       .child(
         grid(
           12.,
