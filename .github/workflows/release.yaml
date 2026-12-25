@@ -10,12 +10,14 @@ name: Release
 #   Arch             x86_64            packaging/arch/PKGBUILD in archlinux:base-devel
 #   Alpine           x86_64, aarch64   packaging/alpine/APKBUILD in alpine:3.25; allowed to fail, and
 #                                      shipped only when the musl build also passes the capture tests
+#   Windows          x86_64            packaging/windows/build.ps1, one installer for the app and the service;
+#                                      the service is the release that packaging/windows/service-tag.txt names
 #
-# An rc tag (vX.Y.Z-rc.N) puts the rc in every package version (scripts/check-version.sh --versions)
-# and in the Flatpak's metainfo, as a development release, and publishes a pre-release that is never
-# marked latest, with the [Unreleased] notes. The at_release checks (pending texts, i18n keys and
-# captures) gate a release tag only. After a release tag is published, the COPR job submits the same
-# version through copr.yaml.
+# An rc tag (vX.Y.Z-rc.N) puts the rc in every package version (scripts/check-version.sh --versions),
+# through GP_PRERELEASE in the programs, and in the Flatpak's metainfo, as a development release. It
+# publishes a pre-release that is never marked latest, with the [Unreleased] notes. The at_release checks
+# (pending texts, i18n keys and captures) gate a release tag only. After a release tag is published, the
+# COPR job submits the same version through copr.yaml.
 
 on:
   push:
@@ -57,6 +59,22 @@ jobs:
         run: |
           scripts/check-version.sh "$TAG"
           scripts/check-version.sh --versions "$TAG" | tee -a "$GITHUB_OUTPUT"
+
+      # Gates a release tag. A pull request, a manual run and an rc tag only get what it says in the job summary.
+      - name: The installer for Windows gets the newest release of the service
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-rc.') }}
+        run: |
+          status=0
+          said=$(gh api --paginate 'repos/techneut92/GlobalProtect-Service/releases?per_page=100' \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' |
+            scripts/check-service-tag.sh 2>&1) || status=$?
+          echo "$said"
+          printf '### The service for Windows\n\n%s\n' "$said" >>"$GITHUB_STEP_SUMMARY"
+          if [ "$GATE" = true ]; then
+            exit "$status"
+          fi
 
       - name: No 1.x, Node, pnpm or AppImage file remains
         run: |
@@ -141,6 +159,7 @@ jobs:
     env:
       DEB: ${{ needs.version.outputs.deb }}
       RPM: ${{ needs.version.outputs.rpm }}
+      GP_PRERELEASE: ${{ needs.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
 
@@ -361,6 +380,12 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: capture-alpine-${{ matrix.arch }}
+          path: target/capture
+
   flatpak:
     name: Flatpak (${{ matrix.arch }})
     needs: version
@@ -496,6 +521,137 @@ jobs:
             --sandbox-expose-path=$TMPDIR @env --env=XDG_RUNTIME_DIR=/run/user/$uid --env=GTK_A11Y=none $HELPER"
           cargo test -p gp-client-sso --test flows --locked -- --test-threads=1 flatpak::
 
+  windows:
+    name: Windows installer (x86_64)
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      # For OpenSSL in the service: the Perl for Windows, not the one of Git, and never without its assembly.
+      OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+      OPENSSL_RUST_USE_NASM: '1'
+    steps:
+      # The programs hold the paths they are built in, and build.ps1 refuses one that holds the folder of a user.
+      - name: Build outside the user folder and keep the line ends of the repository
+        run: |
+          git config --global core.autocrlf false
+          $drive = Split-Path -Qualifier $env:GITHUB_WORKSPACE
+          Add-Content $env:GITHUB_ENV "CARGO_HOME=$drive\cargo"
+          Add-Content $env:GITHUB_ENV "RUSTUP_HOME=$drive\rustup"
+          Add-Content $env:GITHUB_ENV "TEMP=$env:RUNNER_TEMP"
+          Add-Content $env:GITHUB_ENV "TMP=$env:RUNNER_TEMP"
+
+      - uses: actions/checkout@v7
+        with:
+          path: gp-client
+
+      # A release tag takes the release that the file names, or fails. Before the service has that one, any other
+      # run takes the commit or the rc tag of the line "until then <ref>".
+      - id: service
+        name: The service that goes into the installer
+        shell: bash
+        env:
+          GATE: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-rc.') }}
+        run: |
+          file=gp-client/packaging/windows/service-tag.txt
+          ref=refs/tags/$(head -n 1 "$file")
+          early=$(sed -n 's/^until then //p' "$file")
+          if [ "$GATE" != true ] && [ -n "$early" ] &&
+            ! git ls-remote --exit-code https://github.com/techneut92/GlobalProtect-Service "$ref"; then
+            ref=$early
+          fi
+          # Its programs say the rc of its own tag, which is not that of the app.
+          case $ref in
+            *-rc.*) prerelease=${ref##*-} ;;
+            *) prerelease= ;;
+          esac
+          echo "The service is $ref" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'ref=%s\nprerelease=%s\n' "$ref" "$prerelease" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: techneut92/GlobalProtect-Service
+          ref: ${{ steps.service.outputs.ref }}
+          path: GlobalProtect-Service
+
+      - name: Install NASM for the assembly of OpenSSL and aws-lc-sys
+        run: |
+          choco install nasm --version 3.2.0 --yes --no-progress
+          & "$env:ProgramFiles\NASM\nasm.exe" -v
+          Add-Content $env:GITHUB_PATH "$env:ProgramFiles\NASM"
+
+      # The runner has version 6.
+      - name: Install Inno Setup 7
+        env:
+          URL: https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+          SHA256: 8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest $env:URL -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne $env:SHA256) { throw "$env:URL has the SHA-256 $hash" }
+          $ended = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS' -Wait -PassThru
+          if ($ended.ExitCode) { throw "The setup of Inno Setup ended with $($ended.ExitCode)" }
+
+      # licenses.ps1 takes the licences of the standard library from the documentation.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-docs
+
+      - name: Install the toolchain that the service names
+        working-directory: GlobalProtect-Service
+        run: |
+          $channel = (Select-String '^channel *= *"(.+)"' rust-toolchain.toml).Matches[0].Groups[1].Value
+          rustup toolchain install $channel --profile minimal --component rust-docs --no-self-update
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            gp-client
+            GlobalProtect-Service
+
+      - name: Build the installer
+        env:
+          GP_PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          SERVICE_PRERELEASE: ${{ steps.service.outputs.prerelease }}
+        run: gp-client\packaging\windows\build.ps1 -Backend GlobalProtect-Service -BackendPrerelease $env:SERVICE_PRERELEASE
+
+      # Without the .sha256 beside it: the publish job lists every asset in SHA256SUMS.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: gp-client/target/installer/gp-client-${{ needs.version.outputs.version }}-x64-setup.exe
+          if-no-files-found: error
+
+      # This runner may get a service, which goes with it. It gets no Wintun, which only a tunnel loads.
+      - name: Install, update, restart and remove the service
+        run: |
+          $name = 'io.github.techneut92.GPService'
+          $folder = "$env:ProgramFiles\GP Client"
+          $logs = "$env:ProgramData\GP Client\logs"
+          Copy-Item gp-client\target\installer\files $folder -Recurse
+          function Invoke-Program([string]$Command) {
+            & "$folder\gpservice.exe" $Command
+            if ($LASTEXITCODE) { throw "gpservice $Command ended with $LASTEXITCODE" }
+          }
+          function Test-Running([string]$After) {
+            $status = (Get-Service $name).Status
+            if ($status -ne 'Running') { throw "After $After the service is $status" }
+          }
+          try {
+            Invoke-Program install
+            Test-Running 'its installation'
+            Invoke-Program install
+            Test-Running 'its update'
+            Restart-Service $name
+            Test-Running 'a restart'
+          } finally {
+            Get-ChildItem $logs -File -ErrorAction SilentlyContinue | Get-Content
+          }
+          Invoke-Program uninstall
+          if (Get-Service $name -ErrorAction SilentlyContinue) { throw 'The service is still there' }
+          if (Test-Path $logs) { throw "$logs is still there" }
+
   publish:
     name: publish the release
     # The Alpine job may fail; every other job must have passed.
@@ -504,14 +660,12 @@ jobs:
       needs.release-checks.result == 'success' && needs.native.result == 'success' &&
       needs.deb-smoke.result == 'success' && needs.rpm-smoke.result == 'success' &&
       needs.arch.result == 'success' && needs.flatpak.result == 'success' &&
-      needs.flatpak-flows.result == 'success'
-    needs: [version, release-checks, native, deb-smoke, rpm-smoke, arch, alpine, flatpak, flatpak-flows]
+      needs.flatpak-flows.result == 'success' && needs.windows.result == 'success'
+    needs: [version, release-checks, native, deb-smoke, rpm-smoke, arch, alpine, flatpak, flatpak-flows, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
-      VERSION: ${{ needs.version.outputs.version }}
-      PRERELEASE: ${{ needs.version.outputs.prerelease }}
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
@@ -530,15 +684,8 @@ jobs:
           (cd release-assets && sha256sum -- * >SHA256SUMS)
           scripts/release-assets-check.sh release-assets "$TAG"
 
-      # An rc takes its notes from [Unreleased] while the changelog still has one.
       - name: Release notes from CHANGELOG.md
-        run: |
-          section=$VERSION
-          if [ -n "$PRERELEASE" ] && grep -qx '## \[Unreleased\]' CHANGELOG.md; then
-            section=Unreleased
-          fi
-          awk -v v="$section" '$0 ~ "^## \\[" v "\\]" { p = 1; next } /^## \[/ { if (p) exit } p' CHANGELOG.md >notes.md
-          [ -s notes.md ] || echo "GP Client $TAG" >notes.md
+        run: scripts/release-notes.sh "$TAG" >notes.md
 
       - uses: softprops/action-gh-release@v3
         with:

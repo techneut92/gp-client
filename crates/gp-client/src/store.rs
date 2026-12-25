@@ -8,17 +8,20 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gp_client_core::config::ConfigError;
 use gp_client_core::identity::Identity;
+#[cfg(unix)]
 use gp_client_core::notify::Notifier;
 use gp_client_core::protocol::{DisconnectReason, Extension};
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, CoreEvent, Phase};
 use gp_client_core::system::{BackendGate, InstallKind, InstallOutcome, RestartKind, SelfUpdateOutcome};
 use gp_client_core::vault::VaultError;
-use gp_client_core::{CoreHandle, ImportError};
+use gp_client_core::{CertInfo, CoreHandle, ImportError};
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Global, Pixels, Point, Task};
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{oneshot, watch};
 use zeroize::{Zeroize as _, Zeroizing};
 
+#[cfg(windows)]
+use crate::platform::notify::Notifier;
 use crate::theme::motion::{EXTENSION_RESULT_VISIBLE, RECHECK_RESET, T_RECHECK_ROTATE};
 use crate::{i18n, platform, windows};
 
@@ -108,7 +111,8 @@ pub(crate) enum GatewayChoice {
 /// refused password is asked again with the username the user typed (3.7).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct PromptChoices {
-  /// The PIN prompt's certificate, as the URI its answer carries; `None` is `preselect`.
+  /// The PIN prompt's certificate, as the URI its answer carries; `None` is `preselect`. It stays when it is no longer
+  /// listed.
   pub certificate: Option<String>,
   /// `None` is the prompt's `preferred` gateway.
   pub gateway: Option<GatewayChoice>,
@@ -118,6 +122,24 @@ pub(crate) struct PromptChoices {
   pub username: Option<String>,
   /// The prompt is answered: the MFA card waits for the next prompt (5.1).
   pub answered: bool,
+}
+
+impl PromptChoices {
+  /// The certificate that gets the PIN: the one chosen here, else the one the prompt chose. Nothing takes the place of
+  /// one chosen here that is no longer listed.
+  pub(crate) fn chosen_cert(&self, challenge: Option<&Challenge>) -> Option<String> {
+    let Some(Challenge::Pin { certs, preselect, .. }) = challenge else {
+      return None;
+    };
+    let listed = |uri: &String| certs.iter().any(|c| c.uri() == *uri);
+    if self.certificate.is_some() {
+      return self.certificate.clone().filter(listed);
+    }
+    let preselect = preselect.clone()?;
+    Some(preselect)
+      .filter(listed)
+      .or_else(|| certs.first().map(CertInfo::uri))
+  }
 }
 
 /// The setup and lock screens' vault call (ui-main 9).
@@ -287,11 +309,11 @@ impl UpdateRun {
   }
 
   /// Keeps the app's outcome: only an app that installed itself is "Updated" (S3); one that opened
-  /// the release page is left as it was.
+  /// the release page, or whose user stopped the installer, is left as it was.
   pub(crate) fn app_finished(&mut self, outcome: SelfUpdateOutcome) {
     self.app = match outcome {
       SelfUpdateOutcome::Installed => UpdateStep::Done,
-      SelfUpdateOutcome::OpenedReleasePage => UpdateStep::Idle,
+      SelfUpdateOutcome::OpenedReleasePage | SelfUpdateOutcome::Cancelled => UpdateStep::Idle,
       SelfUpdateOutcome::ChecksumMismatch | SelfUpdateOutcome::Failed { .. } => UpdateStep::Failed,
     };
     self.app_outcome = Some(outcome);
@@ -356,6 +378,12 @@ impl UiState {
         ..PromptChoices::default()
       };
       self.disclosures.remove(&Disclosure::PinCertificates);
+    } else if let Some(chosen) = self.prompt.chosen_cert(old.challenge.as_ref()) {
+      // On Windows a card can go in or out while the question is open. What is typed is the PIN of the chosen one.
+      self.prompt.certificate = Some(chosen);
+      if self.prompt.chosen_cert(new.challenge.as_ref()).is_none() {
+        self.typed.pin.zeroize();
+      }
     }
     if !(same_prompt && new.challenge.is_some()) && !gateway_sign_in_goes_on(old, new) {
       self.prompt.username = None;
@@ -418,6 +446,7 @@ fn challenge_key(challenge: &Challenge) -> (u8, u64) {
     Challenge::Gateway { prompt_id, .. } => (3, *prompt_id),
     Challenge::GatewaySignIn { prompt_id, .. } => (4, *prompt_id),
     Challenge::BrowserWait { .. } => (5, 0),
+    Challenge::OtherAdapters { .. } => (6, 0),
   }
 }
 
@@ -531,16 +560,31 @@ pub(crate) fn core(cx: &App) -> CoreHandle {
   cx.global::<CoreGlobal>().0.clone()
 }
 
+/// The handle of a core that is not there, for the clicks in the demo.
+#[cfg(feature = "demo")]
+#[allow(dead_code, reason = "only the demo calls it")]
+pub(crate) fn set_core(core: CoreHandle, cx: &mut App) {
+  cx.set_global(CoreGlobal(core));
+}
+
 /// The handle for calls a view makes while it is built, which capture renders without a core.
 pub(crate) fn try_core(cx: &App) -> Option<CoreHandle> {
   cx.try_global::<CoreGlobal>().map(|core| core.0.clone())
+}
+
+/// Shows core's notices on the desktop.
+pub(crate) fn notifier(core: &CoreHandle, _cx: &App) -> Notifier {
+  #[cfg(unix)]
+  return Notifier::start(core);
+  #[cfg(windows)]
+  return Notifier::start(core, _cx);
 }
 
 /// Creates the store from the core's current snapshots, bridges the core's receivers into it and
 /// starts the one notifier.
 pub(crate) fn init(core: CoreHandle, cx: &mut App) -> Entity<Store> {
   let (conn, app, events) = (core.conn(), core.app(), core.events());
-  let notifier = Notifier::start(&core);
+  let notifier = notifier(&core, cx);
   cx.set_global(CoreGlobal(core));
   start(conn, app, events, Some(notifier), cx)
 }
@@ -683,7 +727,11 @@ impl Store {
       // Core sends each notice once per backend owner and attempt (1.14); the store adds none.
       CoreEvent::Notify(notice) => {
         if let Some(notifier) = &self.notifier {
-          notifier.show(&notice, i18n::notice(&notice, unix_now()));
+          let text = i18n::notice(&notice, unix_now());
+          #[cfg(unix)]
+          notifier.show(&notice, text);
+          #[cfg(windows)]
+          notifier.show(&notice, text, cx);
         }
       }
       CoreEvent::OpenUrl(url) => platform::open_url(&url, cx),
@@ -849,7 +897,7 @@ impl Store {
   }
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
   SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -860,7 +908,7 @@ pub(crate) mod headless {
   use std::rc::Rc;
 
   use gp_client_core::Sent;
-  use gpui_kit::TestAppContext;
+  use gpui_kit::{TestAppContext, TestDispatcher};
 
   use super::*;
 
@@ -874,6 +922,13 @@ pub(crate) mod headless {
     pub events: broadcast::Sender<CoreEvent>,
     pub sent: Sent,
     _locale: i18n::GlobalLocale,
+  }
+
+  /// A test context that measures text as the screen shows it, for tests of what fits. The usual one makes
+  /// every character the same width.
+  pub(crate) fn real_text() -> TestAppContext {
+    let text = crate::theme::fonts::tests::text_system();
+    TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text)
   }
 
   /// An app snapshot in English, the language the tests assert in.
@@ -1159,6 +1214,63 @@ mod tests {
     assert_eq!(editor.identity.as_deref(), Some("b"));
     assert!(!editor.dirty && editor.draft.is_none() && editor.pending.is_none());
     assert!(editor.open(None, at(11)));
+  }
+
+  #[test]
+  fn a_pin_goes_only_with_the_certificate_it_was_typed_for() {
+    let cert = |id: &&str| CertInfo {
+      manufacturer: "piv_II".into(),
+      id: (*id).into(),
+      ..CertInfo::default()
+    };
+    let uri = |id: &str| cert(&id).uri();
+    let asks = |ids: &[&str], preselect: Option<&str>| ConnSnapshot {
+      challenge: Some(Challenge::Pin {
+        card: String::new(),
+        module: String::new(),
+        certs: ids.iter().map(cert).collect(),
+        preselect: preselect.map(uri),
+        missing: false,
+      }),
+      ..snapshot(1, Phase::Preparing)
+    };
+    let chosen = |ui: &UiState, conn: &ConnSnapshot| ui.prompt.chosen_cert(conn.challenge.as_ref());
+    let nothing = asks(&[], None);
+    let one = asks(&["one"], Some("one"));
+    let both = asks(&["one", "other"], Some("one"));
+    let newer_first = asks(&["other", "one"], Some("other"));
+    let other = asks(&["other"], Some("other"));
+    let other_only_listed = asks(&["other"], None);
+
+    let mut ui = UiState::default();
+    assert_eq!(chosen(&ui, &nothing), None);
+    assert_eq!(chosen(&ui, &other_only_listed), None);
+    assert_eq!(chosen(&ui, &asks(&["one", "other"], Some("gone"))), Some(uri("one")));
+    ui.typed.pin.push_str("0000");
+    ui.on_conn(&nothing, &one);
+    assert_eq!(chosen(&ui, &one), Some(uri("one")));
+    assert_eq!(ui.typed.pin.as_str(), "0000", "typed before the card went in");
+    ui.on_conn(&one, &newer_first);
+    assert_eq!(chosen(&ui, &newer_first), Some(uri("one")));
+    assert_eq!(ui.typed.pin.as_str(), "0000", "its card is still there");
+    ui.on_conn(&newer_first, &other);
+    assert_eq!(chosen(&ui, &other), None, "its card is out");
+    assert!(ui.typed.pin.is_empty());
+    ui.on_conn(&other, &both);
+    assert_eq!(chosen(&ui, &both), Some(uri("one")), "its card is back");
+
+    ui.prompt.certificate = Some(uri("other"));
+    ui.typed.pin.push_str("1111");
+    ui.on_conn(&both, &both);
+    assert_eq!(chosen(&ui, &both), Some(uri("other")));
+    assert_eq!(ui.typed.pin.as_str(), "1111");
+    ui.on_conn(&both, &one);
+    assert_eq!(
+      chosen(&ui, &one),
+      None,
+      "nor does the stored one take the place of a pick"
+    );
+    assert!(ui.typed.pin.is_empty());
   }
 
   #[test]

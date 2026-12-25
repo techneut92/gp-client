@@ -6,21 +6,21 @@
 [![Downloads](https://img.shields.io/github/downloads/techneut92/gp-client/total?label=downloads&color=blue&cacheSeconds=300)](https://github.com/techneut92/gp-client/releases)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/techneut92)
 
-A GlobalProtect-compatible VPN client for Linux. Sign in with a **smart card**
-(PKCS#11, such as a YubiKey PIV), **single sign-on** (SAML, in a sign-in window
-or your browser), a **certificate file** or a **password**; keep your
+A GlobalProtect-compatible VPN client for Linux and Windows 11. Sign in with a
+**smart card** (such as a YubiKey PIV), **single sign-on** (SAML, in a sign-in
+window or your browser), a **certificate file** or a **password**; keep your
 connections in an encrypted vault; and run the tunnel from the tray.
 
 GP Client 2.0 is a native Rust app drawn with [GPUI](https://www.gpui.rs/). It
-keeps the look, the settings and the vault of 1.6, so an upgrade keeps every
-identity. The tunnel itself runs in the separate `gpservice` backend of
+keeps the settings and the vault of 1.6, so an upgrade keeps every identity. The
+tunnel itself runs in the separate `gpservice` backend of
 [GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service).
 
 > **GlobalProtect** is a trademark of Palo Alto Networks. This is an independent,
 > compatible client and is not affiliated with or endorsed by Palo Alto Networks.
 
 <p align="center">
-  <img width="440" src="docs/screenshots/main_disconnected.png" alt="GP Client, ready to connect with a smart-card identity">
+  <img width="406" src="docs/screenshots/main_disconnected.png" alt="GP Client, ready to connect">
 </p>
 
 ## Contents
@@ -41,15 +41,16 @@ identity. The tunnel itself runs in the separate `gpservice` backend of
 - **Identities in an encrypted vault.** Every saved connection, its secrets
   included, lives in a ChaCha20-Poly1305 encrypted file under a key derived
   from your master PIN (Argon2id). The PIN can be remembered in the desktop
-  keyring, so the app unlocks on its own.
+  keyring, or the Credential Manager of Windows, so the app unlocks on its own.
 - **Smart card and PKCS#11.** Client-certificate sign-in with OpenSC, YubiKey
   ykcs11, SoftHSM or p11-kit modules, with the certificates on the card listed
   live, their slot and expiry shown, and a PIN that is stored encrypted or
-  asked for at each connect.
+  asked for at each connect. On Windows the certificates are those that Windows
+  lists, without a module.
 - **Single sign-on.** A sign-in window that completes on its own while your
   identity provider session is valid, or your browser for identity providers
-  that block embedded views. A sign-in can be remembered and reused for the
-  next connect.
+  that block embedded views. GP Client keeps that session while it runs, so the
+  next connect usually has no page to fill in.
 - **Certificate file or password**, stored encrypted, and **Detect**, which
   asks the portal which method it wants.
 - **Portals and gateways.** MFA prompts, a gateway list with response times,
@@ -64,7 +65,9 @@ identity. The tunnel itself runs in the separate `gpservice` backend of
   Pop Shell and COSMIC. Works on Wayland and X11.
 - **Backend install and updates** from inside the app, for dnf, rpm-ostree,
   apt, pacman, zypper and apk systems, and update checks for GP Client itself.
-- **English, Dutch and Frisian.**
+  On Windows one installer brings and updates both.
+- **Fifteen languages**, from English, German and Spanish to Frisian and Welsh;
+  see [Translations](#translations).
 
 ## How it fits together
 
@@ -76,7 +79,7 @@ gp-client (this repository)              gpservice (GlobalProtect-Service)
      | one sign-in, JSON over stdin and stdout
      v
 gp-client-sso
-  the sign-in window: GTK 4 and WebKitGTK 6
+  the sign-in window: GTK 4 and WebKitGTK 6, or WebView2 on Windows
 ```
 
 - **`gp-client`** is the unprivileged app. It holds the vault, the settings,
@@ -86,6 +89,8 @@ gp-client-sso
 - **`gpservice`** owns the tunnel. It is a separate host package because a VPN
   tunnel cannot run in a sandbox, and GP Client reaches it over
   [`gp-protocol`](https://github.com/techneut92/gp-protocol) on the system bus.
+  On Windows it is a service that the installer brings, reached over a named
+  pipe.
 
 ## Install
 
@@ -148,6 +153,49 @@ when the musl build passed every test. Install it with
 `sudo apk add --allow-untrusted ./gp-client-<version>-r0-<arch>.apk`, or build
 it with `abuild -r` in `packaging/alpine`.
 
+### Windows 11
+
+Windows is new in 2.2.0. Until that is out, the installer is in its release candidates, on the
+[releases page](https://github.com/techneut92/gp-client/releases).
+
+> **Does an organization manage the computer?** Then its security team has to know about GP Client, and agree, before
+> you install it. GP Client installs a service that runs with all rights and a network adapter, and it connects without
+> the official client. Security software can report or stop that, and nothing in GP Client gets around it.
+
+You need Windows 11 on x64 and the rights of an administrator. The sign-in window needs WebView2, which is a part of
+Windows 11; Setup says so when it is missing.
+
+1. Compare the SHA-256 of `gp-client-<version>-x64-setup.exe` with the one in `SHA256SUMS` of the same release:
+   `Get-FileHash gp-client-<version>-x64-setup.exe`. The installer has no signature, so this is the only way to see that
+   it is the right file, and Windows warns when you start it for the first time.
+2. Double-click it. Windows asks for the rights by itself, so do not choose "Run as administrator": Setup then knows
+   less well who you are when it starts GP Client at the end.
+3. Accept the licence of [Wintun](https://www.wintun.net), the network adapter. It is not a part of GP Client: Setup
+   downloads version 0.14.1 from its makers and checks it. Without internet, or behind a proxy that Setup cannot use,
+   get [wintun-0.14.1.zip](https://www.wintun.net/builds/wintun-0.14.1.zip) in another way and put it beside the
+   installer.
+
+Another VPN can use Wintun too. When connecting can remove or stop its network adapter, GP Client names that adapter and
+asks first. It asks once for each adapter.
+
+**To update**, choose "Update" in the About tab of the settings when there is a newer release, or run the newer installer
+yourself. A VPN connection ends, and you connect again afterwards. An older version does not go over a newer one: remove
+GP Client first.
+
+**To install without questions:** `/VERYSILENT /SUPPRESSMSGBOXES /AcceptWintunLicense=yes`. This closes GP Client and
+does not start it again. [`docs/packaging.md`](docs/packaging.md#windows) has the exit codes.
+
+**To remove it**, use the list of apps in the settings of Windows. That takes the programs, the service with what it
+made, and for every user who is signed in the start at sign-in and the link of the browser sign-in. For another user
+those two stay behind and point at nothing. These stay too, so that a later installation finds them:
+
+| What | Where |
+|---|---|
+| Your identities and settings | `%APPDATA%\gp-client` |
+| Cookies of the sign-in window and the log of the app | `%LOCALAPPDATA%\io.github.techneut92.GPClient` |
+| A PIN that GP Client remembered | the Credential Manager, as `vault-master-pin.io.github.techneut92.GPClient` |
+| The driver of Wintun, which other programs can use | Windows |
+
 ### What a native package installs
 
 | Path | |
@@ -178,8 +226,11 @@ sudo dnf copr enable techneut92/globalprotect-openconnect-dw
 sudo dnf install globalprotect-openconnect-dw
 ```
 
-Elsewhere, install the package for your distribution from the
+On another distribution, install its package from the
 [backend releases](https://github.com/techneut92/GlobalProtect-Service/releases).
+
+On Windows the installer of GP Client brings the backend as a service, and the
+backend screen leads to that installer.
 
 ## The sign-in window
 
@@ -205,7 +256,16 @@ identity provider's session lasts. Forget sign-in in the identity editor
 removes what the sites of that identity kept, in both places.
 
 `gp-client-sso --version` prints its version with the GTK and WebKitGTK it
-runs on.
+runs on, or with the WebView2.
+
+On Windows the window uses WebView2, which is a part of Windows 11, and the
+helper is `gp-client-sso.exe` next to `gp-client.exe`. Without WebView2 the
+sign-in ends with a message that names it, and the system browser still works.
+WebView2 cannot log in to a SOCKS5 proxy, so an identity with such a login
+signs in with the system browser, or needs another proxy when its portal does
+not allow the browser. No page loads past the proxy of an identity. The window
+never uses the account of Windows: it asks you for a name and password when a
+server wants Basic or Digest, and gives no answer to NTLM or Kerberos.
 
 ## Proxy
 
@@ -235,18 +295,28 @@ address is not valid, the connect ends with a message that says so.
 
 ## Translations
 
-GP Client speaks English, Dutch (Nederlands) and Frisian (Frysk). It follows
-the system language until you choose one under Settings, General.
+GP Client speaks English, Danish (Dansk), Dutch (Nederlands), Finnish (Suomi),
+Frisian (Frysk), German (Deutsch), Irish (Gaeilge), Norwegian Bokmål (Norsk
+bokmål), Norwegian Nynorsk (Norsk nynorsk), Portuguese (Português), Scots,
+Scottish Gaelic (Gàidhlig), Spanish (Español), Swedish (Svenska) and Welsh
+(Cymraeg). It follows the system language until you choose one under Settings,
+General.
 
 The texts are in [`i18n/messages`](i18n/messages), one JSON file per language,
 sorted by key, and are compiled into the app. The build fails when a language
 lacks a key or a placeholder, and warns about a text that is still the
 English one. A text that stays English on purpose, such as a product name, is
-listed with its reason in
+listed with its languages and the reason in
 [`i18n/same-as-english.txt`](i18n/same-as-english.txt).
 [`i18n/project.inlang`](i18n/project.inlang) opens the catalogs in
-[inlang](https://inlang.com/)'s editors. Corrections and new languages are
-welcome as an issue or a pull request.
+[inlang](https://inlang.com/)'s editors.
+
+To correct a translation, change the text in the file of its language, such as
+`i18n/messages/de.json`, and keep the key and the names in braces. Then
+`cargo test -p gp-client --features capture` draws every screen in every
+language and says which text does not fit. The design of Windows is smaller, and
+`--features windows-design` checks the texts in it. Open a pull request, or an
+issue when you only want to say what is wrong. New languages are welcome too.
 
 ## Building
 
@@ -269,6 +339,12 @@ installed backend on the system bus; with `DBUS_SYSTEM_BUS_ADDRESS` set it uses
 that bus instead, for example one that runs the
 [mock backend](crates/gp-mock-service).
 
+On Windows it talks to the installed service only, and sends nothing to another
+program that took its name. For work on the service, a build without `--release`
+also takes the name of a pipe. In an elevated console:
+`gpservice --console --pipe gp-dev`; as a normal user:
+`cargo run -p gp-client -- --pipe gp-dev`.
+
 The repository is a Cargo workspace:
 
 | Crate | |
@@ -283,9 +359,12 @@ The repository is a Cargo workspace:
 `WAYLAND_DISPLAY` and `DISPLAY` unset: they start their own D-Bus, weston and
 Xvfb instances and a mock backend.
 `cargo test -p gp-client --features capture --locked` draws every window
-without a display and compares it with the reviewed screenshots; the report is
-`target/capture/report.html`. On a workstation, `scripts/cargo-serial` runs one
-cargo build at a time.
+without a display and compares it with its picture in
+`crates/gp-client/tests/golden/v2`; the report is
+`target/capture/report.html`. With `--features windows-design` it draws the
+design of Windows, which has no pictures to compare with, and only looks for
+texts that do not fit; that report is in `target/capture-windows`. On a
+workstation, `scripts/cargo-serial` runs one cargo build at a time.
 
 [`docs/packaging.md`](docs/packaging.md) describes the packages and the release,
 [`docs/testing-sso.md`](docs/testing-sso.md) the sign-in checks on real systems,
@@ -312,7 +391,7 @@ copyright holder, the author may also make the software available under other
 terms.
 
 The app links no GPL-licensed code; the copyleft backend (`gpservice`) is a
-separate program, reached only over the `gp-protocol` D-Bus contract, and is
+separate program, reached only over the `gp-protocol` contract, and is
 distributed under its own license.
 
 The app embeds the Adwaita Sans and Adwaita Mono fonts, which are under the

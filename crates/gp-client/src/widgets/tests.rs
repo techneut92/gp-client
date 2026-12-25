@@ -12,7 +12,7 @@ use gpui_kit::{
   HeadlessAtlas, Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
   ParentElement, Pixels, PlatformAtlas, PlatformHeadlessRenderer, Point, Render, Rgba, ScaledPixels, Scene,
   ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Size, Styled, TestAppContext, VisualTestContext, Window,
-  WindowBounds, WindowOptions, div, point, px, size,
+  WindowBounds, WindowOptions, div, point, size,
 };
 
 use super::button::{Button, CopyButton, Kind};
@@ -21,18 +21,20 @@ use super::confirm::ConfirmButton;
 use super::dropdown::{Choice, Dropdown, DropdownEvent, DropdownState, Look};
 use super::field::{self as field_mod, Field, FieldState};
 use super::gallery::{self, Gallery, GalleryPage};
-use super::header::{self, Header, WindowButton, WindowKind};
+use super::header::{self, Header, StatusPill, WindowButton, WindowKind};
 use super::hero::Hero;
 use super::icons::{self, Art, Icon};
 use super::language::{self, LanguagePicker};
+use super::menu;
 use super::rail::{Entry, Rail, Tab};
 use super::scroll::{self, ScrollArea};
 use super::switch::{self as switch_mod, CheckRow, OptinRow, Switch, SwitchRow};
 use super::toast::{Toast, ToastState};
-use crate::theme::motion;
+use crate::i18n::Locale;
 use crate::theme::tokens::{
-  BG, DISABLED_BG, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
+  BG, DESIGN, DISABLED_BG, Design, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
 };
+use crate::theme::{drawn, exact, motion, px};
 
 type Build<S> = Rc<dyn Fn(&S, &mut Window, &mut Context<Host<S>>) -> AnyElement>;
 
@@ -357,7 +359,7 @@ fn a_click_opens_the_menu_and_a_pick_selects_closes_and_reports(cx: &mut TestApp
   let trigger = bounds(&mut vcx, "dropdown-pick");
   let gap = f32::from(menu.top() - trigger.bottom());
   assert!(
-    (gap - super::menu::OFFSET).abs() <= 1.0,
+    (gap - f32::from(px(super::menu::OFFSET))).abs() <= 1.0,
     "6 px below the trigger, snapped to the pixel grid: {gap}"
   );
   assert_eq!(menu.size.width, trigger.size.width, "as wide as the trigger");
@@ -457,6 +459,30 @@ fn a_menu_without_room_below_flips_above_its_trigger_and_stays_in_the_window(cx:
 }
 
 #[gpui_kit::test]
+fn a_long_list_fills_the_menu_to_its_largest_height_with_a_search_field_too(cx: &mut TestAppContext) {
+  for searchable in [false, true] {
+    let many: Vec<Choice> = (0..20)
+      .map(|i| Choice::new(format!("v{i}"), format!("Option {i}")))
+      .collect();
+    let (host, mut vcx) = mount(cx, 400., 600., picker(many, None, searchable), |picker, _, _| {
+      crate::theme::text_root(div())
+        .p(px(20.))
+        .child(Dropdown::new("pick", &picker.state, "Select"))
+        .into_any_element()
+    });
+    click(&mut vcx, "dropdown-pick");
+    assert!(open(&host, &mut vcx));
+    let height = bounds(&mut vcx, "pick-menu").size.height;
+    // Each part of the menu is rounded to the pixel grid by itself.
+    let short = f32::from(px(super::menu::MAX_HEIGHT) - height);
+    assert!(
+      (-0.5..=1.5).contains(&short),
+      "the list takes what the field leaves: {height:?}"
+    );
+  }
+}
+
+#[gpui_kit::test]
 fn a_scroll_in_the_list_keeps_the_menu_open_and_any_other_scroll_closes_it(cx: &mut TestAppContext) {
   let many: Vec<Choice> = (0..20)
     .map(|i| Choice::new(format!("v{i}"), format!("Option {i}")))
@@ -481,7 +507,13 @@ fn a_scroll_in_the_list_keeps_the_menu_open_and_any_other_scroll_closes_it(cx: &
 #[gpui_kit::test]
 fn the_certificate_picker_opens_only_with_a_choice_to_make(cx: &mut TestAppContext) {
   let one = vec![Choice::new("piv", "PIV Authentication")];
-  let (host, mut vcx) = dropdown_at(cx, 400., 20., Look::Certificate, one, Some("piv"));
+  let (host, mut vcx) = dropdown_at(cx, 400., 20., Look::Certificate, one.clone(), Some("piv"));
+  click(&mut vcx, "dropdown-pick");
+  assert!(!open(&host, &mut vcx));
+  let (host, mut vcx) = dropdown_at(cx, 400., 20., Look::Certificate, one, None);
+  click(&mut vcx, "dropdown-pick");
+  assert!(open(&host, &mut vcx), "nothing is chosen yet");
+  let (host, mut vcx) = dropdown_at(cx, 400., 20., Look::Certificate, Vec::new(), None);
   click(&mut vcx, "dropdown-pick");
   assert!(!open(&host, &mut vcx));
 
@@ -494,14 +526,19 @@ fn the_certificate_picker_opens_only_with_a_choice_to_make(cx: &mut TestAppConte
   assert!(open(&host, &mut vcx));
 }
 
-#[gpui_kit::test]
-fn the_language_search_filters_and_the_arrow_keys_reach_the_list_from_the_field(cx: &mut TestAppContext) {
-  let (host, mut vcx) = mount(
+/// The language picker `top` px down a window of the width of the main one.
+fn languages_at(
+  cx: &mut TestAppContext,
+  height: f32,
+  top: f32,
+  configured: &'static str,
+) -> (Entity<Host<Picker>>, VisualTestContext) {
+  mount(
     cx,
-    500.,
-    400.,
-    |window, cx| {
-      let state = language::state(Some("en"), window, cx);
+    MAIN_SIZE.0,
+    height,
+    move |window, cx| {
+      let state = language::state(Some(configured), window, cx);
       let events = Rc::new(RefCell::new(Vec::new()));
       let record = events.clone();
       cx.subscribe(&state, move |_, _, event: &DropdownEvent, _| {
@@ -510,13 +547,92 @@ fn the_language_search_filters_and_the_arrow_keys_reach_the_list_from_the_field(
       .detach();
       Picker { state, events }
     },
-    |picker, _, _| {
+    move |picker, _, _| {
       div()
-        .p(px(20.))
+        .pt(px(top))
+        .px(px(20.))
         .child(LanguagePicker::new(&picker.state))
         .into_any_element()
     },
+  )
+}
+
+/// The rows of the language menu: the first and the last one.
+const LANGUAGE_ROWS: [&str; 2] = ["language-option-0", "language-option-15"];
+
+fn assert_in_view(vcx: &mut VisualTestContext, row: &'static str) {
+  let (menu, place) = (bounds(vcx, "language-menu"), bounds(vcx, row));
+  assert!(
+    place.top() >= menu.top() && place.bottom() <= menu.bottom(),
+    "{row} at {place:?} in {menu:?}"
   );
+}
+
+/// Also where neither side of the trigger has room for a whole menu, as on the screen of a low window.
+#[gpui_kit::test]
+fn every_language_can_be_reached_with_the_wheel_and_the_keys(cx: &mut TestAppContext) {
+  assert_eq!(LANGUAGE_ROWS[1], format!("language-option-{}", Locale::ALL.len()));
+  for (height, top) in [(824., 20.), (824., 740.), (560., 260.), (430., 190.)] {
+    let (host, mut vcx) = languages_at(cx, height, top, "en");
+    let trigger = bounds(&mut vcx, "dropdown-language");
+    click(&mut vcx, "dropdown-language");
+    let menu = bounds(&mut vcx, "language-menu");
+    // Its parts are each drawn in whole pixels, and those of Linux can be one more together.
+    let more = exact(if DESIGN == Design::Linux { 0.5 } else { 0. });
+    assert!(
+      menu.top() >= px(menu::WINDOW_MARGIN) - more && menu.bottom() <= px(height - menu::WINDOW_MARGIN) + more,
+      "{menu:?} in a window of {height}"
+    );
+    assert!(!menu.intersects(&trigger), "{menu:?} over {trigger:?}");
+    assert_in_view(&mut vcx, "language-option-4");
+
+    vcx.simulate_event(ScrollEvent {
+      position: point(menu.center().x, menu.bottom() - px(20.)),
+      delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+      ..ScrollEvent::default()
+    });
+    draw(&mut vcx);
+    assert_in_view(&mut vcx, LANGUAGE_ROWS[1]);
+    click(&mut vcx, LANGUAGE_ROWS[1]);
+    assert_eq!(selected(&host, &mut vcx).as_deref(), Some("sv"));
+
+    click(&mut vcx, "dropdown-language");
+    assert_in_view(&mut vcx, LANGUAGE_ROWS[1]);
+    keys(&mut vcx, "pageup");
+    assert_in_view(&mut vcx, LANGUAGE_ROWS[0]);
+    for _ in 1..Locale::ALL.len() {
+      keys(&mut vcx, "down");
+    }
+    assert_in_view(&mut vcx, "language-option-14");
+    keys(&mut vcx, "enter");
+    assert_eq!(selected(&host, &mut vcx).as_deref(), Some("fi"));
+  }
+}
+
+#[gpui_kit::test]
+fn the_language_search_finds_a_language_by_both_names_without_accents(cx: &mut TestAppContext) {
+  let (host, mut vcx) = languages_at(cx, 400., 20., "en");
+  for (query, found) in [
+    ("espanol", "es"),
+    ("Spanish", "es"),
+    ("portugues", "pt"),
+    ("gaidhlig", "gd"),
+    ("scottish", "gd"),
+    ("bokmal", "nb"),
+    ("cym", "cy"),
+    ("welsh", "cy"),
+  ] {
+    click(&mut vcx, "dropdown-language");
+    vcx.simulate_input(query);
+    keys(&mut vcx, "down enter");
+    assert!(!open(&host, &mut vcx), "{query}");
+    assert_eq!(selected(&host, &mut vcx).as_deref(), Some(found), "{query}");
+  }
+}
+
+#[gpui_kit::test]
+fn the_language_search_filters_and_the_arrow_keys_reach_the_list_from_the_field(cx: &mut TestAppContext) {
+  let (host, mut vcx) = languages_at(cx, 400., 20., "en");
   click(&mut vcx, "dropdown-language");
   assert!(open(&host, &mut vcx));
   let search = host.read_with(&vcx, |host, cx| {
@@ -528,7 +644,7 @@ fn the_language_search_filters_and_the_arrow_keys_reach_the_list_from_the_field(
   vcx.simulate_input("fris");
   draw(&mut vcx);
   let visible = host.read_with(&vcx, |host, cx| host.state.state.read(cx).visible());
-  assert_eq!(visible, [3], "the English sub-line matches too");
+  assert_eq!(visible, [6], "the English sub-line matches too");
   keys(&mut vcx, "down enter");
   assert!(!open(&host, &mut vcx));
   assert_eq!(events(&host, &mut vcx), [DropdownEvent::Changed("fy".into())]);
@@ -722,10 +838,14 @@ fn a_scroll_area_takes_its_gutter_only_while_the_content_overflows(cx: &mut Test
       };
       div()
         .p(px(10.))
-        .child(ScrollArea::new("long", long).max_h(100.).children(rows(10, "long-row")))
+        .child(
+          ScrollArea::new("long", long)
+            .max_h(px(100.))
+            .children(rows(10, "long-row")),
+        )
         .child(
           ScrollArea::new("short", short)
-            .max_h(100.)
+            .max_h(px(100.))
             .children(rows(2, "short-row")),
         )
         .into_any_element()
@@ -737,8 +857,8 @@ fn a_scroll_area_takes_its_gutter_only_while_the_content_overflows(cx: &mut Test
   assert!(!scroll::overflows(&short));
   let long = bounds(&mut vcx, "long-row").size.width;
   let short = bounds(&mut vcx, "short-row").size.width;
-  assert_eq!(short, px(280.), "no gutter without overflow");
-  assert_eq!(long, short - px(scroll::TRACK), "the rows make room for the bar");
+  assert_eq!(short, px(300.) - drawn(10.) * 2., "no gutter without overflow");
+  assert_near(long, short - px(scroll::TRACK), "the rows make room for the bar");
 }
 
 #[gpui_kit::test]
@@ -868,7 +988,7 @@ impl PlatformHeadlessRenderer for Recorder {
 
 /// A headless app with the real text system and `assets`, whose renderer records every frame.
 fn recording(assets: Arc<dyn AssetSource>) -> (HeadlessAppContext, Glyphs, Images) {
-  let text_system = gpui_kit::platform::current_platform(true).text_system();
+  let text_system = crate::theme::fonts::tests::text_system();
   let (glyphs, images) = (Glyphs::default(), Images::default());
   let recorded = (glyphs.clone(), images.clone());
   let mut hcx = HeadlessAppContext::with_platform(text_system, assets, move || {
@@ -1013,7 +1133,7 @@ fn the_hero_centres_every_line_of_its_sub_line() {
     for row in rows {
       let left = row.iter().map(Bounds::left).fold(f32::MAX, f32::min);
       let right = row.iter().map(Bounds::right).fold(0., f32::max);
-      let off = f32::midpoint(left, right) - MAIN_SIZE.0 / 2.;
+      let off = f32::midpoint(left, right) - f32::from(px(MAIN_SIZE.0)) / 2.;
       assert!(off.abs() < 3., "{sub:?}: a line lies {off} px off the middle");
     }
   }
@@ -1265,6 +1385,31 @@ fn the_window_buttons_click_without_moving_the_window_and_the_bar_moves_it(cx: &
 }
 
 #[gpui_kit::test]
+fn a_long_state_leaves_the_window_buttons_in_the_header(cx: &mut TestAppContext) {
+  let (_, mut vcx) = mount(
+    cx,
+    300.,
+    120.,
+    |_, _| (),
+    |_, _, _| {
+      Header::new()
+        .left(header::brand("GP", "Client").debug_selector(|| "brand".into()))
+        .child(div().min_w_0().debug_selector(|| "state".into()).child(StatusPill::new(
+          "A state that takes more words than there is room for",
+          crate::theme::tokens::GREEN,
+          true,
+        )))
+        .child(WindowButton::new("close", Icon::Close, 14., 2., "Close"))
+        .into_any_element()
+    },
+  );
+  let close = bounds(&mut vcx, "button-close");
+  assert_eq!((close.size.width, close.right()), (drawn(30.), px(292.)));
+  let (brand, state) = (bounds(&mut vcx, "brand"), bounds(&mut vcx, "state"));
+  assert_eq!(state.left() - brand.right(), drawn(10.));
+}
+
+#[gpui_kit::test]
 fn a_tooltip_shows_after_the_delay_and_hides_when_the_mouse_leaves(cx: &mut TestAppContext) {
   let (_, mut vcx) = mount(
     cx,
@@ -1293,7 +1438,7 @@ fn a_tooltip_shows_after_the_delay_and_hides_when_the_mouse_leaves(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn switch_and_optin_rows_toggle_and_a_disabled_optin_row_fades_once(cx: &mut TestAppContext) {
+fn switch_and_optin_rows_toggle_and_a_disabled_switch_fades(cx: &mut TestAppContext) {
   #[derive(Default)]
   struct Rows {
     wifi: bool,
@@ -1380,13 +1525,46 @@ fn switch_and_optin_rows_toggle_and_a_disabled_optin_row_fades_once(cx: &mut Tes
   assert_eq!(rows.borrow().locked, 0, "a disabled row's switch stops");
   assert!(vcx.debug_bounds("optin-info-off").is_none(), "and has no info button");
   let row_knob = solid(&mut vcx, "switch-off-knob");
-  assert_colour(row_knob, Hsla::from(WHITE).opacity(0.5), "the row fades once, to .5");
+  assert_colour(
+    row_knob,
+    Hsla::from(WHITE).opacity(0.5),
+    "the switch of a disabled row fades to .5",
+  );
   let lone_knob = solid(&mut vcx, "switch-alone-knob");
   assert_colour(
     lone_knob,
     Hsla::from(WHITE).opacity(0.5),
     "a disabled switch alone fades to .5",
   );
+}
+
+#[test]
+fn a_disabled_optin_row_keeps_its_text_readable() {
+  let (mut hcx, glyphs, _) = recording(Arc::new(()));
+  let window = hcx
+    .open_window(size(px(400.), px(120.)), move |_, cx| {
+      cx.new(|_| Host {
+        state: (),
+        build: Rc::new(move |(), _: &mut Window, _: &mut Context<Host<()>>| {
+          let switch = Switch::new("off", false, "Unlock");
+          let row = OptinRow::new(switch, "Unlock automatically", "No keyring").disabled(true);
+          crate::theme::text_root(div().size_full()).child(row).into_any_element()
+        }),
+      })
+    })
+    .expect("a headless window");
+  hcx.run_until_parked();
+  hcx
+    .capture_screenshot(window.into())
+    .expect("the frame reaches the renderer");
+  let mut drawn: Vec<f32> = glyphs
+    .lock()
+    .expect("the glyph list")
+    .iter()
+    .map(|(_, color)| color.a)
+    .collect();
+  drawn.dedup();
+  assert_eq!(drawn, [1.0]);
 }
 
 #[gpui_kit::test]
@@ -1425,8 +1603,12 @@ fn the_identity_picker_draws_its_avatar_and_rows_and_picks(cx: &mut TestAppConte
     },
   );
   let picker = host.read_with(&vcx, |host, _| host.state.0.clone());
-  assert_eq!(bounds(&mut vcx, "dropdown-pick").size.height, px(62.));
-  assert_eq!(bounds(&mut vcx, "pick-avatar").size, size(px(42.), px(42.)));
+  let around_the_avatar = drawn(9.) * 2. + exact(2.);
+  assert_eq!(
+    bounds(&mut vcx, "dropdown-pick").size.height,
+    drawn(42.) + around_the_avatar
+  );
+  assert_eq!(bounds(&mut vcx, "pick-avatar").size, size(drawn(42.), drawn(42.)));
   assert!(
     fill(&mut vcx, "pick-avatar").as_solid().is_none(),
     "a chosen identity's avatar has the accent gradient"
@@ -1440,7 +1622,7 @@ fn the_identity_picker_draws_its_avatar_and_rows_and_picks(cx: &mut TestAppConte
   click(&mut vcx, "dropdown-pick");
   assert!(picker.read_with(&vcx, |picker, _| picker.is_open()));
   for icon in ["pick-option-0-icon", "pick-option-1-icon"] {
-    assert_eq!(bounds(&mut vcx, icon).size, size(px(30.), px(30.)), "{icon}");
+    assert_eq!(bounds(&mut vcx, icon).size, size(drawn(30.), drawn(30.)), "{icon}");
   }
   let trigger = bounds(&mut vcx, "dropdown-pick");
   assert!(bounds(&mut vcx, "pick-menu").top() > trigger.bottom());

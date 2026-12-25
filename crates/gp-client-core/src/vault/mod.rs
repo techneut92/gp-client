@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 use crate::config::legacy::LegacyConnection;
 use crate::identity::Identity;
 use crate::paths::write_atomic;
+use crate::protocol::Secret;
 use crate::session::snapshot::{IdentitySummary, VaultStatus};
 use format::{Salt, VaultKey};
 
@@ -135,8 +136,19 @@ impl Vault {
     let salt = format::salt_of(bytes).ok_or(VaultError::WrongPin)?;
     let plaintext = format::open(&key, bytes).map_err(|_| VaultError::WrongPin)?;
     match serde_json::from_slice::<Vec<Identity>>(&plaintext) {
-      Ok(identities) => {
+      Ok(mut identities) => {
+        let mut gone = false;
+        for identity in &mut identities {
+          for field in REMOVED {
+            gone |= identity.rest.remove(field).is_some();
+          }
+        }
+        let list = gone.then(|| identities.clone());
         self.state = State::Unlocked { salt, key, identities };
+        // The cookies leave the disk now, not at some later write.
+        if let Some(Err(e)) = list.map(|list| self.commit(list)) {
+          tracing::warn!("the remembered sign-ins stay in the vault file until its next write: {e:?}");
+        }
         Ok(())
       }
       Err(e) => {
@@ -238,6 +250,20 @@ impl Vault {
     Ok(true)
   }
 
+  /// Removes the remembered PIN `refused` of every identity that gives it to the card of `certificate`, whatever its
+  /// name is by now. `Ok(false)` when none has it.
+  pub fn forget_pin(&mut self, certificate: &str, refused: &Secret) -> Result<bool, VaultError> {
+    let mut list = self.identities()?.to_vec();
+    let mut forgotten = false;
+    for identity in &mut list {
+      forgotten |= identity.cert_uri().as_deref() == Some(certificate) && identity.forget_pin(refused);
+    }
+    if forgotten {
+      self.commit(list)?;
+    }
+    Ok(forgotten)
+  }
+
   /// The 1.6.1 migration: the connection settings that used to be global go onto every identity.
   pub fn seed_legacy(&mut self, legacy: &LegacyConnection) -> Result<(), VaultError> {
     let mut list = self.identities()?.to_vec();
@@ -262,6 +288,9 @@ impl Vault {
     Ok(())
   }
 }
+
+/// What 2.0 and 2.1 stored for "Remember sign-in", which is gone: the switch, and the portal's cookies.
+const REMOVED: [&str; 2] = ["remember_sign_in", "saved_sign_in"];
 
 fn write_sealed(path: &Path, key: &VaultKey, salt: &Salt, identities: &[Identity]) -> Result<(), VaultError> {
   let plaintext = plaintext(identities).map_err(|e| VaultError::Write { detail: e.to_string() })?;
@@ -298,7 +327,6 @@ mod tests {
   use zeroize::Zeroizing;
 
   use super::*;
-  use crate::protocol::Secret;
 
   fn unlocked(dir: &Path, names: &[&str]) -> Vault {
     let identities = names
@@ -344,6 +372,27 @@ mod tests {
     let vault = unlocked(dir.path(), &["a"]);
     let status = Vault::load(vault.path.clone()).status();
     assert!(status.exists && !status.unlocked && !status.unreadable);
+  }
+
+  #[test]
+  fn a_refused_pin_is_forgotten_for_its_certificate() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = unlocked(dir.path(), &["a", "same card", "other pin", "other certificate"]);
+    let mut list = vault.identities().unwrap().to_vec();
+    for (identity, (id, pin)) in list
+      .iter_mut()
+      .zip([("01", "1111"), ("01", "1111"), ("01", "2222"), ("02", "1111")])
+    {
+      identity.cert_id = id.into();
+      identity.pin = pin.into();
+    }
+    vault.commit(list.clone()).unwrap();
+    let uri = list[0].cert_uri().unwrap();
+    assert_eq!(vault.forget_pin(&uri, &Secret::new("3333")), Ok(false));
+    assert_eq!(vault.forget_pin(&uri, &Secret::new("1111")), Ok(true));
+    let vault = reopen(&vault);
+    let left: Vec<_> = vault.identities().unwrap().iter().map(|i| i.pin.expose()).collect();
+    assert_eq!(left, ["", "", "2222", "1111"]);
   }
 
   #[test]
@@ -409,9 +458,12 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("identities.enc");
     let key = Zeroizing::new([3; format::KEY_LEN]);
-    let plaintext = br#"[{"name":"Work","saved_sign_in":"cookie-SECRET-4711"}]"#;
+    let plaintext = br#"[{"name":"Work","last_cert":"cookie-SECRET-4711"}]"#;
     std::fs::write(&path, format::seal(&key, &format::new_salt(), plaintext)).unwrap();
 
+    // With one subscriber in the process, a test on another thread that logs the same line first
+    // decides that nobody listens to it.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
     let log = Log::default();
     let writer = log.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -423,6 +475,27 @@ mod tests {
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     assert!(text.contains("do not decode"), "{text}");
     assert!(!text.contains("SECRET"), "{text}");
+  }
+
+  #[test]
+  fn an_unlock_takes_the_remembered_sign_ins_off_the_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("identities.enc");
+    let key = Zeroizing::new([3; format::KEY_LEN]);
+    let salt = format::new_salt();
+    let before = br#"[{"name":"Work","portal":"vpn.example.com","remember_sign_in":true,"saved_sign_in":{"user_auth_cookie":"cookie-ABCDEF"},"from_a_later_2x":1}]"#;
+    std::fs::write(&path, format::seal(&key, &salt, before)).unwrap();
+    Vault::load(path.clone()).unlock_with_key(key.clone()).unwrap();
+    let after = std::fs::read(&path).unwrap();
+    let text = String::from_utf8(format::open(&key, &after).unwrap().to_vec()).unwrap();
+    assert!(!text.contains("cookie") && !text.contains("sign_in"), "{text}");
+    assert!(
+      text.contains("vpn.example.com") && text.contains("from_a_later_2x"),
+      "{text}"
+    );
+
+    Vault::load(path.clone()).unlock_with_key(key).unwrap();
+    assert!(std::fs::read(&path).unwrap() == after, "nothing to remove, so no write");
   }
 
   #[test]
@@ -497,13 +570,15 @@ mod tests {
 
   #[test]
   fn writes_are_atomic_and_private() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let vault = unlocked(dir.path(), &["a"]);
-    assert_eq!(
-      std::fs::metadata(&vault.path).unwrap().permissions().mode() & 0o777,
-      0o600
-    );
+    let file = std::fs::metadata(&vault.path).unwrap();
+    assert!(file.is_file());
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      assert_eq!(file.permissions().mode() & 0o777, 0o600);
+    }
     let entries: Vec<_> = std::fs::read_dir(dir.path())
       .unwrap()
       .map(|e| e.unwrap().file_name())

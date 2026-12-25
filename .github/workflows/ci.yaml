@@ -63,10 +63,52 @@ jobs:
           LANGUAGE: en
         run: cargo test -p gp-client --features capture --locked
 
+      # Windows has a smaller design. This draws it here, without goldens: every text of every language has to
+      # fit in it too.
+      - name: cargo test --features windows-design
+        env:
+          LANGUAGE: en
+        run: cargo test -p gp-client --features windows-design --locked
+
+      # It compiles the fixtures of the captures and the views of the app in a program of its own.
+      - name: Build the demo
+        run: cargo build -p gp-client --features demo --bin demo --locked
+
       - name: Upload the captures and report.html
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: capture
-          path: target/capture
+          path: |
+            target/capture
+            target/capture-windows
           overwrite: true
+
+  windows:
+    name: clippy and cargo test on Windows
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Keep the line ends of the repository
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      - name: Install NASM for the assembly of aws-lc-sys
+        run: |
+          choco install nasm --version 3.2.0 --yes --no-progress
+          & "$env:ProgramFiles\NASM\nasm.exe" -v
+          Add-Content $env:GITHUB_PATH "$env:ProgramFiles\NASM"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      # Without the feature capture, so without the golden test: its pictures are those of Linux.
+      - name: cargo test
+        run: cargo test --workspace --locked --no-fail-fast

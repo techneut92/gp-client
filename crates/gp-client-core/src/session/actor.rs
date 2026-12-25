@@ -1,32 +1,28 @@
 //! The session actor (design 1.7): one task for the life of the process that owns the backend connection,
 //! the current attempt and its job. It is the only writer of [`ConnSnapshot`] and of the backend gate.
 //! Calls that change the backend's state are awaited here, one at a time, so a cancel that arrives
-//! during `ConnectAuth` is handled after its reply (R2). Beside it, [`inbox`] reads the commands and both
-//! signal streams all the time and hands them over in order.
+//! during `ConnectAuth` is handled after its reply (R2). Beside it, [`inbox`] reads the commands and the
+//! backend's events all the time and hands them over in order.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use futures::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use zbus::message::Sequence;
-use zbus::{Message, MessageStream};
 
 use super::jobs::{self, Input, JobCtx, JobEnd, JobEvent, Prepared, write_back};
 use super::notices::{self, Edge, Edges, Key};
 use super::snapshot::{Challenge, ConnSnapshot, CoreEvent, GatewaySignInPrompt, IdentitySummary, Latency, Phase, Step};
 use super::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, ProxyRefusal, SessionCommand, view};
-use crate::backend::{Activation, Backend, CallError, GateRead, internal};
-use crate::identity::{AuthMethod, GatewayModeSetting, Identity, StoredGateway, StoredSignIn};
+use crate::backend::{Activation, Backend, BackendEvent, CallError, Events, GateRead, Position, internal};
+use crate::identity::{AuthMethod, GatewayModeSetting, Identity, StoredGateway};
 use crate::protocol::{
   AuthCredential, AuthPrompt, AuthPromptKind, ClientCertificate, ConnectedInfo, DisconnectReason, Extension, Failure,
-  FailureKind, Gateway, ProbeReply, ProbeRequest, PromptAnswer, Secret, ServiceState, SignInUse, TunnelStatistics,
-  VpnState,
+  FailureKind, Gateway, ProbeReply, PromptAnswer, Secret, ServiceState, TunnelStatistics, VpnState,
 };
-use crate::runtime::CoreState;
+use crate::runtime::{CoreState, CurrentName, SessionCookies};
 use crate::sso::helper::OneHelper;
 use crate::sso::{Prompt, Tries};
 use crate::system::BackendGate;
@@ -36,6 +32,28 @@ const QUIT_CAP: Duration = Duration::from_secs(3);
 /// The longest sleep before the session warning looks at the wall clock again: tokio's clock stops
 /// during suspend.
 const WARNING_RECHECK: Duration = Duration::from_secs(30);
+/// For the log, and the detail of a command that finds no backend, which the footer log shows.
+const NO_BACKEND: &str = if cfg!(windows) {
+  "no connection to the backend"
+} else {
+  "no D-Bus connection to the backend"
+};
+/// For the log, and the detail of an attempt that ends with the backend.
+const BACKEND_LEFT: &str = if cfg!(windows) {
+  "the backend stopped"
+} else {
+  "the backend left the bus"
+};
+const BACKEND_CAME: &str = if cfg!(windows) {
+  "connected to the backend as"
+} else {
+  "the backend is on the bus as"
+};
+const CONNECTION_LOST: &str = if cfg!(windows) {
+  "nothing looks for the backend any more"
+} else {
+  "the D-Bus connection closed"
+};
 
 fn now_secs() -> u64 {
   SystemTime::now()
@@ -53,11 +71,12 @@ struct Local {
 /// The phase, step and challenge of a snapshot.
 type Shown = (Phase, Option<Step>, Option<Challenge>);
 
-/// One GUI attempt, from the connect command to its end; a saved sign-in rejected and replaced by an
-/// interactive one stays the same attempt.
+/// One GUI attempt, from the connect command to its end.
 struct Attempt {
   /// The copy taken at connect; `None` for an attempt found running at the backend.
   identity: Option<Identity>,
+  cookies: SessionCookies,
+  name: CurrentName,
   /// The backend's attempt id, once `ConnectAuth` answered.
   id: Option<u64>,
   /// The backend's unique name then.
@@ -68,13 +87,11 @@ struct Attempt {
   disconnect_sent: bool,
   /// How the attempt ends when the backend's `Disconnected` arrives, for an end the GUI decided.
   pending_end: Option<DisconnectReason>,
-  saved: bool,
-  saved_retry_done: bool,
+  /// With `pending_end`: why the proxy ended it.
+  refused: Option<ProxyRefusal>,
   password_sent: bool,
   retry: Option<Tries>,
   connected_once: bool,
-  sign_in_taken: bool,
-  gateway_rewritten: bool,
   latencies: Vec<Latency>,
 }
 
@@ -82,6 +99,8 @@ impl Attempt {
   fn new(identity: Option<Identity>) -> Self {
     Self {
       identity,
+      cookies: SessionCookies::default(),
+      name: CurrentName::default(),
       id: None,
       owner: String::new(),
       state: None,
@@ -89,13 +108,10 @@ impl Attempt {
       cancelling: false,
       disconnect_sent: false,
       pending_end: None,
-      saved: false,
-      saved_retry_done: false,
+      refused: None,
       password_sent: false,
       retry: None,
       connected_once: false,
-      sign_in_taken: false,
-      gateway_rewritten: false,
       latencies: Vec::new(),
     }
   }
@@ -172,18 +188,6 @@ fn next_poll(planned: Instant, now: Instant) -> Instant {
   planned.max(now) + STATISTICS_EVERY
 }
 
-/// Whether a sign-in issued to `copy`, the identity as the attempt took it, belongs on `stored`: as
-/// [`Identity::reconcile`] keeps one across an edit from `copy` to `stored` (6.3 rule 7), so only while
-/// `stored` remembers sign-ins for the same portal, user, method and certificate.
-fn keeps_sign_in(stored: &Identity, copy: &Identity) -> bool {
-  let mut kept = stored.clone();
-  kept.reconcile(Some(&Identity {
-    saved_sign_in: Some(StoredSignIn::default()),
-    ..copy.clone()
-  }));
-  kept.saved_sign_in.is_some()
-}
-
 /// The last `State()` reply applied: its owner, where it was received and what it said. That owner's
 /// signals received before it are older, unless the backend sent one between reading its state and
 /// sending the reply (3.7): one that says something else gets a `State()` of its own once the inbox is
@@ -239,10 +243,13 @@ struct Actor {
   warning: Option<Warning>,
   quit: Option<oneshot::Sender<()>>,
   vpnc_key: Option<Vec<IdentitySummary>>,
-  barrier: Option<Barrier<Sequence>>,
+  barrier: Option<Barrier<Position>>,
   /// An attempt of this app's ended before the backend gave it an id, while it ignored the states of
   /// any other; `State()` shows what runs now.
   resync_due: bool,
+  /// On Windows, this app's attempt that ended with its connection. The backend can run on, and then still ends
+  /// it: until it is done, that is no attempt of another client. A new backend on the bus never has it.
+  left: Option<u64>,
   /// A state older than the last `State()` reply said something else; `State()` follows once the
   /// inbox holds nothing more.
   recheck_due: bool,
@@ -257,17 +264,8 @@ struct Actor {
 /// What [`inbox`] hands the actor, in the order it arrived.
 enum Inbox {
   Command(SessionCommand),
-  Owner {
-    old: String,
-    new: String,
-  },
-  /// A `StateChanged` from `owner`, the owner of the bus name then, received at `at`.
-  State {
-    owner: String,
-    at: Sequence,
-    state: ServiceState,
-  },
-  /// The connection to the bus closed.
+  Backend(BackendEvent),
+  /// The connection to the backend is gone for good.
   Lost,
 }
 
@@ -280,9 +278,9 @@ enum Wake {
   App,
 }
 
-async fn next(stream: &mut Option<MessageStream>) -> Option<zbus::Result<Message>> {
-  match stream {
-    Some(stream) => stream.next().await,
+async fn next(events: &mut Option<Events>) -> Option<BackendEvent> {
+  match events {
+    Some(events) => events.next().await,
     None => std::future::pending().await,
   }
 }
@@ -294,67 +292,30 @@ async fn at(instant: Option<Instant>) {
   }
 }
 
-/// The two signal streams and the owner of the bus name when they were set up; `None` for a stream
-/// that could not be set up.
-struct Streams {
-  signals: Option<MessageStream>,
-  owners: Option<MessageStream>,
-  owner: Option<String>,
-}
-
-/// Reads the commands and both streams for the life of the session, also while the actor awaits a
-/// call: a stream whose queue fills stops the connection's reader, and with it the reply the actor
-/// waits for. Starts before the bus connection, so a quit is bounded to [`QUIT_CAP`] also while the
-/// bus does not answer, and reads the streams once they arrive. Keeps only the owner's states and
-/// counts the cancels it hands over. A stream ends only with the connection, which zbus reports as an
-/// error first.
+/// Reads the commands and the events for the life of the session, also while the actor awaits a call:
+/// a queue of events that fills stops the connection's reader, and with it the reply the actor waits
+/// for. Starts before the connection, so a quit is bounded to [`QUIT_CAP`] also while the bus does not
+/// answer, and reads the events once they arrive. Counts the cancels it hands over.
 async fn inbox(
   mut commands: mpsc::UnboundedReceiver<SessionCommand>,
-  streams: oneshot::Receiver<Streams>,
+  arriving: oneshot::Receiver<Events>,
   actor: mpsc::UnboundedSender<Inbox>,
   cancels: Arc<AtomicU64>,
 ) {
-  let mut streams = Some(streams);
-  let (mut signals, mut owners, mut owner) = (None, None, None);
+  let mut arriving = Some(arriving);
+  let mut events = None;
   loop {
     let item = tokio::select! {
       biased;
-      arrived = async { streams.as_mut().expect("guarded").await }, if streams.is_some() => {
-        streams = None;
-        if let Ok(arrived) = arrived {
-          (signals, owners, owner) = (arrived.signals, arrived.owners, arrived.owner);
-        }
+      arrived = async { arriving.as_mut().expect("guarded").await }, if arriving.is_some() => {
+        arriving = None;
+        events = arrived.ok();
         continue;
       }
-      message = next(&mut owners) => match message {
-        Some(Ok(message)) => {
-          let Some((old, new)) = Backend::owner_change(&message) else { continue };
-          if !old.is_empty() && owner.as_deref() == Some(old.as_str()) {
-            owner = None;
-          }
-          if !new.is_empty() {
-            owner = Some(new.clone());
-          }
-          Inbox::Owner { old, new }
-        }
-        _ => {
-          (owners, signals) = (None, None);
-          Inbox::Lost
-        }
-      },
-      message = next(&mut signals) => match message {
-        Some(Ok(message)) => {
-          let (Some(from), Some(state)) = (owner.clone(), Backend::state_of(&message, owner.as_deref())) else {
-            continue;
-          };
-          Inbox::State {
-            owner: from,
-            at: message.recv_position(),
-            state,
-          }
-        }
-        _ => {
-          (owners, signals) = (None, None);
+      event = next(&mut events) => match event {
+        Some(event) => Inbox::Backend(event),
+        None => {
+          events = None;
           Inbox::Lost
         }
       },
@@ -387,45 +348,26 @@ fn capped(reply: oneshot::Sender<()>) -> oneshot::Sender<()> {
   done
 }
 
-async fn streams(backend: &Backend) -> Streams {
-  let signals = backend
-    .state_changes()
-    .await
-    .inspect_err(|e| tracing::error!("{e}"))
-    .ok();
-  let owners = backend
-    .owner_changes()
-    .await
-    .inspect_err(|e| tracing::error!("{e}"))
-    .ok();
-  Streams {
-    signals,
-    owners,
-    owner: backend.owner().await,
-  }
-}
-
 pub(super) async fn run(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<SessionCommand>) {
   let (job_tx, mut job_rx) = mpsc::unbounded_channel();
   let (ping_tx, mut ping_rx) = mpsc::unbounded_channel();
   let mut app = core.app.subscribe();
   let (inbox_tx, mut inbox_rx) = mpsc::unbounded_channel();
-  let (streams_tx, streams_rx) = oneshot::channel();
+  let (events_tx, events_rx) = oneshot::channel();
   let cancels = Arc::new(AtomicU64::new(0));
-  tokio::spawn(inbox(commands, streams_rx, inbox_tx, Arc::clone(&cancels)));
-  let backend = Backend::connect(core.options.bus)
+  tokio::spawn(inbox(commands, events_rx, inbox_tx, Arc::clone(&cancels)));
+  let backend = Backend::connect(&core.options.bus)
     .await
-    .inspect_err(|e| tracing::error!("no D-Bus connection for the backend: {e}"))
+    .inspect_err(|e| tracing::error!("{NO_BACKEND}: {e}"))
     .ok();
   let owner = match &backend {
     Some(backend) => {
-      let streams = streams(backend).await;
-      let owner = streams.owner.clone();
-      let _ = streams_tx.send(streams);
+      let (events, owner) = backend.events().await;
+      let _ = events_tx.send(events);
       owner
     }
     None => {
-      drop(streams_tx);
+      drop(events_tx);
       None
     }
   };
@@ -452,6 +394,7 @@ pub(super) async fn run(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<
     vpnc_key: None,
     barrier: None,
     resync_due: false,
+    left: None,
     recheck_due: false,
     cancels,
     cancels_seen: 0,
@@ -534,8 +477,8 @@ impl Actor {
   async fn wake(&mut self, wake: Wake) {
     match wake {
       Wake::Inbox(Inbox::Command(command)) => self.command(command).await,
-      Wake::Inbox(Inbox::Owner { old, new }) => self.on_owner(old, new).await,
-      Wake::Inbox(Inbox::State { owner, at, state }) => {
+      Wake::Inbox(Inbox::Backend(BackendEvent::Owner { old, new })) => self.on_owner(old, new).await,
+      Wake::Inbox(Inbox::Backend(BackendEvent::State { owner, at, state })) => {
         match Barrier::received(self.barrier.as_ref(), &owner, &at, &state) {
           Received::Apply => self.on_state(&owner, state.attempt, state.state).await,
           Received::Older => tracing::trace!("a state older than the last State() reply: skipped"),
@@ -545,6 +488,8 @@ impl Actor {
           }
         }
       }
+      #[cfg(windows)]
+      Wake::Inbox(Inbox::Backend(BackendEvent::Gate(read))) => self.set_gate(read),
       Wake::Inbox(Inbox::Lost) => self.on_lost(),
       Wake::Job(generation, event) => self.on_job(generation, event).await,
       Wake::Ping(ping) => self.on_ping(ping),
@@ -662,21 +607,27 @@ impl Actor {
     if self.gate != Some(BackendGate::Ok) {
       self.read_gate(Activation::Allowed).await;
     }
-    let identity = self.core.identity(&name).await;
+    // Before the identity: an edit in between costs a sign-in then, and gives no session to another user.
+    let cookies = self.core.session_cookies(&name);
+    let identity = self.core.identity_to_connect(&name).await;
     self.seq += 1;
     self.identity_name = Some(name);
     self.ended = None;
     self.proxy_refused = None;
     let refused = match (&self.backend, self.gate, identity) {
-      (None, ..) => Err(internal("no D-Bus connection to the backend")),
+      (None, ..) => Err(internal(NO_BACKEND)),
       (_, Some(BackendGate::Ok), Ok(identity)) => Ok(identity),
       (_, Some(BackendGate::Ok), Err(e)) => Err(internal(format!("identity not read: {e:?}"))),
       (_, gate, _) => Err(internal(format!("backend not usable: {gate:?}"))),
     };
     match refused {
-      Ok(identity) => {
-        self.attempt = Some(Attempt::new(Some(identity.clone())));
-        self.start_prepare(identity, true);
+      Ok((identity, name)) => {
+        self.attempt = Some(Attempt {
+          cookies,
+          name,
+          ..Attempt::new(Some(identity.clone()))
+        });
+        self.start_prepare(identity);
         self.publish();
       }
       Err(failure) => {
@@ -689,6 +640,8 @@ impl Actor {
   /// One job at a time: a new one stops the one before (2.1).
   fn spawn_job(&mut self, kind: JobKind) -> Option<JobCtx> {
     let backend = self.backend.clone()?;
+    let attempt = self.attempt.as_ref()?;
+    let (cookies, name) = (Arc::clone(&attempt.cookies), Arc::clone(&attempt.name));
     self.discard_job();
     self.generation += 1;
     let (inputs, inputs_rx) = mpsc::unbounded_channel();
@@ -707,12 +660,14 @@ impl Actor {
       inputs: inputs_rx,
       cancel,
       one_helper: Arc::clone(&self.one_helper),
+      cookies,
+      name,
     })
   }
 
-  fn start_prepare(&mut self, identity: Identity, use_saved: bool) {
+  fn start_prepare(&mut self, identity: Identity) {
     if let Some(ctx) = self.spawn_job(JobKind::Prepare) {
-      tokio::spawn(ctx.prepare(identity, use_saved));
+      tokio::spawn(ctx.prepare(identity));
     }
   }
 
@@ -774,29 +729,44 @@ impl Actor {
           self.send_answer(prompt_id, &answer).await;
         }
       }
-      JobEnd::ProxyRefused(_) if cancelled => self.end_attempt(DisconnectReason::User),
-      JobEnd::ProxyRefused(refusal) => self.refuse_proxy(refusal),
-      JobEnd::Ended(reason) => {
-        let reason = if cancelled { DisconnectReason::User } else { reason };
-        if a.id.is_some() {
-          if !a.cancelling {
-            a.pending_end = Some(reason);
-          }
-          a.cancelling = true;
-          self.disconnect_backend().await;
-        } else {
-          self.end_attempt(reason);
+      JobEnd::ProxyRefused(refusal) => {
+        if !cancelled {
+          tracing::warn!("an identity with a proxy goes no further: {refusal}");
+          a.refused = Some(refusal);
         }
+        self
+          .job_ended(
+            cancelled,
+            DisconnectReason::Failed {
+              failure: internal(refusal.to_string()),
+            },
+          )
+          .await;
       }
+      JobEnd::Ended(reason) => self.job_ended(cancelled, reason).await,
     }
     self.publish();
   }
 
-  async fn connect_auth(&mut self, prepared: Prepared) {
+  /// The attempt ends, once the backend let go of it when it has it.
+  async fn job_ended(&mut self, cancelled: bool, reason: DisconnectReason) {
+    let Some(a) = &mut self.attempt else { return };
+    let reason = if cancelled { DisconnectReason::User } else { reason };
+    if a.id.is_some() {
+      if !a.cancelling {
+        a.pending_end = Some(reason);
+      }
+      a.cancelling = true;
+      self.disconnect_backend().await;
+    } else {
+      self.end_attempt(reason);
+    }
+  }
+
+  async fn connect_auth(&mut self, mut prepared: Prepared) {
     let (Some(a), Some(backend)) = (&mut self.attempt, self.backend.clone()) else {
       return;
     };
-    a.saved = prepared.saved;
     if prepared.forgot
       && let Some(identity) = &mut a.identity
     {
@@ -804,6 +774,9 @@ impl Actor {
       identity.sso_origins.clear();
     }
     a.local.step = Some(Step::ContactingService);
+    if let Some(given) = prepared.given.take() {
+      self.core.card_pins().give(given);
+    }
     self.publish();
     let result = backend.connect_auth(&prepared.request).await;
     drop(prepared);
@@ -831,15 +804,16 @@ impl Actor {
     }
   }
 
-  /// The attempt ends before the backend took anything of it.
+  /// The attempt ends before the backend took a connection of it.
   fn refuse_proxy(&mut self, refusal: ProxyRefusal) {
-    tracing::warn!("nothing sent for an identity with a proxy: {refusal}");
+    tracing::warn!("an identity with a proxy goes no further: {refusal}");
     let failure = internal(refusal.to_string());
     self.end(DisconnectReason::Failed { failure }, Some(refusal));
   }
 
   fn end_attempt(&mut self, reason: DisconnectReason) {
-    self.end(reason, None);
+    let refusal = self.attempt.as_ref().and_then(|a| a.refused);
+    self.end(reason, refusal);
   }
 
   /// An adopted attempt ends without a notice and leaves no `ended`, which would reveal the window.
@@ -847,6 +821,7 @@ impl Actor {
     let key = self.key();
     let ended = self.attempt.take();
     let adopted = ended.as_ref().is_some_and(Attempt::adopted);
+    self.forget_refused_pin(&reason);
     self.resync_due |= ended.is_some_and(|a| !a.adopted() && a.id.is_none());
     self.discard_job();
     self.warning = None;
@@ -865,16 +840,30 @@ impl Actor {
     self.publish();
   }
 
+  /// A remembered PIN that the card refused is removed, so that the next attempt asks for it.
+  fn forget_refused_pin(&self, reason: &DisconnectReason) {
+    let failure = match reason {
+      DisconnectReason::Failed { failure } => Some(failure),
+      DisconnectReason::Dropped { failure, .. } => failure.as_ref(),
+      _ => None,
+    };
+    if let Some(refused) = self.core.card_pins().ended(failure.map(|failure| &failure.kind)) {
+      let core = Arc::clone(&self.core);
+      tokio::spawn(async move { core.forget_card_pin(refused).await });
+    }
+  }
+
   /// The backend is gone while the attempt ran (R7): the end the GUI decided, else `backendStopped`.
   fn backend_gone(&mut self) {
     let Some(a) = &mut self.attempt else { return };
-    tracing::warn!("the backend left the bus during attempt {:?}", a.id);
+    tracing::warn!("{BACKEND_LEFT} during attempt {:?}", a.id);
+    self.left = a.id.filter(|_| cfg!(windows) && !a.adopted());
     let reason = if a.cancelling {
       a.pending_end.take().unwrap_or(DisconnectReason::User)
     } else {
       let failure = Failure {
         kind: FailureKind::BackendStopped,
-        detail: "the backend left the bus".into(),
+        detail: BACKEND_LEFT.into(),
         server: None,
         unsupported: None,
       };
@@ -952,6 +941,7 @@ impl Actor {
     a.disconnect_sent = false;
     a.cancelling = stopping;
     a.pending_end = None;
+    a.refused = None;
     if let Some(reply) = self.quit.take() {
       let _ = reply.send(());
     }
@@ -966,6 +956,7 @@ impl Actor {
       ChallengeAnswer::Cancel => self.disconnect().await,
       ChallengeAnswer::Pin { pin, cert_uri } => self.to_job(Input::Pin { pin, cert_uri }),
       ChallengeAnswer::PastedCallback(url) => self.to_job(Input::Paste(url)),
+      ChallengeAnswer::AllowAdapters => self.to_job(Input::AllowAdapters),
       ChallengeAnswer::Mfa { prompt_id, response } => {
         let answer = PromptAnswer::Mfa {
           response: Secret::new(response.as_str()),
@@ -1071,15 +1062,26 @@ impl Actor {
   }
 
   async fn write_back(&self, change: impl FnOnce(&mut Identity) -> bool + Send + 'static) {
-    if let Some(identity) = self.attempt.as_ref().and_then(|a| a.identity.as_ref()) {
-      write_back(&self.core, identity, change).await;
+    if let Some(Attempt {
+      identity: Some(identity),
+      name,
+      ..
+    }) = &self.attempt
+    {
+      write_back(&self.core, name, identity, change).await;
     }
   }
 
   // ---- backend states
 
   async fn on_state(&mut self, owner: &str, attempt_id: u64, state: VpnState) {
-    if self.attempt.is_none() && view::is_active(&state) {
+    let active = view::is_active(&state);
+    self.left = self.left.filter(|&left| left == attempt_id && active);
+    if self.attempt.is_none() && active {
+      if self.left.is_some() {
+        tracing::debug!("the backend still ends attempt {attempt_id}, which ended with its connection");
+        return;
+      }
       tracing::info!("attempt {attempt_id} runs at the backend without this app; shown read-only");
       let mut adopted = Attempt::new(None);
       adopted.id = Some(attempt_id);
@@ -1117,7 +1119,7 @@ impl Actor {
     }
     match state {
       VpnState::Disconnected { reason } => {
-        self.on_disconnected(reason).await;
+        self.on_disconnected(reason);
         return;
       }
       VpnState::GatewaySelect {
@@ -1133,7 +1135,7 @@ impl Actor {
         self.publish();
         self.on_auth_required(prompt_id, gateway, prompt_kind, rejected).await;
       }
-      VpnState::Connected { info } => self.on_connected(&info).await,
+      VpnState::Connected { info } => self.on_connected(&info),
       _ => {}
     }
     self.schedule_statistics();
@@ -1141,7 +1143,7 @@ impl Actor {
     self.publish();
   }
 
-  async fn on_connected(&mut self, info: &ConnectedInfo) {
+  fn on_connected(&mut self, info: &ConnectedInfo) {
     let key = self.key();
     let Some(a) = &mut self.attempt else { return };
     if !a.connected_once {
@@ -1152,97 +1154,11 @@ impl Actor {
         });
       }
     }
-    let Some(a) = &mut self.attempt else { return };
-    if a.saved && !a.gateway_rewritten {
-      a.gateway_rewritten = true;
-      let gateway = StoredGateway::from(info.gateway.clone());
-      self
-        .write_back(move |stored| match &mut stored.saved_sign_in {
-          Some(saved) if saved.last_gateway != gateway => {
-            saved.last_gateway = gateway;
-            true
-          }
-          _ => false,
-        })
-        .await;
-    }
-    let Some(a) = &mut self.attempt else { return };
-    if info.sign_in == SignInUse::Issued && !a.sign_in_taken {
-      a.sign_in_taken = true;
-      self.take_sign_in().await;
-    }
   }
 
-  /// Takes the issued portal cookies while the stored identity still remembers sign-ins (R19).
-  async fn take_sign_in(&mut self) {
-    let Some(a) = &self.attempt else { return };
-    let (Some(copy), Some(id), Some(backend)) = (a.identity.clone(), a.id, self.backend.clone()) else {
-      return;
-    };
-    let remembers = self
-      .core
-      .identity(&copy.name)
-      .await
-      .is_ok_and(|stored| keeps_sign_in(&stored, &copy));
-    if !remembers {
-      return;
-    }
-    match backend.take_issued_sign_in(id).await {
-      Ok(Some(sign_in)) => {
-        let stored = StoredSignIn::from_wire(sign_in, now_secs());
-        self
-          .write_back(move |identity| {
-            if !keeps_sign_in(identity, &copy) {
-              return false;
-            }
-            identity.saved_sign_in = Some(stored);
-            true
-          })
-          .await;
-        tracing::info!("saved sign-in stored");
-      }
-      Ok(None) => tracing::info!("no issued sign-in to take"),
-      Err(e) => tracing::warn!("TakeIssuedSignIn failed: {}", e.into_failure().detail),
-    }
-  }
-
-  async fn on_disconnected(&mut self, reason: DisconnectReason) {
+  fn on_disconnected(&mut self, reason: DisconnectReason) {
     let Some(a) = &mut self.attempt else { return };
-    let rejected = matches!(
-      &reason,
-      DisconnectReason::Failed {
-        failure: Failure {
-          kind: FailureKind::SavedSignInRejected,
-          ..
-        }
-      }
-    );
-    if rejected && a.saved {
-      if let Some(identity) = &mut a.identity {
-        identity.saved_sign_in = None;
-      }
-      self.write_back(|stored| stored.saved_sign_in.take().is_some()).await;
-      tracing::info!("the saved sign-in was rejected and is forgotten");
-      let Some(a) = &mut self.attempt else { return };
-      if !a.saved_retry_done
-        && !a.cancelling
-        && let Some(identity) = a.identity.clone()
-      {
-        let retry = Attempt {
-          saved_retry_done: true,
-          ..Attempt::new(Some(identity.clone()))
-        };
-        *a = retry;
-        self.start_prepare(identity, false);
-        self.publish();
-        return;
-      }
-    }
-    let reason = self
-      .attempt
-      .as_mut()
-      .and_then(|a| a.pending_end.take())
-      .unwrap_or(reason);
+    let reason = a.pending_end.take().unwrap_or(reason);
     self.end_attempt(reason);
   }
 
@@ -1374,7 +1290,7 @@ impl Actor {
       }
     }
     if !new.is_empty() {
-      tracing::info!("the backend is on the bus as {new}");
+      tracing::info!("{BACKEND_CAME} {new}");
       self.owner = Some(new);
       self.read_gate(Activation::Never).await;
       self.resync().await;
@@ -1406,7 +1322,7 @@ impl Actor {
   /// The one connection of the process (R25) is gone, and the backend with it: the attempt ends as if
   /// the backend had left, and every later call is refused.
   fn on_lost(&mut self) {
-    tracing::error!("the D-Bus connection closed; the backend is out of reach");
+    tracing::error!("{CONNECTION_LOST}; the backend is out of reach");
     self.backend_gone();
     self.backend = None;
     self.owner = None;
@@ -1523,10 +1439,7 @@ impl Actor {
   // ---- VPNC scripts, editor probe
 
   async fn vpnc_scripts(&mut self) -> Result<Vec<String>, Failure> {
-    let backend = self
-      .backend
-      .clone()
-      .ok_or_else(|| internal("no D-Bus connection to the backend"))?;
+    let backend = self.backend.clone().ok_or_else(|| internal(NO_BACKEND))?;
     let scripts = backend.vpnc_scripts().await.map_err(CallError::into_failure)?;
     self.core.set_allowed_vpnc_scripts(Some(scripts.clone())).await;
     Ok(scripts)
@@ -1562,33 +1475,41 @@ impl Actor {
 
   fn editor_probe(&self, form: ProbeForm, reply: oneshot::Sender<ProbeOutcome>) {
     let Some(backend) = self.backend.clone() else {
-      let _ = reply.send(ProbeOutcome::Failed(internal("no D-Bus connection to the backend")));
+      let _ = reply.send(ProbeOutcome::Failed(internal(NO_BACKEND)));
       return;
     };
+    let core = Arc::clone(&self.core);
     tokio::spawn(async move {
-      let _ = reply.send(editor_probe(&backend, form.draft).await);
+      let _ = reply.send(editor_probe(&core, &backend, form.draft).await);
     });
   }
 }
 
 /// Detect in the editor: a read-only `Probe` beside any attempt (R18).
-async fn editor_probe(backend: &Backend, draft: Identity) -> ProbeOutcome {
+async fn editor_probe(core: &Arc<CoreState>, backend: &Backend, draft: Identity) -> ProbeOutcome {
   let mut target = match jobs::target(&draft) {
     Ok(target) => target,
     Err(error) => return ProbeOutcome::ProxyRefused(ProxyRefusal::Stored(error)),
   };
+  let mut given = None;
   target.client_certificate = match draft.auth_method() {
-    AuthMethod::SmartCard => draft.cert_uri().map(|uri| ClientCertificate::Pkcs11 {
-      uri,
-      pin: (!draft.pin.expose().is_empty()).then(|| draft.pin.clone()),
-    }),
+    AuthMethod::SmartCard => match draft.cert_uri() {
+      Some(uri) => match probe_card(core, &uri, &draft.pin).await {
+        Ok(certificate) => {
+          given = Some((uri, draft.pin));
+          Some(certificate)
+        }
+        Err(failure) => return ProbeOutcome::Failed(failure),
+      },
+      None => None,
+    },
     AuthMethod::CertFile => match jobs::certificate_files(&draft).await {
       Ok(certificate) => Some(certificate),
       Err(failure) => return ProbeOutcome::Failed(failure),
     },
     AuthMethod::Auto | AuthMethod::Saml | AuthMethod::Password => None,
   };
-  match backend.probe(&ProbeRequest { target }).await {
+  match jobs::probe(core, backend, target, given).await {
     Ok(ProbeReply::Prompt {
       prompt: AuthPrompt::Saml { supports_browser, .. },
     }) => ProbeOutcome::Saml { supports_browser },
@@ -1604,6 +1525,15 @@ async fn editor_probe(backend: &Backend, draft: Identity) -> ProbeOutcome {
     Ok(ProbeReply::Error { failure }) => ProbeOutcome::Failed(failure),
     Err(error) => probe_refused(error),
   }
+}
+
+async fn probe_card(core: &Arc<CoreState>, uri: &str, pin: &Secret) -> Result<ClientCertificate, Failure> {
+  jobs::card_request(core, uri, pin).await?.ok_or_else(|| {
+    crate::sso::failure(
+      FailureKind::TokenRemoved,
+      "Windows does not list the certificate of this identity",
+    )
+  })
 }
 
 fn probe_refused(error: CallError) -> ProbeOutcome {
@@ -1659,6 +1589,7 @@ mod tests {
       message: "code".into(),
     };
     let pin = Challenge::Pin {
+      missing: false,
       card: "piv_II".into(),
       module: String::new(),
       certs: Vec::new(),
@@ -1724,38 +1655,6 @@ mod tests {
     assert_eq!(next_poll(planned, planned), planned + STATISTICS_EVERY);
     let late = planned + Duration::from_secs(20);
     assert_eq!(next_poll(planned, late), late + STATISTICS_EVERY);
-  }
-
-  #[test]
-  fn a_sign_in_stays_with_its_target() {
-    let copy = Identity {
-      name: "work".into(),
-      portal: "vpn.example.com".into(),
-      username: "alice".into(),
-      remember_sign_in: true,
-      ..Identity::default()
-    };
-    assert!(keeps_sign_in(&copy, &copy));
-    type Change = fn(&mut Identity);
-    let changes: [(&str, Change); 7] = [
-      ("remember off", |i| i.remember_sign_in = false),
-      ("portal", |i| i.portal = "other.example.com".into()),
-      ("username", |i| i.username = "bob".into()),
-      ("method", |i| i.set_auth_method(AuthMethod::Saml)),
-      ("certificate", |i| i.cert_id = "02".into()),
-      ("certificate file", |i| i.cert_file = "/other.pem".into()),
-      ("key file", |i| i.key_file = "/other.key".into()),
-    ];
-    for (what, change) in changes {
-      let mut stored = copy.clone();
-      change(&mut stored);
-      assert!(!keeps_sign_in(&stored, &copy), "{what}");
-    }
-    let unrelated = Identity {
-      hip: true,
-      ..copy.clone()
-    };
-    assert!(keeps_sign_in(&unrelated, &copy), "a change outside the sign-in target");
   }
 
   #[test]

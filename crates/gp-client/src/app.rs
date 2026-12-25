@@ -60,6 +60,14 @@ fn handle(command: UiCmd, cx: &mut App) {
   }
 }
 
+/// Opens the command channel and runs what comes in.
+pub(crate) fn listen(cx: &mut App) -> UnboundedSender<UiCmd> {
+  let (sender, receiver) = unbounded();
+  cx.set_global(Commands(sender.clone()));
+  drain(receiver, cx);
+  sender
+}
+
 fn drain(mut commands: UnboundedReceiver<UiCmd>, cx: &mut App) {
   cx.spawn(async move |cx| {
     while let Some(command) = commands.next().await {
@@ -72,29 +80,34 @@ fn drain(mut commands: UnboundedReceiver<UiCmd>, cx: &mut App) {
 /// The toolkit, widget keys, fonts and window registry, before the first window opens; the capture runs
 /// it too.
 pub(crate) fn init(cx: &mut App) {
+  theme::fonts::register(cx);
+  setup(cx);
+}
+
+/// `init` for a text system that has the fonts already.
+pub(crate) fn setup(cx: &mut App) {
   gpui_kit::init(cx);
   widgets::init(cx);
-  theme::fonts::register(cx);
   windows::init(cx);
 }
 
 pub(crate) fn run(start: Start) {
-  let (sender, receiver) = unbounded();
   gpui_kit::application()
     .with_assets(Assets)
     .with_quit_mode(QuitMode::Explicit)
     .run(move |cx| {
+      // The task bar and the notifications name the app by it.
+      #[cfg(windows)]
+      cx.set_app_identity(gp_client_core::APP_ID, crate::i18n::app_name());
       init(cx);
-      cx.set_global(Commands(sender.clone()));
+      let reveal = listen(cx);
       let store = store::init(start.core.clone(), cx);
       tray::start(start.core.clone(), cx);
       if let Some(listener) = start.listener {
-        let reveal = sender.clone();
         single_instance::serve(listener, &start.core, move || {
           let _ = reveal.unbounded_send(UiCmd::Reveal);
         });
       }
-      drain(receiver, cx);
       if start.hidden || store.read(cx).app.config.start_minimized {
         windows::start_hidden(cx);
       } else {

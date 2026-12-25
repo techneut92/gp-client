@@ -10,14 +10,13 @@ use gp_client_core::session::snapshot::{AppSnapshot, ConnSnapshot, IdentitySumma
 use gp_client_core::system::RestartKind;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
-  relative,
+  AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div, relative,
 };
 
 use super::{DASH, IconLink, MainView, elapsed, expires_soon, or_dash};
 use crate::store::{self, MainRoute, SettingsTab};
-use crate::theme::gradient;
 use crate::theme::tokens::*;
+use crate::theme::{gradient, px, text_px};
 use crate::views::unix_now_ms;
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card::{self, DetailCard, DetailRow};
@@ -55,8 +54,11 @@ impl MainView {
         .into_any_element();
     }
     let body: Vec<AnyElement> = match kind {
-      0 | 3 => vec![self.identity_card(app, cx), manage_link().into_any_element()],
-      2 | 4 => self.connected_card(conn, cx),
+      0 | 3 => vec![
+        self.identity_card(app, banner.is_some(), cx),
+        manage_link().into_any_element(),
+      ],
+      2 | 4 => self.connected_card(conn, banner.is_some(), cx),
       _ => challenge.into_iter().collect(),
     };
     ScrollArea::new("main", &self.scroll)
@@ -65,7 +67,8 @@ impl MainView {
           .w_full()
           .px(px(18.))
           .pt(px(6.))
-          .pb(px(14.))
+          // Less below a full screen lets one more line fit without scrolling.
+          .pb(px(6.))
           .flex()
           .flex_col()
           .children(banner)
@@ -75,7 +78,8 @@ impl MainView {
       .into_any_element()
   }
 
-  fn identity_card(&mut self, app: &AppSnapshot, cx: &mut Context<Self>) -> AnyElement {
+  /// The picker with the rows of the chosen identity; `banner` says that the update banner is above it.
+  fn identity_card(&mut self, app: &AppSnapshot, banner: bool, cx: &mut Context<Self>) -> AnyElement {
     let Some(selected) = self.selected(app).cloned() else {
       return empty_card();
     };
@@ -96,6 +100,12 @@ impl MainView {
         state.select(Some(&selected.name), cx);
       }
     });
+    let chips = self.chips(&selected);
+    // What has no room for rows of the usual height. A refused script takes two lines.
+    let tight = match DESIGN {
+      Design::Linux => chips.len() > if banner { 3 } else { 4 },
+      Design::Windows => banner || selected.vpnc_script_rejected || chips.len() > 4,
+    };
     card::card()
       .child(card::label(i18n::main_identity()))
       .child(
@@ -105,7 +115,7 @@ impl MainView {
             .placeholder_sub(i18n::main_add_one_to_connect()),
         ),
       )
-      .child(DetailCard::new(self.chips(&selected)))
+      .child(DetailCard::new(chips).tight(tight))
       .into_any_element()
   }
 
@@ -140,7 +150,9 @@ impl MainView {
           match found {
             None => rows.push(DetailRow::new(i18n::main_certificate(), i18n::main_reading_token())),
             Some(Some(cert)) => {
-              let slot = if cert.slot.is_empty() {
+              let slot = if cert.from_windows() {
+                cert.cn().to_owned()
+              } else if cert.slot.is_empty() {
                 i18n::main_cert_id(&cert.id)
               } else {
                 cert.slot.clone()
@@ -154,6 +166,10 @@ impl MainView {
                 };
                 rows.push(DetailRow::new(i18n::main_expires(), cert.expiry.clone()).color(color));
               }
+            }
+            // The name of a container says nothing to people.
+            Some(None) if cfg!(windows) => {
+              rows.push(DetailRow::new(i18n::main_certificate(), i18n::main_token_not_present()).color(MUTED));
             }
             Some(None) => {
               rows.push(DetailRow::new(
@@ -174,26 +190,31 @@ impl MainView {
   }
 
   /// The tiles and the detail card of a connection (ui-main 7.4) with the session row and the
-  /// Details link (1.18).
-  fn connected_card(&self, conn: &ConnSnapshot, cx: &mut Context<Self>) -> Vec<AnyElement> {
+  /// Details link (1.18). `banner` says that the update banner is above it.
+  fn connected_card(&self, conn: &ConnSnapshot, banner: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
     let info = conn.connected.as_deref();
     let ip = info
       .and_then(|i| i.tunnel.ipv4.as_ref().or(i.tunnel.ipv6.as_ref()))
       .map_or_else(|| DASH.to_owned(), |a| a.address.clone());
     let interface = info.map_or_else(|| DASH.to_owned(), |i| or_dash(&i.tunnel.interface));
+    let notice = self.skipped_notice(info, cx);
+    // With both of these the texts of the design of Windows leave a little too little of the window.
+    let tight = DESIGN == Design::Windows && banner && notice.is_some();
+    let gap = |size: f32, less: f32| px(if tight { less } else { size });
     let tiles = div()
       .flex()
       .gap(px(10.))
-      .mb(px(12.))
+      .mb(gap(12., 8.))
       .child(card::tile(i18n::main_your_ip(), ip, TILE_IP_VALUE))
       .child(card::tile(i18n::main_interface(), interface, TEXT));
     let portal = info.map_or_else(|| DASH.to_owned(), |i| or_dash(&i.portal));
     let gateway = info.map_or_else(|| DASH.to_owned(), gateway_label);
-    let rows = vec![
+    let rows = [
       card::detail_row(DetailRow::new(i18n::main_portal(), portal)),
       card::detail_row(DetailRow::new(i18n::main_gateway(), gateway)),
       self.session_row(info, cx),
     ];
+    let rows = rows.map(|row| row.when(tight, |row| row.py(px(8.))));
     let open = self.act(cx, |this, _, cx| {
       this.store.update(cx, |store, cx| {
         store.ui.main_route = MainRoute::Details;
@@ -201,18 +222,17 @@ impl MainView {
       });
       store::core(cx).set_details_open(true);
     });
-    let mut card: Vec<AnyElement> = self
-      .skipped_notice(info, cx)
-      .map(IntoElement::into_any_element)
+    let mut card: Vec<AnyElement> = notice
+      .map(|notice| notice.py(gap(10., 7.)).mb(gap(12., 7.)).into_any_element())
       .into_iter()
       .collect();
     card.extend([
       tiles.into_any_element(),
-      frame(rows).into_any_element(),
+      frame(rows.into()).into_any_element(),
       div()
         .flex()
         .justify_end()
-        .mt(px(4.))
+        .mt(gap(4., 0.))
         .child(
           Button::new("details", Kind::Link)
             .label(i18n::main_details())
@@ -239,7 +259,6 @@ impl MainView {
     Some(
       strip()
         .debug_selector(|| "engine-skipped".into())
-        .mb(px(12.))
         .child(div().flex_1().min_w_0().child(i18n::main_engine_skipped(names)))
         .child(
           WindowButton::new("engine-skipped-close", Icon::Close, 11., 2.2, i18n::common_close())
@@ -262,14 +281,14 @@ impl MainView {
       (None, Some(s)) if s.extension == Extension::InProgress => Some(
         Button::new("extend", Kind::Link)
           .label(i18n::main_session_extending())
-          .pad(6., 0.)
+          .in_line()
           .disabled(true)
           .into_any_element(),
       ),
       (None, Some(s)) if s.can_extend => Some(
         Button::new("extend", Kind::Link)
           .label(i18n::main_extend_session())
-          .pad(6., 0.)
+          .in_line()
           .on_click(|_, cx| store::core(cx).extend_session())
           .into_any_element(),
       ),
@@ -281,7 +300,7 @@ impl MainView {
       .justify_between()
       .gap(px(12.))
       .py(px(11.))
-      .text_size(px(12.5))
+      .text_size(text_px(12.5))
       .child(div().flex_none().text_color(MUTED).child(i18n::main_session_expires()))
       .child(
         div()
@@ -380,7 +399,7 @@ impl MainView {
           .min_h(px(15.))
           .mb(px(9.))
           .text_center()
-          .text_size(px(11.5))
+          .text_size(text_px(11.5))
           .text_color(if error { RED } else { FAINT })
           .when(!log.is_empty(), |this| this.child(log)),
       )
@@ -506,7 +525,7 @@ fn strip() -> Div {
     .bg(ACCENT_A10)
     .border_1()
     .border_color(hexa(0x54a8ff, 0.28))
-    .text_size(px(12.))
+    .text_size(text_px(12.))
     .line_height(relative(1.35))
     .text_color(ACCENT_PALE)
 }
@@ -553,7 +572,7 @@ fn banner(app: &AppSnapshot) -> Option<Div> {
               div()
                 .mt(px(1.))
                 .truncate()
-                .text_size(px(11.))
+                .text_size(text_px(11.))
                 .text_color(MUTED)
                 .child(sub),
             )
@@ -578,7 +597,7 @@ fn empty_card() -> AnyElement {
         .mt(px(2.))
         .mb(px(12.))
         .text_center()
-        .text_size(px(12.5))
+        .text_size(text_px(12.5))
         .line_height(relative(1.5))
         .text_color(MUTED)
         .child(i18n::main_no_identities()),
@@ -890,24 +909,8 @@ mod tests {
     let mut mixed = others.to_vec();
     mixed.insert(1, skipped("US-East", SkipReason::TunnelFailed, reason));
     mixed.push(skipped("", SkipReason::TunnelFailed, reason));
-    let names = unsupported_names(&connected(mixed)).expect("two gateways have a reason");
-    for (locale, text) in [
-      (
-        i18n::Locale::En,
-        "Skipped: the tunnel engine cannot serve US-East, gw2.example.com.",
-      ),
-      (
-        i18n::Locale::Nl,
-        "Overgeslagen: de tunnelengine kan US-East, gw2.example.com niet bedienen.",
-      ),
-      (
-        i18n::Locale::Fy,
-        "Oerslein: de tunnelengine kin US-East, gw2.example.com net betsjinje.",
-      ),
-    ] {
-      let shown = i18n::with_locale(locale, || i18n::main_engine_skipped(&names));
-      assert_eq!(shown, text);
-    }
+    let names = unsupported_names(&connected(mixed));
+    assert_eq!(names.as_deref(), Some("US-East, gw2.example.com"));
     assert_eq!(unsupported_names(&connected(others.to_vec())), None);
     assert_eq!(unsupported_names(&connected(Vec::new())), None);
   }

@@ -98,7 +98,7 @@ jobs:
         run: |
           dnf -y install rpmbuild/RPMS/*/gp-client-*.rpm
           rpm -V gp-client
-          packaging/smoke/installed.sh "$(scripts/check-version.sh --print)"
+          packaging/smoke/installed.sh "$(scripts/check-version.sh --versions "$TAG" | sed -n 's/^version=//p')"
 
   submit:
     name: submit to COPR

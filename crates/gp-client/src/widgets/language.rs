@@ -4,13 +4,14 @@
 
 use gp_client_core::config::LocaleChoice;
 use gpui_kit::{
-  App, AppContext as _, Entity, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
+  App, AppContext as _, Entity, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
 };
 
 use super::dropdown::{Choice, Dropdown, DropdownState};
 use super::icons::{self, Icon};
 use crate::i18n;
 use crate::theme::tokens::FAINT;
+use crate::theme::{px, text_px};
 
 const SYSTEM: &str = "system";
 
@@ -30,7 +31,7 @@ pub fn choice_of(value: &str) -> LocaleChoice {
   }
 }
 
-/// The options in 1.6.1's order, labelled in the current language.
+/// The system's language and then each by its own name, labelled in the current language.
 pub fn choices() -> Vec<Choice> {
   i18n::language_options()
     .into_iter()
@@ -57,11 +58,14 @@ pub fn dropdown(state: &Entity<DropdownState>, cx: &mut App) -> Dropdown {
     .search_texts(i18n::language_search(), i18n::language_no_matches())
 }
 
-/// The 13.2 row: centred, the label on the left and the dropdown, at least 170 wide, on the right.
+/// The 13.2 row: centred, the label on the left and the dropdown on the right.
 #[derive(IntoElement)]
 pub struct LanguagePicker {
   state: Entity<DropdownState>,
 }
+
+/// The least width of the dropdown and of its menu, for the text in the search field.
+const WIDTH: f32 = 180.0;
 
 impl LanguagePicker {
   pub fn new(state: &Entity<DropdownState>) -> Self {
@@ -82,7 +86,7 @@ impl RenderOnce for LanguagePicker {
           .flex()
           .items_center()
           .mr(px(22.))
-          .text_size(px(12.))
+          .text_size(text_px(12.))
           .text_color(FAINT)
           .child(
             div()
@@ -91,7 +95,7 @@ impl RenderOnce for LanguagePicker {
           )
           .child(i18n::language_label()),
       )
-      .child(div().min_w(px(170.)).child(dropdown(&self.state, cx)))
+      .child(div().min_w(px(WIDTH)).child(dropdown(&self.state, cx)))
   }
 }
 
@@ -107,13 +111,13 @@ mod tests {
   }
 
   #[test]
-  fn the_options_keep_their_endonyms_in_every_language() {
-    for locale in [i18n::Locale::En, i18n::Locale::Nl, i18n::Locale::Fy] {
-      let choices = i18n::with_locale(locale, choices);
-      let labels: Vec<_> = choices.iter().skip(1).map(|c| c.label.to_string()).collect();
-      assert_eq!(labels, ["English", "Nederlands", "Frysk"]);
-      assert_eq!(choices[0].value, "system");
-      assert_eq!(choices[3].sub.as_deref(), Some("Frisian"));
+  fn the_options_have_a_language_each_with_its_english_name() {
+    let choices = choices();
+    assert_eq!(choices[0].value, SYSTEM);
+    assert_eq!(choices[0].sub, None);
+    for choice in &choices[1..] {
+      assert!(i18n::Locale::from_code(&choice.value).is_some(), "{choice:?}");
+      assert!(choice.sub.is_some(), "{choice:?}");
     }
   }
 }

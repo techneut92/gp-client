@@ -1,7 +1,5 @@
 // Scenario 11: cancel in every backend step and phase. Each attempt but the last is cancelled with
 // Disconnect while the state it stops at is current. Helper (attempt 6): sso/wait-for-eof.jsonl.
-// Attempts 11 to 13 need remember sign-in on: 11 issues a saved sign-in, 12 is cancelled while it is
-// used, and 13 shows that the cancel kept it.
 {"vars":{"UP8":"${nowMs}","EXPIRES8":"${now+28800}"}}
 // Attempt 1: prelogin.
 {"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com"}}}}
@@ -105,31 +103,13 @@
 {"expect":"GPService2.Disconnect"}
 {"emit":{"attempt":10,"state":{"kind":"disconnecting","cancelling":true}}}
 {"emit":{"attempt":10,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}
-// Attempt 11: connected with remember sign-in; the saved sign-in is issued and taken.
+// Attempt 11: connected, and it asks for no sign-in to keep.
 {"expect":"GPService2.Probe","args":{"request":{"target":{"server":"vpn.example.com"}}}}
 {"reply":{"ok":{"kind":"prompt","prompt":{"kind":"password","usernameLabel":"Username","passwordLabel":"Password"}}}}
-{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"},"rememberSignIn":true}}}
+{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"password","username":"alice","password":"hunter2-pw"},"rememberSignIn":false}}}
 {"reply":{"ok":11}}
 {"emit":{"attempt":11,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
-{"emit":{"attempt":11,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"gateways":[{"name":"EU-West","address":"gw1.example.com"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[],"signIn":"issued"}}},"afterMs":50}
-{"expect":"GPService2.TakeIssuedSignIn","args":{"attempt":11}}
-{"reply":{"ok":{"server":"vpn.example.com","username":"alice","hostId":"host-id-0001","lastGateway":{"name":"EU-West","address":"gw1.example.com"},"userAuthCookie":"cookie-ABCDEF","prelogonUserAuthCookie":"cookie-PRELOGON"}}}
+{"emit":{"attempt":11,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"gateways":[{"name":"EU-West","address":"gw1.example.com"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[],"signIn":"interactive"}}},"afterMs":50}
 {"expect":"GPService2.Disconnect"}
 {"emit":{"attempt":11,"state":{"kind":"disconnecting","cancelling":false}}}
 {"emit":{"attempt":11,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}
-// Attempt 12: the saved sign-in is in use (UsingSavedSignIn): no Probe, no helper.
-{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"savedSignIn","signIn":{"username":"alice","hostId":"host-id-0001","lastGateway":{"name":"EU-West","address":"gw1.example.com"}}}}}}
-{"reply":{"ok":12}}
-{"emit":{"attempt":12,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"savedSignIn","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
-{"expect":"GPService2.Disconnect"}
-{"emit":{"attempt":12,"state":{"kind":"disconnecting","cancelling":true}}}
-{"emit":{"attempt":12,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}
-// Attempt 13: a cancel keeps the saved sign-in, so the next connect uses it again.
-{"expect":"GPService2.ConnectAuth","args":{"request":{"credential":{"kind":"savedSignIn","signIn":{"username":"alice","hostId":"host-id-0001","lastGateway":{"name":"EU-West","address":"gw1.example.com"}}}}}}
-{"reply":{"ok":13}}
-{"emit":{"attempt":13,"state":{"kind":"authenticating","portal":"vpn.example.com","step":"savedSignIn","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
-{"emit":{"attempt":13,"state":{"kind":"connecting","portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"}}},"afterMs":50}
-{"emit":{"attempt":13,"state":{"kind":"connected","info":{"portal":"vpn.example.com","gateway":{"name":"EU-West","address":"gw1.example.com"},"gateways":[{"name":"EU-West","address":"gw1.example.com"},{"name":"US-East","address":"gw2.example.com"},{"name":"AP-South","address":"gw3.example.com"}],"establishedAt":"${nowMs}","session":{"expiresAt":"${now+28800}","lifetimeWarning":{"priorSecs":600,"message":""},"canExtend":false,"extension":{"kind":"none"}},"tunnel":{"interface":"tun0","ipv4":{"address":"10.8.0.12","prefixLength":32},"gatewayIp":"192.0.2.10","dns":["10.0.0.53"],"searchDomains":["corp.example.com"],"splitDns":[],"includedRoutes":["10.0.0.0/8"],"excludedRoutes":[],"mtu":1400,"truncated":false},"transport":"esp","skipped":[],"signIn":"saved"}}},"afterMs":50}
-{"expect":"GPService2.Disconnect"}
-{"emit":{"attempt":13,"state":{"kind":"disconnecting","cancelling":false}}}
-{"emit":{"attempt":13,"state":{"kind":"disconnected","reason":{"kind":"user"}}},"afterMs":50}

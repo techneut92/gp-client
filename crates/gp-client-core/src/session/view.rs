@@ -50,8 +50,8 @@ pub(super) fn step(local: Option<&Step>, state: Option<&VpnState>) -> Option<Ste
     VpnState::Authenticating { step, .. } => Some(match step {
       AuthStep::Prelogin => Step::CheckingPortal,
       AuthStep::PortalConfig => Step::GettingGateways,
-      AuthStep::GatewayLogin => Step::SigningInToGateway,
-      AuthStep::SavedSignIn => Step::UsingSavedSignIn,
+      // A saved sign-in goes to the gateway too; this app sends none.
+      AuthStep::GatewayLogin | AuthStep::SavedSignIn => Step::SigningInToGateway,
     }),
     VpnState::Connecting { trying: None, .. } => Some(Step::BringingUpTunnel),
     _ => None,
@@ -132,7 +132,6 @@ mod tests {
       (auth(AuthStep::Prelogin, None), Some(Step::CheckingPortal)),
       (auth(AuthStep::PortalConfig, None), Some(Step::GettingGateways)),
       (auth(AuthStep::GatewayLogin, None), Some(Step::SigningInToGateway)),
-      (auth(AuthStep::SavedSignIn, None), Some(Step::UsingSavedSignIn)),
       (
         auth(AuthStep::GatewayLogin, Some(t)),
         Some(Step::TryingGateway {

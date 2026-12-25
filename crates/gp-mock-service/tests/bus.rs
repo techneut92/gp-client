@@ -1,3 +1,6 @@
+// They need a session bus.
+#![cfg(unix)]
+
 mod common;
 mod pipe;
 

@@ -38,10 +38,20 @@ fn hundredths(ratio: f32) -> i32 {
   (ratio * 100.0).round() as i32
 }
 
+/// No text is taken as large: the largest title is 16.75 px on Windows, which is not large for WCAG.
+fn minimum(size: usage::Size) -> f32 {
+  match size {
+    usage::Size::Large => usage::minimum(usage::Size::Normal),
+    size => usage::minimum(size),
+  }
+}
+
 #[test]
 fn every_colour_pair_meets_its_minimum_or_keeps_its_1_6_1_ratio() {
   let text = std::fs::read_to_string(EXCEPTIONS).expect("the exceptions file exists");
   let exceptions: Exceptions = toml::from_str(&text).expect("the exceptions file parses");
+  let mut problems = Vec::new();
+  let mut missing = String::new();
   let mut listed = BTreeMap::new();
   for e in &exceptions.exception {
     assert!(!e.reason.trim().is_empty(), "{}: an exception needs a reason", e.usage);
@@ -51,30 +61,23 @@ fn every_colour_pair_meets_its_minimum_or_keeps_its_1_6_1_ratio() {
       e.usage
     );
   }
-
-  let mut problems = Vec::new();
-  let mut missing = String::new();
   let mut names = BTreeMap::new();
   for pair in usage::ALL {
-    assert!(names.insert(pair.name, ()).is_none(), "{} is in ALL twice", pair.name);
+    let name = pair.name;
+    assert!(names.insert(name, ()).is_none(), "{name} is in ALL twice");
     let ratio = usage::contrast(pair.text, pair.surface);
-    let minimum = usage::minimum(pair.size);
-    match (ratio >= minimum, listed.remove(pair.name)) {
+    let minimum = minimum(pair.size);
+    match (ratio >= minimum, listed.remove(name)) {
       (true, None) => {}
-      (true, Some(_)) => problems.push(format!(
-        "{}: {ratio:.2}:1 meets {minimum}:1, remove its exception",
-        pair.name
-      )),
-      (false, Some(e)) if hundredths(ratio) < hundredths(e.ratio) => problems.push(format!(
-        "{}: {ratio:.2}:1 is below its recorded {:.2}:1",
-        pair.name, e.ratio
-      )),
+      (true, Some(_)) => problems.push(format!("{name}: {ratio:.2}:1 meets {minimum}:1, remove its exception")),
+      (false, Some(e)) if hundredths(ratio) < hundredths(e.ratio) => {
+        problems.push(format!("{name}: {ratio:.2}:1 is below its recorded {:.2}:1", e.ratio));
+      }
       (false, Some(_)) => {}
       (false, None) => {
-        problems.push(format!("{}: {ratio:.2}:1 is below {minimum}:1", pair.name));
+        problems.push(format!("{name}: {ratio:.2}:1 is below {minimum}:1"));
         missing.push_str(&format!(
-          "[[exception]]\nusage = \"{}\"\nratio = {ratio:.2}\nreason = \"1.6.1 look, owner rule\"\n\n",
-          pair.name
+          "[[exception]]\nusage = \"{name}\"\nratio = {ratio:.2}\nreason = \"1.6.1 look, owner rule\"\n\n"
         ));
       }
     }
@@ -87,6 +90,20 @@ fn every_colour_pair_meets_its_minimum_or_keeps_its_1_6_1_ratio() {
     "{}\n\nA pair below its minimum that keeps the 1.6.1 look needs the owner's approval and an entry:\n\n{missing}",
     problems.join("\n")
   );
+}
+
+/// The greys were lightened for the small texts, so none of them may need an exception.
+#[test]
+fn every_text_grey_meets_its_minimum() {
+  let greys: Vec<_> = usage::ALL
+    .iter()
+    .filter(|pair| tokens::TEXT_GREYS.contains(&pair.text))
+    .collect();
+  assert!(greys.len() > 30, "{} pairs use a grey", greys.len());
+  for pair in greys {
+    let ratio = usage::contrast(pair.text, pair.surface);
+    assert!(ratio >= minimum(pair.size), "{}: {ratio:.2}:1", pair.name);
+  }
 }
 
 #[test]

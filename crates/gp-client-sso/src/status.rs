@@ -1,10 +1,20 @@
 //! The status row and what each sign-in event leads to, without GTK.
 
+use std::time::Duration;
+
 use gp_protocol::{CertificateReason, FailureKind};
 use gp_sso::ParseError;
-use gp_sso::contract::{RetryReason, SsoData, SsoResult};
+use gp_sso::contract::{MAX_RESULT_LEN, RetryReason, SessionCookie, SsoData, SsoResult, SsoStrings};
 
-use crate::end::failed;
+use crate::end::{failed, note};
+
+/// How long a page without sign-in data may go on to the next one before the window shows it.
+pub const SETTLE: Duration = Duration::from_millis(1000);
+pub const REVEAL_CAP: Duration = Duration::from_secs(10);
+pub const RETRY_DELAY: Duration = Duration::from_secs(1);
+pub const FIRST_LOAD_BOUND: Duration = Duration::from_secs(30);
+/// How long a completed sign-in waits for its session cookies, which are only a convenience for the next one.
+pub const COOKIES_BOUND: Duration = Duration::from_secs(1);
 
 /// Core keeps at most 32 origins per identity, the first of a run being the portal and the identity provider.
 const MAX_ORIGINS: usize = 32;
@@ -114,7 +124,7 @@ impl Machine {
     &self.status
   }
 
-  /// Records the origin of a main-frame navigation; only http(s) origins count, the first ones that fit the result.
+  /// Records the origin of a navigation; only http(s) origins count, the first ones that fit the result.
   pub fn record(&mut self, origin: Option<String>) {
     let Some(origin) = origin else {
       return;
@@ -286,10 +296,56 @@ pub fn page_or_headers(page: Result<SsoData, ParseError>, headers: Option<ParseE
   }
 }
 
+/// The message of the status row, and the reason below it.
+pub fn texts<'a>(
+  status: &Status,
+  strings: &'a SsoStrings,
+  ignore_tls_errors: bool,
+) -> (Option<&'a str>, Option<&'a str>) {
+  let (message, reason) = match status {
+    Status::Idle if ignore_tls_errors => (&strings.status_cert_bypassed, None),
+    Status::Idle => return (None, None),
+    Status::Starting | Status::Retrying => (&strings.status_restarting, None),
+    Status::Loading => (&strings.status_loading, None),
+    Status::Failed => (&strings.status_failed, None),
+    Status::Rejected(_) => (&strings.status_rejected, None),
+    Status::Tls(TlsProblem::Handshake) => (&strings.status_tls_handshake, Some(&strings.tls_reason_handshake)),
+    Status::Tls(TlsProblem::Certificate(reason)) => (
+      &strings.status_tls_identity,
+      Some(match reason {
+        CertificateReason::Expired => &strings.tls_reason_expired,
+        CertificateReason::NotYetValid => &strings.tls_reason_not_yet_valid,
+        CertificateReason::Untrusted => &strings.tls_reason_untrusted,
+        CertificateReason::HostnameMismatch => &strings.tls_reason_hostname,
+        CertificateReason::Invalid => &strings.tls_reason_invalid,
+      }),
+    ),
+  };
+  (Some(message), reason.map(String::as_str))
+}
+
+/// Adds the cookies to a success, unless its line would then be longer than the GUI reads.
+pub fn add_session_cookies(result: &mut SsoResult, cookies: Vec<SessionCookie>) {
+  let SsoResult::Success { session_cookies, .. } = result else {
+    return;
+  };
+  *session_cookies = cookies;
+  let fits = serde_json::to_vec(result).is_ok_and(|line| line.len() < MAX_RESULT_LEN);
+  if let SsoResult::Success { session_cookies, .. } = result
+    && !fits
+  {
+    note!(
+      "{} session cookies are too long to keep for the next sign-in",
+      session_cookies.len()
+    );
+    session_cookies.clear();
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use gp_protocol::Secret;
-  use gp_sso::contract::{CompletionSource, MAX_RESULT_LEN};
+  use gp_sso::contract::{CompletionSource, SameSite};
   use gp_sso::{InvalidReason, MAX_TOKEN_LEN, MAX_VALUE_LEN};
 
   use super::*;
@@ -358,6 +414,27 @@ mod tests {
     assert_eq!(origins[0], "https://vpn.example.com");
     let line = serde_json::to_string(&result).unwrap();
     assert!(line.len() < MAX_RESULT_LEN, "{} bytes", line.len());
+  }
+
+  #[test]
+  fn session_cookies_that_make_the_line_too_long_are_left_out() {
+    let cookie = |value: String| SessionCookie {
+      name: "session".into(),
+      value: Secret::new(value),
+      domain: "idp.example.com".into(),
+      path: "/".into(),
+      secure: true,
+      http_only: true,
+      same_site: SameSite::Lax,
+    };
+    for (length, kept) in [(10, 1), (MAX_RESULT_LEN, 0)] {
+      let mut result = finished(Machine::new(1).auth_data(Ok(data()), Stage::Complete, None));
+      add_session_cookies(&mut result, vec![cookie("x".repeat(length))]);
+      let SsoResult::Success { session_cookies, .. } = result else {
+        panic!("not a success");
+      };
+      assert_eq!(session_cookies.len(), kept);
+    }
   }
 
   #[test]

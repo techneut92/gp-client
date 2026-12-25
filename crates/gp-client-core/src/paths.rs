@@ -1,6 +1,7 @@
 //! Where GP Client keeps its files, unchanged from 1.6.1, and the one atomic file writer.
 
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -28,6 +29,17 @@ pub fn sso_data_dir() -> Option<PathBuf> {
   directories::BaseDirs::new().map(|d| d.data_local_dir().join(APP_ID))
 }
 
+/// The log of a build that has no console, below the folder of the user for local data.
+pub fn log_file() -> Option<PathBuf> {
+  sso_data_dir().map(|d| d.join("logs").join("gp-client.log"))
+}
+
+/// Where an update puts the installer that it runs.
+#[cfg(windows)]
+pub(crate) fn updates_dir() -> Option<PathBuf> {
+  sso_data_dir().map(|d| d.join("updates"))
+}
+
 /// The host's `~/.config`, also inside the Flatpak: autostart entries and tiling rules live there.
 pub fn host_config_dir() -> Option<PathBuf> {
   if is_flatpak() {
@@ -39,7 +51,7 @@ pub fn host_config_dir() -> Option<PathBuf> {
 
 pub fn is_flatpak() -> bool {
   static FLATPAK: OnceLock<bool> = OnceLock::new();
-  *FLATPAK.get_or_init(|| Path::new("/.flatpak-info").exists())
+  *FLATPAK.get_or_init(|| cfg!(unix) && Path::new("/.flatpak-info").exists())
 }
 
 /// Whether the app or its runtime was replaced since this instance started: Flatpak marks the deployment it runs
@@ -53,9 +65,13 @@ fn marked_updated(deployments: &[&Path]) -> bool {
 }
 
 /// `<exe dir>/../libexec/gp-client/gp-client-sso` in an installed layout (`/usr` and `/app` alike),
-/// else `gp-client-sso` next to the executable, as in a `target/<profile>/` dev build.
+/// else `gp-client-sso` next to the executable, as in a `target/<profile>/` dev build and on Windows.
 pub fn helper_binary() -> PathBuf {
-  const NAME: &str = "gp-client-sso";
+  const NAME: &str = if cfg!(windows) {
+    "gp-client-sso.exe"
+  } else {
+    "gp-client-sso"
+  };
   let exe_dir = std::env::current_exe()
     .ok()
     .and_then(|exe| exe.parent().map(Path::to_path_buf))
@@ -69,7 +85,8 @@ pub fn helper_binary() -> PathBuf {
   }
 }
 
-/// Writes `data` to a temp file with `mode` in the same dir, syncs it, then renames it over `path`.
+/// Writes `data` to a temp file with `mode` in the same dir, syncs it, then renames it over `path`. Windows
+/// has no modes: there a file gets the access list of its dir, which in the user's profile is theirs.
 pub(crate) fn write_atomic(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> {
   std::fs::rename(write_temp(path, data, mode)?, path)
 }
@@ -79,6 +96,7 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8], mode: u32) -> std::io::Resu
 /// That file need not exist: a dangling link resolves to the file it names, which the write creates,
 /// as 1.6.1's `fs::write` through the link did. A link into a dir that cannot be resolved, such as one
 /// outside the Flatpak's grants, is an error, so the caller leaves it alone.
+#[cfg(unix)]
 pub(crate) fn link_target(path: &Path) -> std::io::Result<PathBuf> {
   /// Linux's `MAXSYMLINKS`.
   const MAX_HOPS: usize = 40;
@@ -107,6 +125,7 @@ pub(crate) fn link_target(path: &Path) -> std::io::Result<PathBuf> {
 
 /// [`write_atomic`] that keeps the mode of the file it replaces; a new file gets 0644, for the programs
 /// that read it.
+#[cfg(unix)]
 pub(crate) fn write_keeping_mode(path: &Path, data: &[u8]) -> std::io::Result<()> {
   use std::os::unix::fs::PermissionsExt;
   let mode = std::fs::metadata(path).map_or(0o644, |m| m.permissions().mode() & 0o777);
@@ -138,11 +157,13 @@ fn write_temp(path: &Path, data: &[u8], mode: u32) -> std::io::Result<PathBuf> {
     Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
     _ => {}
   }
-  let mut file = std::fs::OpenOptions::new()
-    .write(true)
-    .create_new(true)
-    .mode(mode)
-    .open(&tmp)?;
+  let mut options = std::fs::OpenOptions::new();
+  options.write(true).create_new(true);
+  #[cfg(unix)]
+  options.mode(mode);
+  #[cfg(windows)]
+  let _ = mode;
+  let mut file = options.open(&tmp)?;
   file.write_all(data)?;
   file.sync_all()?;
   Ok(tmp)
@@ -150,8 +171,6 @@ fn write_temp(path: &Path, data: &[u8], mode: u32) -> std::io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-  use std::os::unix::fs::PermissionsExt;
-
   use super::*;
 
   #[test]
@@ -172,7 +191,11 @@ mod tests {
     write_atomic(&path, b"one", 0o600).unwrap();
     write_atomic(&path, b"two", 0o600).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"two");
-    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
     let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
       .unwrap()
       .map(|e| e.unwrap().file_name())
@@ -180,6 +203,7 @@ mod tests {
     assert_eq!(names, ["config.json"]);
   }
 
+  #[cfg(unix)]
   #[test]
   fn a_link_resolves_hop_by_hop_to_a_file_that_need_not_exist() {
     use std::os::unix::fs::symlink;

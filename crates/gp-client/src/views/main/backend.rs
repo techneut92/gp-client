@@ -1,19 +1,21 @@
 //! The backend screens (ui-main 11, 12, 1.16, 1.18): install or update the backend from C3's install
-//! table, or update this app when the backend is newer; Re-check asks the gate again.
+//! table, or update this app when the backend is newer; Re-check asks the gate again. On Windows one
+//! installer brings both, so the screens say to run it and offer only Re-check.
 
 use gp_client_core::session::snapshot::AppSnapshot;
 use gp_client_core::system::{InstallKind, InstallOption, InstallOutcome, ManualUpdate, SelfUpdateOutcome};
 use gpui_kit::{
   Animation, AnimationExt as _, AnyElement, App, ClipboardItem, Context, Div, InteractiveElement, IntoElement,
-  ParentElement, Rgba, Styled, Transformation, Window, div, percentage, px, relative,
+  ParentElement, Rgba, Styled, Transformation, Window, div, percentage, relative,
 };
 
 use super::{DASH, IconLink, MainView, StatusLine};
 use crate::i18n;
+use crate::platform;
 use crate::store::{AppUpdate, Install};
 use crate::theme::tokens::*;
-use crate::theme::{gradient, line_carry, motion, shadow};
-use crate::views::app_version;
+use crate::theme::{exact, gradient, line_carry, motion, px, shadow, text_px, text_size};
+use crate::views::{RELEASES_URL, app_version};
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card::{self, Status, TermCard};
 use crate::widgets::dropdown::{Choice, Dropdown};
@@ -38,6 +40,55 @@ impl MainView {
 
   /// Backend missing, or too old to talk to (ui-main 11).
   pub(super) fn backend(&mut self, outdated: bool, app: &AppSnapshot, cx: &mut Context<Self>) -> AnyElement {
+    let (title, sub) = if outdated {
+      (i18n::main_backend_title_update(), i18n::main_backend_sub_update())
+    } else {
+      (i18n::main_backend_title(), i18n::main_backend_sub())
+    };
+    let mut content =
+      wrap()
+        .child(LanguagePicker::new(&self.language))
+        .child(hero(Icon::ServerRack, Icon::Exclaim, title, sub));
+    content = if cfg!(windows) {
+      self.with_installer(content, app, cx)
+    } else {
+      self.with_install(content, outdated, app, cx)
+    };
+    content = content.child(self.recheck(false, cx));
+    scrolled("backend", &self.scroll, content)
+  }
+
+  /// `content` with the way to the installer of Windows, which brings the backend: the update that waits, or else the
+  /// page with the releases.
+  fn with_installer(&mut self, content: Div, app: &AppSnapshot, cx: &mut Context<Self>) -> Div {
+    if app.app_update().is_some() {
+      return self.with_app_update(content, app, cx);
+    }
+    content.child(
+      div().mt(px(18.)).child(
+        Button::new("get-installer", Kind::Action)
+          .label(i18n::main_backend_get_installer())
+          .on_click(|_, cx| platform::open_url(RELEASES_URL, cx)),
+      ),
+    )
+  }
+
+  /// Something else has the name of the backend. An install would not take it away, so there is only advice.
+  pub(super) fn untrusted(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    let content = wrap()
+      .child(LanguagePicker::new(&self.language))
+      .child(hero(
+        Icon::ShieldAlert,
+        Icon::Exclaim,
+        i18n::main_backend_title_untrusted(),
+        i18n::main_backend_sub_untrusted(),
+      ))
+      .child(self.recheck(false, cx));
+    scrolled("backend-untrusted", &self.scroll, content)
+  }
+
+  /// `content` with the system type, the install button and the commands to install by hand.
+  fn with_install(&mut self, content: Div, outdated: bool, app: &AppSnapshot, cx: &mut Context<Self>) -> Div {
     let option = self.install_option(app, cx).cloned();
     let choices: Vec<Choice> = app
       .system
@@ -63,22 +114,7 @@ impl MainView {
       (false, false) => i18n::main_install_backend(),
     };
     let install = self.act(cx, Self::install);
-    let mut content = wrap()
-      .child(LanguagePicker::new(&self.language))
-      .child(hero(
-        Icon::ServerRack,
-        Icon::Exclaim,
-        if outdated {
-          i18n::main_backend_title_update()
-        } else {
-          i18n::main_backend_title()
-        },
-        if outdated {
-          i18n::main_backend_sub_update()
-        } else {
-          i18n::main_backend_sub()
-        },
-      ))
+    let mut content = content
       .child(
         div()
           .mt(px(26.))
@@ -90,14 +126,14 @@ impl MainView {
               .mb(px(9.))
               .child(
                 div()
-                  .text_size(px(11.))
+                  .text_size(text_px(11.))
                   .font_weight(W600)
                   .text_color(FAINT)
-                  .child(i18n::main_system_type().to_uppercase()),
+                  .child(i18n::capitals(i18n::main_system_type())),
               )
               .child(
                 div()
-                  .text_size(px(11.))
+                  .text_size(text_px(11.))
                   .text_color(HINT)
                   .child(i18n::main_system_type_hint()),
               ),
@@ -141,8 +177,7 @@ impl MainView {
         )
         .child(self.copy_all(all, cx));
     }
-    content = content.child(self.recheck(false, cx));
-    scrolled("backend", &self.scroll, content)
+    content
   }
 
   fn copy_all(&self, all: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -184,11 +219,6 @@ impl MainView {
 
   /// The backend is newer than this app (ui-main 12).
   pub(super) fn too_new(&mut self, app: &AppSnapshot, cx: &mut Context<Self>) -> AnyElement {
-    let update_state = self.store.read(cx).ui.backend.update.clone();
-    let updating = matches!(update_state, Some(AppUpdate::Running(_)));
-    let update = self.act(cx, |this, _, cx| {
-      this.store.update(cx, |store, cx| store.update_app(cx))
-    });
     let backend = app
       .system
       .backend
@@ -216,7 +246,21 @@ impl MainView {
               .child(icons::icon(Icon::ArrowRight, 18., 2., HINT)),
           )
           .child(version_card(i18n::main_bknew_backend(), backend, true)),
-      )
+      );
+    content = self.with_app_update(content, app, cx);
+    content = content.child(self.recheck(true, cx));
+    scrolled("backend-new", &self.scroll, content)
+  }
+
+  /// `content` with the button that updates this app, and the command that does it by hand. Windows has no such
+  /// command: the text above already says to run the installer.
+  fn with_app_update(&mut self, content: Div, app: &AppSnapshot, cx: &mut Context<Self>) -> Div {
+    let update_state = self.store.read(cx).ui.backend.update.clone();
+    let updating = matches!(update_state, Some(AppUpdate::Running(_)));
+    let update = self.act(cx, |this, _, cx| {
+      this.store.update(cx, |store, cx| store.update_app(cx))
+    });
+    let mut content = content
       .child(
         div().mt(px(18.)).child(
           Button::new("update-app", Kind::Action)
@@ -231,7 +275,7 @@ impl MainView {
         ),
       )
       .children(update_state.as_ref().and_then(update_status).map(status));
-    let manual = app.manual_app_update();
+    let manual = app.manual_app_update().filter(|_| !cfg!(windows));
     if let Some(manual) = manual {
       let (title, command) = match manual {
         ManualUpdate::Command(command) => (i18n::main_bknew_cmd_title(), command),
@@ -244,7 +288,7 @@ impl MainView {
               div()
                 .mt(px(6.))
                 .mb(px(9.))
-                .text_size(px(12.5))
+                .text_size(text_px(12.5))
                 .font_weight(W550)
                 .text_color(STEP_LABEL)
                 .child(title),
@@ -254,8 +298,7 @@ impl MainView {
         ),
       );
     }
-    content = content.child(self.recheck(true, cx));
-    scrolled("backend-new", &self.scroll, content)
+    content
   }
 
   /// `.svc-recheck`: asks the gate again; the screen follows the snapshot. On the backend screen the
@@ -356,7 +399,7 @@ fn update_status(update: &AppUpdate) -> Option<StatusLine> {
     AppUpdate::Done(outcome) => StatusLine {
       tone: match outcome {
         SelfUpdateOutcome::Installed => Status::Ok,
-        SelfUpdateOutcome::OpenedReleasePage => Status::Neutral,
+        SelfUpdateOutcome::OpenedReleasePage | SelfUpdateOutcome::Cancelled => Status::Neutral,
         SelfUpdateOutcome::ChecksumMismatch | SelfUpdateOutcome::Failed { .. } => Status::Error,
       },
       text: i18n::self_update_outcome(outcome),
@@ -419,7 +462,7 @@ fn hero(glyph: Icon, dot: Icon, title: &'static str, sub: &'static str) -> Div {
     .child(
       div()
         .mt(px(18.))
-        .text_size(px(21.))
+        .text_size(text_px(21.))
         .font_weight(W680)
         .text_color(TEXT_HEADING)
         .child(title),
@@ -428,13 +471,16 @@ fn hero(glyph: Icon, dot: Icon, title: &'static str, sub: &'static str) -> Div {
       div()
         .mt(px(7.))
         .max_w(px(330.))
-        .text_size(px(13.))
+        .text_size(text_px(13.))
         .line_height(relative(SUB_LINE))
         .text_color(MUTED)
         .child(sub),
     )
     // One sub-line stands for any number: the carry is the same pixel for one to four.
-    .pb(px(line_carry(&[21. * LINE_HEIGHT_TEXT, 13. * SUB_LINE])))
+    .pb(exact(line_carry(&[
+      text_size(21.) * LINE_HEIGHT_TEXT,
+      text_size(13.) * SUB_LINE,
+    ])))
 }
 
 /// `.svc-sub`'s line height.
@@ -443,13 +489,13 @@ const SUB_LINE: f32 = 1.55;
 /// `.svc-or`: a label between two rules. Its 2 px bottom margin collapses into the larger top margin of
 /// whatever follows in 1.6.1, so it has none here.
 fn or_rule(text: &'static str) -> Div {
-  let rule = || div().flex_1().h(px(1.)).bg(LINE2);
+  let rule = || div().flex_1().h(exact(1.)).bg(LINE2);
   div()
     .mt(px(18.))
     .flex()
     .items_center()
     .gap(px(12.))
-    .text_size(px(11.))
+    .text_size(text_px(11.))
     .text_color(FAINT)
     .child(rule())
     .child(text)
@@ -475,14 +521,14 @@ fn version_card(label: &'static str, version: String, hot: bool) -> Div {
     .py(px(13.))
     .child(
       div()
-        .text_size(px(10.5))
+        .text_size(text_px(10.5))
         .text_color(label_color)
-        .child(label.to_uppercase()),
+        .child(i18n::capitals(label)),
     )
     .child(
       div()
         .mt(px(5.))
-        .text_size(px(15.))
+        .text_size(text_px(15.))
         .font_weight(W620)
         .font_features(tabular_nums())
         .text_color(version_color)

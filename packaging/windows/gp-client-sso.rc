@@ -1,0 +1,6 @@
+#include <winuser.h>
+
+#define APP_DESCRIPTION "GP Client sign-in"
+#include "gp-client.rc"
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "gp-client-sso.manifest"

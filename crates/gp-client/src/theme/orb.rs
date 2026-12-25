@@ -6,11 +6,11 @@ use std::sync::LazyLock;
 
 use gpui_kit::{
   Animation, AnimationExt, App, BoxShadow, IntoElement, ParentElement, RenderOnce, Rgba, Styled, Transformation,
-  Window, div, percentage, point, px, svg,
+  Window, div, percentage, point, svg,
 };
 
 use super::tokens::{LINE, state_color};
-use super::{gradient, motion, shadow};
+use super::{gradient, motion, px, shadow};
 
 pub const CONIC_PATH: &str = "gp/orb-conic.svg";
 pub const GLYPH_OK_PATH: &str = "gp/orb-shield-check.svg";
@@ -20,17 +20,26 @@ const SIZE: f32 = 148.0;
 const GLOW: f32 = 138.0;
 const DISC: f32 = 106.0;
 const GLYPH: f32 = 40.0;
-const COMPACT: f32 = 0.6;
+const SMALL: f32 = 0.6;
+/// The conic ring turns in a square with room around it, and what is outside `CLIP` is cut off. The
+/// renderer reads a little past the edge of a turned image, which showed as loose dots beside the ring.
+const CLIP: f32 = SIZE + 4.0;
+const SQUARE: f32 = 216.0;
+const _: () = assert!(
+  SQUARE >= CLIP * std::f32::consts::SQRT_2,
+  "the corners of the clip show the edge of the turned square"
+);
 const WEDGES: usize = 180;
 
 /// 180 wedges of the annulus r 52 to 74 whose opacity rises clockwise from 12 o'clock: an alpha mask
 /// of `conic-gradient(from 0deg, transparent, c)` that `svg()` tints with the state colour.
 fn conic_svg() -> String {
-  let (c, inner, outer) = (SIZE / 2.0, 52.0_f32, 74.0_f32);
+  let (c, inner, outer) = (SQUARE / 2.0, 52.0_f32, 74.0_f32);
   let overlap = 0.5_f32.to_radians();
   let at = |r: f32, a: f32| (c + r * a.sin(), c - r * a.cos());
-  let mut out =
-    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}" viewBox="0 0 {SIZE} {SIZE}">"#);
+  let mut out = format!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" width="{SQUARE}" height="{SQUARE}" viewBox="0 0 {SQUARE} {SQUARE}">"#
+  );
   for i in 0..WEDGES {
     let a0 = std::f32::consts::TAU * i as f32 / WEDGES as f32;
     let a1 = std::f32::consts::TAU * (i + 1) as f32 / WEDGES as f32 + overlap;
@@ -86,7 +95,7 @@ impl Orb {
 
 impl RenderOnce for Orb {
   fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-    let s = if self.compact { COMPACT } else { 1.0 };
+    let s = if self.compact { SMALL } else { 1.0 };
     let c = state_color(self.kind);
     let connecting = matches!(self.kind, 1 | 4);
     let connected = self.kind == 2;
@@ -133,7 +142,13 @@ impl RenderOnce for Orb {
       .rounded_full()
       .shadow(shadow::inner_ring(alpha(c, 0.34)));
     let ring = if connecting {
-      let conic = svg().path(CONIC_PATH).size(px(SIZE * s)).text_color(c);
+      let conic = svg()
+        .path(CONIC_PATH)
+        .absolute()
+        .top(px((CLIP - SQUARE) / 2.0 * s))
+        .left(px((CLIP - SQUARE) / 2.0 * s))
+        .size(px(SQUARE * s))
+        .text_color(c);
       let conic = if looping {
         conic
           .with_animation("orb-spin", Animation::new(motion::T_ORB_SPIN).repeat(), |el, t| {
@@ -143,7 +158,15 @@ impl RenderOnce for Orb {
       } else {
         conic.into_any_element()
       };
-      ring.child(conic)
+      ring.child(
+        div()
+          .absolute()
+          .top(px((SIZE - CLIP) / 2.0 * s))
+          .left(px((SIZE - CLIP) / 2.0 * s))
+          .size(px(CLIP * s))
+          .overflow_hidden()
+          .child(conic),
+      )
     } else {
       ring.bg(alpha(c, 0.12))
     };

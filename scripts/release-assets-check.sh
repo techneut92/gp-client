@@ -2,10 +2,11 @@
 # Checks the release assets of TAG in DIR before they are uploaded (design 1.16, 7.8). The Flatpak
 # bundle exists per architecture, which the update flow downloads, plus an x86_64 copy without the
 # architecture in its name, which GP Client 1.6.1 downloads to update itself. The deb, rpm and Arch
-# packages carry the package versions of TAG (scripts/check-version.sh --versions), an Alpine package
-# is optional (it ships only when the musl build passed the capture tests), and SHA256SUMS lists every
-# file in DIR exactly once and matches it. Nothing else is released, so no AppImage, Flathub tarball
-# or 1.x asset. Asset names have `-` where a package version has `~`, which GitHub would turn into a dot.
+# packages carry the package versions of TAG (scripts/check-version.sh --versions), and the installer for
+# Windows the version of its programs. An Alpine package is optional (it ships only when the musl build
+# passed the capture tests), and SHA256SUMS lists every file in DIR exactly once and matches it. Nothing
+# else is released, so no AppImage, Flathub tarball or 1.x asset. Asset names have `-` where a package
+# version has `~`, which GitHub would turn into a dot.
 #
 # Usage: scripts/release-assets-check.sh DIR TAG
 set -eu
@@ -30,6 +31,7 @@ get() {
 }
 
 bundle=io.github.techneut92.GPClient
+installer=gp-client-$(get version)-x64-setup.exe
 deb=$(get deb)
 rpm=$(get rpm)
 arch=$(get arch)
@@ -44,7 +46,8 @@ for asset in \
   "gp-client_${deb}_arm64.deb" \
   "gp-client-$rpm-1.x86_64.rpm" \
   "gp-client-$rpm-1.aarch64.rpm" \
-  "gp-client-$arch-1-x86_64.pkg.tar.zst"; do
+  "gp-client-$arch-1-x86_64.pkg.tar.zst" \
+  "$installer"; do
   [ -f "$dir/$asset" ] || fail "$asset is missing"
 done
 
@@ -60,6 +63,7 @@ for path in "$dir"/*; do
     "gp-client-$rpm-1.x86_64.rpm" | "gp-client-$rpm-1.aarch64.rpm") ;;
     "gp-client-$arch-1-x86_64.pkg.tar.zst") ;;
     "gp-client-$apk-r0-x86_64.apk" | "gp-client-$apk-r0-aarch64.apk") ;;
+    "$installer") ;;
     *.AppImage | *flathub.tar.gz | GP.Client*) fail "$name must not be released" ;;
     *) fail "$name is not a release asset of $tag" ;;
   esac

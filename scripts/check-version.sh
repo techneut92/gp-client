@@ -11,7 +11,8 @@
 # --print prints the workspace version. --versions prints the package versions of TAG (or of the
 # workspace without one) as key=value lines. An rc tag puts the rc in every package version, sorting
 # before the release: deb X.Y.Z~rc.N-1, rpm and appstream X.Y.Z~rc.N, arch X.Y.ZrcN, apk X.Y.Z_rcN.
-# version stays X.Y.Z, the version the binaries print, and prerelease is rc.N or empty.
+# version is what the programs print, X.Y.Z-rc.N for an rc tag, and prerelease is rc.N or empty, for the
+# GP_PRERELEASE of their build (crates/gp-sso/build.rs).
 #
 # Usage: scripts/check-version.sh [TAG | --print | --versions [TAG]]
 set -eu
@@ -49,7 +50,7 @@ rc=
 if [ -n "$tag" ]; then
   if [ "$tag" = "v$version" ]; then
     release=true
-  elif printf '%s\n' "$tag" | grep -Eqx "v$(printf '%s' "$version" | sed 's/\./\\./g')-rc\.[0-9]+"; then
+  elif printf '%s\n' "$tag" | grep -Eqx "v$(printf '%s' "$version" | sed 's/\./\\./g')-rc\.[1-9][0-9]*"; then
     rc=${tag##*-rc.}
   else
     fail "tag $tag is neither v$version nor v$version-rc.N"
@@ -59,8 +60,8 @@ fi
 if [ "$mode" = versions ]; then
   [ "$failed" -eq 0 ] || exit 1
   if [ -n "$rc" ]; then
-    printf 'version=%s\nprerelease=rc.%s\ndeb=%s~rc.%s-1\nrpm=%s~rc.%s\nappstream=%s~rc.%s\narch=%src%s\napk=%s_rc%s\n' \
-      "$version" "$rc" "$version" "$rc" "$version" "$rc" "$version" "$rc" "$version" "$rc" "$version" "$rc"
+    printf 'version=%s-rc.%s\nprerelease=rc.%s\ndeb=%s~rc.%s-1\nrpm=%s~rc.%s\nappstream=%s~rc.%s\narch=%src%s\napk=%s_rc%s\n' \
+      "$version" "$rc" "$rc" "$version" "$rc" "$version" "$rc" "$version" "$rc" "$version" "$rc" "$version" "$rc"
   else
     printf 'version=%s\nprerelease=\ndeb=%s-1\nrpm=%s\nappstream=%s\narch=%s\napk=%s\n' \
       "$version" "$version" "$version" "$version" "$version" "$version"

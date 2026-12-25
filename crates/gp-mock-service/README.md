@@ -7,6 +7,8 @@ A scripted gpservice for tests and development. It owns `io.github.techneut92.GP
 
 What it does comes from a scenario file. Every request is decoded with its gp-protocol type, so a request the real backend would refuse fails the test, and every call and every signal is recorded.
 
+On Windows it serves protocol 6 only, on a named pipe with the messages of `gp_protocol::pipe`; see "On a named pipe" below.
+
 The crate also builds `gp-fake-sso`, a stand-in for the sign-in helper `gp-client-sso` that follows a script.
 
 ## Running it
@@ -22,7 +24,22 @@ The mock never takes the name from another owner, and no other connection can ta
 
 From Rust, `Mock::start(scenario, Bus::Session | Bus::Address(..), sink)` does the same inside a tokio runtime. `Mock::records()` returns the records so far and `Mock::wait_for(timeout, predicate)` waits for one. The `sink` gets every record in order on a thread of its own, so it may block. `Mock::stop().await` ends the scenario and returns once the bus name is free, so the next `Mock::start` on the same bus can claim it, and the sink has had every record. Dropping the `Mock` leaves the bus too, but in the background: use `stop` before starting another mock. `Mock::closed().await` returns when the service has lost the bus for good, as above; a successful `restart` and `stop` do not count.
 
-`Blackhole::bind().await` gives a loopback address that never answers, for the gateway whose ping times out in scenario 7: a listener with a backlog of 0 whose one queue slot holds a connection nobody accepts, so Linux drops every further SYN and a connect hangs, whatever the network.
+`Blackhole::bind().await` gives a loopback address that never answers, for the gateway whose ping times out in scenario 7: a listener with a backlog of 0 whose one queue slot holds a connection nobody accepts, so Linux drops every further SYN and a connect hangs, whatever the network. Windows refuses the connect after about 2 s.
+
+## On a named pipe
+
+Windows has no session bus. There `gp-mock-service --pipe NAME [--var NAME=VALUE]... SCENARIO.jsonl` and `Bus::Pipe(name)` serve the scenario on `\\.\pipe\NAME`. It runs as a normal user, and a name with a random part keeps tests that run side by side apart. The pipe has the access list Windows gives by default, so other users cannot send to it. What differs from the bus:
+
+- `ProtocolRange` is `[6, 6]` by default, and a scenario that does not serve `GPService2` fails to start.
+- Each connection begins with a `Hello`, which is recorded as a call `GPService2.Hello` with `range`. The answer carries the properties `ProtocolRange`, `Version` and `Features` of that moment, so a client sees a later change of them only after a `restart`. Anything else first is a violation and ends the connection; ranges that share no version end it after the answer.
+- A caller is a connection: `sender` is `client:<n>.<m>`, the `m`th connection since the `n`th start. The controller is lost when its connection ends.
+- `uniqueName` in `ready` is the name of the pipe.
+- An error that has no code on the pipe is answered as `Internal`.
+- `restart` ends every connection at once, with whatever was not sent yet.
+- A call that still waits for its reply when the mock stops gets no answer. On the bus it can still get an error, before the connection closes.
+- A name that is served by another process fails to start after 2 s, with `PermissionDenied`.
+
+The fake helper has no SIGTERM to ignore there, and cannot see that its parent is gone: a helper that ignores EOF ends 30 s after it.
 
 ## Scenario format
 
@@ -32,7 +49,7 @@ A scenario is a JSONL file. Blank lines and lines that start with `//` are skipp
 |---|---|
 | `{"serve": ["GPService1", "GPService2"]}` | The interfaces to serve. Default: both. At most once, before the first step. |
 | `{"vars": {"NAME": "value"}}` | Defaults for `${NAME}` templates. At most once, before the first step. `--var` and the `vars` argument of `Scenario::load` override them; overriding a name this line does not declare is a load error. |
-| `{"property": "ProtocolRange", "value": [5, 6]}` | Sets a `GPService2` value. Properties: `ProtocolRange` (`[min, max]`, default `[5, 6]`), `Version` (string, default `"1.7.0 (mock)"`), `Features` (list of `gp_protocol::features` names; by default, and with `null`, the property is missing, as on a backend from before it), `Statistics` (a `TunnelStatistics`, default all zero) and `VpncScripts` (list of paths, default empty). The lines before the first other step apply before the name is claimed. |
+| `{"property": "ProtocolRange", "value": [5, 6]}` | Sets a `GPService2` value. Properties: `ProtocolRange` (`[min, max]`, default `[5, 6]`, on Windows `[6, 6]`), `Version` (string, default `"1.7.0 (mock)"`), `Features` (list of `gp_protocol::features` names; by default, and with `null`, the property is missing, as on a backend from before it), `Statistics` (a `TunnelStatistics`, default all zero) and `VpncScripts` (list of paths, default empty). The lines before the first other step apply before the name is claimed. |
 | `{"expect": "GPService2.ConnectAuth", "args": {..}, "timeoutMs": 5000}` | Waits for the next scripted call, which must be this member with arguments that match `args`. `timeoutMs` is optional: without it the step waits for ever. |
 | `{"reply": {"ok": value}, "afterMs": 0}` | The answer to the `expect` line right above it, sent after `afterMs`. |
 | `{"reply": {"error": "StalePrompt", "message": ".."}}` | An error answer. |
@@ -158,10 +175,9 @@ The numbers are the scenarios of design 7.4. Shared data: the portal `vpn.exampl
 | `09a-auth-required-saml.jsonl` | 9. `AuthRequired` SAML: `PromptDetails`, a second helper launch, `Answer` with the credential. |
 | `09b-auth-required-password.jsonl` | 9. `AuthRequired` password: the stored password once, then the card with `rejected`. |
 | `09c-prompt-details-stale.jsonl` | 9. `PromptDetails` refused with `StalePrompt`; the next `AuthRequired` goes through. |
-| `10-remember-sign-in.jsonl` | 10. Issued and taken, reused, reused through another gateway (`last_gateway` rewritten), refused with `savedSignInRejected`, then one interactive sign-in, launched with the new SAML request `saml-request-SENTINEL-2`. |
 | `11a-cancel-preparing.jsonl` | 11. Cancel during a slow `Probe`, in the helper (`sso/wait-for-eof.jsonl`, launched with `saml-request-SENTINEL-2`, not the request of the dropped reply) and in the browser flow; nothing reaches the backend. |
 | `11b-cancel-connect-auth-in-flight.jsonl` | 11. Cancel while `ConnectAuth` is in flight: `Disconnect` follows its reply. |
-| `11c-cancel-backend-phases.jsonl` | 11. `Disconnect` in each backend step and phase: prelogin, portal config, gateway login while trying gateways, MFA, gateway select, gateway SAML (`sso/wait-for-eof.jsonl`), connecting, reconnecting, gateway login, the stored password in flight for a password `authRequired`, and the saved sign-in in use. Attempts 11 to 13 need remember sign-in on: a saved sign-in is issued, cancelled while in use, and used again by the next connect. |
+| `11c-cancel-backend-phases.jsonl` | 11. `Disconnect` in each backend step and phase: prelogin, portal config, gateway login while trying gateways, MFA, gateway select, gateway SAML (`sso/wait-for-eof.jsonl`), connecting, reconnecting, gateway login, and the stored password in flight for a password `authRequired`. Attempt 11 connects. |
 | `12a-sso-retry.jsonl` | 12. Helper `retry`, a fresh `Probe`, then success (`sso/retry-then-success.jsonl`). The relaunch must carry the new SAML request `saml-request-SENTINEL-2`, not the first one. |
 | `12b-render-recovery.jsonl` | 12. Render recovery after the Error 71 line (`sso/error-71-then-success.jsonl`). The relaunch must carry the new SAML request `saml-request-SENTINEL-2`, not the first one. |
 | `13-reconnect-then-dropped.jsonl` | 13. `reconnecting` with retry 1 to 3, then `dropped`. |
@@ -184,4 +200,4 @@ The numbers are the scenarios of design 7.4. Shared data: the portal `vpn.exampl
 
 ## Tests
 
-`scripts/cargo-serial test -p gp-mock-service` loads every scenario and helper script, runs the fake helper, and drives both interfaces over a private bus. Each bus test starts its own `dbus-daemon` from `PATH` with a configuration in a temporary directory; `dbus-run-session` is not needed. The environment that runs the tests, a build container included, therefore needs the `dbus-daemon` package, which also provides the `dbus-run-session` the core's session tests run under. Without it every bus test fails with "the bus tests need dbus-daemon on PATH". Every read from `dbus-daemon`, the mock binary or the fake helper, and every call to the mock, has a 10 s deadline, so a process that hangs fails its test instead of blocking the run.
+`scripts/cargo-serial test -p gp-mock-service` loads every scenario and helper script, runs the fake helper, and drives both interfaces over a private bus. Each bus test starts its own `dbus-daemon` from `PATH` with a configuration in a temporary directory; `dbus-run-session` is not needed. The environment that runs the tests, a build container included, therefore needs the `dbus-daemon` package, which also provides the `dbus-run-session` the core's session tests run under. Without it every bus test fails with "the bus tests need dbus-daemon on PATH". Every read from `dbus-daemon`, the mock binary or the fake helper, and every call to the mock, has a 10 s deadline, so a process that hangs fails its test instead of blocking the run. The bus tests and the parts of the fake helper that need signals run on Unix only; on Windows `tests/named_pipe.rs` drives the pipe.

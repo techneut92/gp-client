@@ -4,7 +4,7 @@
 # alpine:3.25, the first release with Rust 1.100, and ships the package only when the musl build also
 # passes the capture tests.
 pkgname=gp-client
-pkgver=2.1.0
+pkgver=2.2.0
 pkgrel=0
 pkgdesc="GlobalProtect-compatible VPN client"
 url="https://github.com/techneut92/gp-client"
@@ -22,15 +22,19 @@ builddir="$srcdir"
 
 _root() { realpath "$startdir/../.."; }
 
+# An rc build sets pkgver to X.Y.Z_rcN, and the programs say X.Y.Z-rc.N.
 build() {
 	cd "$(_root)" || return 1
+	case $pkgver in
+		*_rc*) export GP_PRERELEASE="rc.${pkgver#*_rc}" ;;
+		*) unset GP_PRERELEASE ;;
+	esac
 	export CARGO_TARGET_DIR="$srcdir/target"
 	cargo build --release --locked -p gp-client -p gp-client-sso
 }
 
-# An rc build sets pkgver to X.Y.Z_rcN; the binary prints X.Y.Z.
 check() {
-	test "$("$srcdir/target/release/gp-client" --version)" = "gp-client ${pkgver%_rc*}"
+	test "$("$srcdir/target/release/gp-client" --version)" = "gp-client $(echo "$pkgver" | sed 's/_rc/-rc./')"
 }
 
 package() {

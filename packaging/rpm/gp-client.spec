@@ -2,8 +2,8 @@
 %global debug_package %{nil}
 
 Name:           gp-client
-# packaging/rpm/srpm.sh sets prerelease for an rc tag: 2.0.0~rc.1 sorts before 2.0.0.
-Version:        2.1.0%{?prerelease:~%{prerelease}}
+# packaging/rpm/srpm.sh sets prerelease for an rc tag: 2.0.0~rc.1 sorts before 2.0.0, and its programs say 2.0.0-rc.1.
+Version:        2.2.0%{?prerelease:~%{prerelease}}
 Release:        1%{?dist}
 Summary:        GlobalProtect-compatible VPN client
 
@@ -51,6 +51,7 @@ is installed separately; the app installs or updates it on request.
 # The workspace's release profile sets optimisation and stripping. Fedora's Rust flags would add full
 # debuginfo and one codegen unit per crate, which only make the build slower and bigger.
 unset RUSTFLAGS
+export GP_PRERELEASE=%{?prerelease}
 cargo build --release --locked -p gp-client -p gp-client-sso
 
 %install
@@ -70,7 +71,7 @@ done
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.techneut92.GPClient.desktop
 appstreamcli validate --no-net %{buildroot}%{_metainfodir}/io.github.techneut92.GPClient.metainfo.xml
-test "$(%{buildroot}%{_bindir}/gp-client --version)" = "gp-client $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+test "$(%{buildroot}%{_bindir}/gp-client --version)" = "gp-client $(echo '%{version}' | tr '~' '-')"
 
 %files
 %license LICENSE assets/fonts/OFL.txt
@@ -86,6 +87,13 @@ test "$(%{buildroot}%{_bindir}/gp-client --version)" = "gp-client $(sed -n 's/^v
 %{_datadir}/icons/hicolor/256x256/apps/io.github.techneut92.GPClient.png
 
 %changelog
+* Fri Dec 25 2026 Dylan Westra <dylanwestra@gmail.com> - 2.2.0-1
+- A smaller and more readable design.
+- Twelve more languages: Danish, Finnish, German, Irish, Norwegian Bokmal and
+  Nynorsk, Portuguese, Scots, Scottish Gaelic, Spanish, Swedish and Welsh.
+- The openconnect engine is gone: every connection runs on the backend's own.
+- A PIN that the smart card refused is not given to it again.
+
 * Thu Dec 24 2026 Dylan Westra <dylanwestra@gmail.com> - 2.1.0-1
 - With backend 1.8.0 each identity can choose the tunnel engine and its rekey
   policy, and can connect through an HTTP or SOCKS5 proxy.

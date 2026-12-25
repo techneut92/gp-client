@@ -1,28 +1,39 @@
-//! `gp-client-sso`: one SAML sign-in in a GTK4 and WebKitGTK window, for GP Client.
+//! `gp-client-sso`: one SAML sign-in in a window of its own, for GP Client: with GTK4 and WebKitGTK on
+//! Linux, with WebView2 on Windows.
 //!
 //! The GUI writes one JSON request line on stdin and keeps stdin open; the helper answers with one JSON result line
 //! on stdout and exits with that result's code. When stdin ends first, the helper exits 1 without a result.
 
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod end;
+#[cfg_attr(windows, path = "windows/proxy.rs")]
 mod proxy;
 mod request;
 mod status;
+#[cfg_attr(windows, path = "windows/tls.rs")]
 mod tls;
 mod uri;
 mod user_agent;
+#[cfg_attr(windows, path = "windows/window.rs")]
 mod window;
 
-use gp_protocol::FailureKind;
-use gtk4 as gtk;
+use std::ffi::OsStr;
 
-use crate::end::{failed, note};
+use crate::end::note;
 
-/// Variables that would expose sign-in pages: WebKit's sandbox switch and its remote inspector servers.
-const WEAKENING: [&str; 3] = [
-  "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS",
-  "WEBKIT_INSPECTOR_SERVER",
-  "WEBKIT_INSPECTOR_HTTP_SERVER",
-];
+/// Variables that would expose sign-in pages: WebKit's sandbox switch and its remote inspector servers, and all of
+/// WebView2, which name another browser, another data folder, arguments or a debugger.
+fn weakens(name: &OsStr) -> bool {
+  if cfg!(windows) {
+    name.to_ascii_uppercase().as_encoded_bytes().starts_with(b"WEBVIEW2_")
+  } else {
+    matches!(
+      name.to_str(),
+      Some("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" | "WEBKIT_INSPECTOR_SERVER" | "WEBKIT_INSPECTOR_HTTP_SERVER")
+    )
+  }
+}
 
 fn main() {
   end::start_clock();
@@ -30,7 +41,7 @@ fn main() {
   match (args.next(), args.next()) {
     (None, _) => {}
     (Some(flag), None) if flag == "--version" => {
-      println!("gp-client-sso {} ({})", env!("CARGO_PKG_VERSION"), toolkits());
+      println!("gp-client-sso {} ({})", gp_sso::APP_VERSION, window::toolkits());
       return;
     }
     _ => end::finish(end::internal(
@@ -44,42 +55,19 @@ fn main() {
   drop_weakening_variables();
   end::reserve_stdout();
   end::watch_stdin();
-  if let Err(err) = gtk::init() {
-    end::finish(failed(
-      FailureKind::SignInCrashed,
-      format!("GTK could not start: {err}"),
-      None,
-    ));
-  }
-  note!("{}", toolkits());
   window::run(request)
 }
 
-/// Sign-in pages are untrusted, so WebKit's sandbox stays on and no remote inspector opens, whatever environment the
-/// GUI passes on.
+/// Sign-in pages are untrusted, so the sandbox stays on and no remote inspector opens, whatever environment the GUI
+/// passes on.
 #[expect(
   unsafe_code,
   reason = "removing an environment variable is unsafe once other threads may read the environment"
 )]
 fn drop_weakening_variables() {
-  for name in WEAKENING {
-    if std::env::var_os(name).is_some() {
-      note!("{name} is ignored: sign-in pages are untrusted");
-      // SAFETY: the helper is still single-threaded; the stdin watcher and GTK start after this.
-      unsafe { std::env::remove_var(name) };
-    }
+  for (name, _) in std::env::vars_os().filter(|(name, _)| weakens(name)) {
+    note!("{} is ignored: sign-in pages are untrusted", name.display());
+    // SAFETY: the helper is still single-threaded; the stdin watcher and the window start after this.
+    unsafe { std::env::remove_var(name) };
   }
-}
-
-/// The GTK and WebKitGTK versions loaded at run time.
-fn toolkits() -> String {
-  format!(
-    "GTK {}.{}.{}, WebKitGTK {}.{}.{}",
-    gtk::major_version(),
-    gtk::minor_version(),
-    gtk::micro_version(),
-    webkit6::functions::major_version(),
-    webkit6::functions::minor_version(),
-    webkit6::functions::micro_version()
-  )
 }

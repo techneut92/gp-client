@@ -19,6 +19,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub use gp_sso::APP_VERSION;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::handle::CoreHandle;
@@ -29,8 +30,6 @@ use script::Exit;
 pub use updates::version_cmp;
 use updates::{Lookup, Updates};
 
-/// This app's version.
-pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The oldest backend 2.0 speaks; install steps name it until a release lookup answers.
 pub const FIRST_BACKEND: &str = "1.7.0";
 /// How long a restart or a self-update waits for the start-up detection.
@@ -76,6 +75,9 @@ impl Default for SystemInfo {
 pub enum BackendGate {
   Ok,
   Missing,
+  /// Something is there under its name that is not known to be the backend. Only Windows finds this: on Linux
+  /// the system says who may have the name.
+  Untrusted,
   TooOld,
   TooNew,
 }
@@ -86,6 +88,7 @@ impl BackendGate {
     match self {
       Self::Ok => "ok",
       Self::Missing => "missing",
+      Self::Untrusted => "untrusted",
       Self::TooOld => "tooOld",
       Self::TooNew => "tooNew",
     }
@@ -126,6 +129,9 @@ pub enum RunningAs {
   /// A development build in a cargo target dir.
   Source,
   Other,
+  /// Windows: put there by the installer, which brings the backend too and updates both.
+  #[cfg(windows)]
+  Installer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,9 +245,13 @@ pub enum InstallOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelfUpdateOutcome {
   Installed,
+  /// The installer of Windows ended before it replaced a file, mostly since its user stopped it.
+  Cancelled,
   OpenedReleasePage,
   ChecksumMismatch,
-  Failed { detail: String },
+  Failed {
+    detail: String,
+  },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -268,7 +278,7 @@ pub struct UpdateState {
   /// The latest GP Client release; `None` until a lookup answered.
   pub app: Option<Result<Release, UpdateCheckError>>,
   /// The newest backend release 2.0 can use, 1.x from [`FIRST_BACKEND`] on; `None` until a lookup
-  /// answered.
+  /// answered, and always on Windows, where the installer of the app brings the backend.
   pub backend: Option<Result<Release, UpdateCheckError>>,
   /// The last backend release a lookup found; a later failed lookup keeps it.
   pub backend_known: Option<Release>,
@@ -290,17 +300,17 @@ impl AppSnapshot {
   /// The GP Client release newer than this app, once a lookup found one.
   pub fn app_update(&self) -> Option<&Release> {
     let release = self.updates.app.as_ref()?.as_ref().ok()?;
-    (version_cmp(&release.version, APP_VERSION) == Some(Ordering::Greater)).then_some(release)
+    updates::replaces(&release.version, APP_VERSION).then_some(release)
   }
 
   /// The backend release to update to: newer than the running service and than what an install
   /// already put in place. A 1.6.x service (`TooOld`) serves no version, so any offered release is
   /// newer than it; every later one does, so without its version nothing is offered. `None` until
-  /// the gate is read and while no backend is installed (S2).
+  /// the gate is read and while no backend is found (S2).
   pub fn backend_update(&self) -> Option<&Release> {
     let release = self.updates.backend.as_ref()?.as_ref().ok()?;
     let gate = self.system.gate?;
-    if gate == BackendGate::Missing {
+    if matches!(gate, BackendGate::Missing | BackendGate::Untrusted) {
       return None;
     }
     let offered = updates::parse_version(&release.version)?;
@@ -365,7 +375,7 @@ pub(crate) enum SystemCommand {
 
 /// The system task; runs for the life of the process. `router` takes its commands to the other tasks.
 pub(crate) async fn handle(core: Arc<CoreState>, commands: mpsc::UnboundedReceiver<SystemCommand>, router: CoreHandle) {
-  let lookup = release_lookup(core.options.bus);
+  let lookup = release_lookup(&core.options.bus);
   run(core, commands, router, Arc::new(host::RealHost::here()), lookup).await;
 }
 
@@ -374,10 +384,15 @@ pub(crate) async fn handle(core: Arc<CoreState>, commands: mpsc::UnboundedReceiv
 /// [`UpdateCheckError::Unreachable`] without a connection, so a test run never reaches GitHub or spends
 /// the rate limit the user's own GP Client shares. A test that needs releases serves them on loopback
 /// through [`run`].
-fn release_lookup(bus: Bus) -> Lookup {
+fn release_lookup(bus: &Bus) -> Lookup {
   match bus {
-    Bus::System => Lookup::at(updates::GITHUB_API),
+    Bus::System => Lookup {
+      one_installer: cfg!(windows),
+      ..Lookup::at(updates::GITHUB_API)
+    },
     Bus::Session => Lookup::nowhere(),
+    #[cfg(windows)]
+    Bus::Pipe { .. } => Lookup::nowhere(),
   }
 }
 
@@ -439,13 +454,18 @@ async fn run(
 
 impl System {
   async fn detect(self: Arc<Self>) {
+    #[cfg(windows)]
+    let updates_dir = self.core.env.updates_dir.clone();
     let host = Arc::clone(&self.host);
-    let detected = tokio::task::spawn_blocking(move || host::detect(host.as_ref()))
-      .await
-      .unwrap_or_else(|e| {
-        tracing::warn!("host detection failed: {e}");
-        host::Detected::default()
-      });
+    let detect = move || {
+      #[cfg(windows)]
+      crate::installer::clear(&updates_dir);
+      host::detect(host.as_ref())
+    };
+    let detected = tokio::task::spawn_blocking(detect).await.unwrap_or_else(|e| {
+      tracing::warn!("host detection failed: {e}");
+      host::Detected::default()
+    });
     self.core.app.send_modify(|s| {
       s.system.install_kind = detected.install_kind;
       s.system.os_name = detected.os_name;
@@ -463,10 +483,16 @@ impl System {
       return;
     }
     let now = Instant::now();
-    let (app, backend) = tokio::join!(
-      self.updates.latest(&updates::APP, force, now),
-      self.updates.latest(&updates::BACKEND, force, now),
-    );
+    let app = self.updates.latest(&updates::APP, force, now);
+    if !self.updates.of_the_backend() {
+      let app = app.await;
+      self.core.app.send_modify(|s| {
+        s.updates.checking = false;
+        s.updates.app = Some(app);
+      });
+      return;
+    }
+    let (app, backend) = tokio::join!(app, self.updates.latest(&updates::BACKEND, force, now));
     self.core.app.send_modify(|s| {
       s.updates.checking = false;
       s.updates.app = Some(app);
@@ -512,23 +538,65 @@ impl System {
         let _ = self.core.events.send(CoreEvent::OpenUrl(page));
         SelfUpdateOutcome::OpenedReleasePage
       }
+      #[cfg(windows)]
+      Some(RunningAs::Installer) => self.update_by_installer().await,
       None => failed("how this app is installed is not known yet"),
     }
+  }
+
+  /// The version of the release to update this app to.
+  async fn newer_version(&self) -> Result<String, SelfUpdateOutcome> {
+    let release = match self.updates.latest(&updates::APP, false, Instant::now()).await {
+      Ok(release) => release,
+      Err(e) => return Err(failed(&format!("release lookup failed: {e:?}"))),
+    };
+    if !updates::replaces(&release.version, APP_VERSION) {
+      return Err(failed(&format!("no release newer than {APP_VERSION}")));
+    }
+    Ok(release.version)
+  }
+
+  /// Runs the installer of the newest release, which is downloaded only when `SHA256SUMS` has it. It closes this app
+  /// when its user goes on, so an answer mostly means that they did not.
+  #[cfg(windows)]
+  async fn update_by_installer(&self) -> SelfUpdateOutcome {
+    const MOST: usize = 256 * 1024 * 1024;
+    let _one = self.busy.lock().await;
+    let version = match self.newer_version().await {
+      Ok(version) => version,
+      Err(outcome) => return outcome,
+    };
+    let name = channel::installer(&version);
+    let sums = self.updates.asset(&updates::APP, &version, script::SUMS, 64 * 1024);
+    let sum = match sums.await {
+      Ok(sums) => crate::installer::listed(&sums, &name),
+      Err(e) => return failed(&format!("{e:#}")),
+    };
+    let Some(sum) = sum else {
+      return failed(&format!("SHA256SUMS does not have {name}"));
+    };
+    let installer = match self.updates.asset(&updates::APP, &version, &name, MOST).await {
+      Ok(installer) => installer,
+      Err(e) => return failed(&format!("{e:#}")),
+    };
+    let (host, folder) = (Arc::clone(&self.host), self.core.env.updates_dir.clone());
+    tokio::task::spawn_blocking(move || {
+      crate::installer::run(&folder, &name, &installer, &sum, |path| host.run_installer(path))
+    })
+    .await
+    .unwrap_or_else(|e| failed(&format!("the update task failed: {e}")))
   }
 
   /// Only a bundle install updates itself (R20), by its origin right before the update: the app may
   /// have been reinstalled from Flathub while it ran.
   async fn update_bundle(&self, scope: FlatpakScope, install: &FlatpakInstall) -> SelfUpdateOutcome {
     let _one = self.busy.lock().await;
-    let release = match self.updates.latest(&updates::APP, false, Instant::now()).await {
-      Ok(release) => release,
-      Err(e) => return failed(&format!("release lookup failed: {e:?}")),
+    let version = match self.newer_version().await {
+      Ok(version) => version,
+      Err(outcome) => return outcome,
     };
-    if version_cmp(&release.version, APP_VERSION) != Some(Ordering::Greater) {
-      return failed(&format!("no release newer than {APP_VERSION}"));
-    }
-    let Some(script) = channel::self_update_script(&release.version, scope) else {
-      return failed(&format!("no update script for version {}", release.version));
+    let Some(script) = channel::self_update_script(&version, scope) else {
+      return failed(&format!("no update script for version {version}"));
     };
     match self.origin(install).await {
       FlatpakOrigin::Bundle => {}
@@ -583,15 +651,22 @@ impl System {
   }
 
   async fn diagnostics(&self) -> String {
+    let session_type = std::env::var("XDG_SESSION_TYPE").ok();
+    let desktop = if cfg!(windows) {
+      None
+    } else {
+      Some(diagnostics::Desktop {
+        session_type: session_type.as_deref(),
+        name: &self.core.env.current_desktop,
+      })
+    };
     let toolkit = diagnostics::toolkit(&self.core.options.helper).await;
     let app = self.core.app.borrow().clone();
     let conn = self.core.conn.borrow().clone();
-    let session_type = std::env::var("XDG_SESSION_TYPE").ok();
     diagnostics::render(&diagnostics::Facts {
       app: &app,
       conn: &conn,
-      session_type: session_type.as_deref(),
-      desktop: &self.core.env.current_desktop,
+      desktop,
       toolkit,
     })
   }
@@ -669,7 +744,7 @@ mod tests {
     version.to_string()
   }
 
-  /// A release candidate of this build's release, which is no update.
+  /// The first release candidate of this build's release, which is no update.
   fn app_candidate() -> String {
     let version = semver::Version::parse(APP_VERSION).unwrap();
     format!("{}.{}.{}-rc.1", version.major, version.minor, version.patch)
@@ -733,7 +808,10 @@ mod tests {
       !backend("1.7.0", ok, Some("1.7.0+build (abcdef123)")),
       "build metadata is no update"
     );
-    assert!(backend("1.7.0", ok, Some("1.7.0-rc.1 (abcdef123)")));
+    let candidate = Some("1.9.0-rc.1 (abcdef123)");
+    assert!(backend("1.9.0", ok, candidate), "the release that it became");
+    assert!(backend("1.9.1", ok, candidate));
+    assert!(!backend("1.8.0", ok, candidate), "nothing before it");
     assert!(
       backend("1.7.0", Some(BackendGate::TooOld), None),
       "a 1.6.x service has no version"
@@ -746,6 +824,7 @@ mod tests {
     assert!(!backend("1.9.0", too_new, None), "no 1.x release is newer than it");
     assert!(!backend("1.9.0", too_new, Some("2.0.0 (abcdef123)")));
     assert!(!backend("1.7.2", Some(BackendGate::Missing), None), "S2");
+    assert!(!backend("1.7.2", Some(BackendGate::Untrusted), None));
     assert!(!backend("1.7.2", None, None), "the gate is not read yet");
   }
 
@@ -864,7 +943,11 @@ mod tests {
       report.starts_with(&format!("GP Client {APP_VERSION} (native package, dnf)\n")),
       "{report}"
     );
-    assert!(report.contains("WebKitGTK: 2.54.1; GTK: 4.24.1"), "{report}");
+    assert_eq!(
+      report.contains("WebKitGTK: 2.54.1; GTK: 4.24.1"),
+      !cfg!(windows),
+      "{report}"
+    );
     assert!(core.app().borrow().updates.checking, "the lookup still waits");
     assert!(begun.elapsed() < timeout, "something waited for the release server");
 
@@ -886,10 +969,11 @@ mod tests {
   /// test run reaches GitHub. The app's core on the system bus asks GitHub over HTTPS.
   #[tokio::test]
   async fn a_test_core_never_looks_releases_up_on_github() {
-    let github = release_lookup(Bus::System);
+    let github = release_lookup(&Bus::System);
     assert_eq!(github.api.as_deref(), Some(updates::GITHUB_API));
     assert!(github.public);
-    assert_eq!(release_lookup(Bus::Session).api, None);
+    assert_eq!(github.one_installer, cfg!(windows));
+    assert_eq!(release_lookup(&Bus::Session).api, None);
 
     let root = tempfile::tempdir().unwrap();
     let started = test_support::build(root.path());
@@ -966,6 +1050,93 @@ mod tests {
     })
     .await
     .expect("a forced check asks the server again");
+  }
+
+  /// The installer here is a program of Windows that ends with 2 when it gets no arguments, as one whose user stops it.
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn the_installer_of_the_newest_release_is_checked_and_run() {
+    let version = newer_app();
+    let name = channel::installer(&version);
+    let program = format!(r"{}\System32\where.exe", std::env::var("SystemRoot").unwrap());
+    let program = std::fs::read(program).unwrap();
+    let right = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server = serve({
+      let (right, name) = (Arc::clone(&right), name.clone());
+      let sum = crate::installer::sha256(&program).unwrap();
+      let base = format!("/{}/releases/download/v{version}", updates::APP.slug);
+      move |path| match path.strip_prefix(&base) {
+        Some("/SHA256SUMS") if right.load(AtomicOrdering::SeqCst) => Reply::Bytes(format!("{sum}  {name}\n").into()),
+        Some("/SHA256SUMS") => Reply::Bytes(format!("{}  {name}\n", "0".repeat(64)).into()),
+        Some(asset) if asset[1..] == name => Reply::Bytes(program.clone()),
+        Some(_) => Reply::Json(404, String::new()),
+        None => releases(path),
+      }
+    })
+    .await;
+    let running = Served::start(test_support::windows(), &server.url(), Duration::from_secs(10));
+    let core = &running.core;
+    let snapshot = settle(core, |s| {
+      s.system.running_as.is_some() && s.updates.app.is_some() && !s.updates.checking
+    })
+    .await;
+    assert_eq!(snapshot.system.running_as, Some(RunningAs::Installer));
+    assert_eq!(
+      snapshot.app_update().map(|r| r.version.as_str()),
+      Some(version.as_str())
+    );
+    assert_eq!(snapshot.updates.backend, None, "the installer brings it");
+    assert_eq!(server.hits(), 1);
+
+    assert_eq!(core.update_app().await.unwrap(), SelfUpdateOutcome::ChecksumMismatch);
+    right.store(true, AtomicOrdering::SeqCst);
+    assert_eq!(core.update_app().await.unwrap(), SelfUpdateOutcome::Cancelled);
+    assert!(!running.root().join("updates").exists());
+  }
+
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn an_installer_that_the_sums_do_not_name_is_not_downloaded() {
+    let version = newer_app();
+    let sums = format!("/{}/releases/download/v{version}/SHA256SUMS", updates::APP.slug);
+    let server = serve(move |path| {
+      if path == sums {
+        Reply::Bytes(format!("{}  another.exe\n", "0".repeat(64)).into())
+      } else {
+        releases(path)
+      }
+    })
+    .await;
+    let running = Served::start(test_support::windows(), &server.url(), Duration::from_secs(10));
+    settle(&running.core, |s| {
+      s.system.running_as.is_some() && s.updates.app.is_some() && !s.updates.checking
+    })
+    .await;
+    let detail = format!("SHA256SUMS does not have {}", channel::installer(&version));
+    let outcome = running.core.update_app().await.unwrap();
+    assert_eq!(outcome, SelfUpdateOutcome::Failed { detail });
+    assert_eq!(server.hits(), 2, "the releases and the sums");
+  }
+
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn a_release_without_an_installer_is_no_update_and_no_failure() {
+    let server = serve(|_| Reply::Json(200, json_of(stub::release("v99.0.0", &["SHA256SUMS".into()])))).await;
+    let running = Served::start(test_support::windows(), &server.url(), Duration::from_secs(10));
+    let snapshot = settle(&running.core, |s| s.updates.app.is_some()).await;
+    assert_eq!(snapshot.app_update(), None);
+    assert_eq!(snapshot.updates.app.unwrap().unwrap().version, APP_VERSION);
+    let hits = server.hits();
+    let SelfUpdateOutcome::Failed { detail } = running.core.update_app().await.unwrap() else {
+      panic!("there is nothing to update to");
+    };
+    assert!(detail.starts_with("no release newer than"), "{detail}");
+    assert_eq!(server.hits(), hits, "the answer is kept");
+  }
+
+  #[cfg(windows)]
+  fn json_of(release: serde_json::Value) -> String {
+    serde_json::Value::Array(vec![release]).to_string()
   }
 
   /// The release server answers with `status`: 200 lists backend 1.7.2, anything else is an error.

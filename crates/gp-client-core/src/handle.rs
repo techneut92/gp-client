@@ -8,7 +8,7 @@ use crate::config::{ConfigError, LocaleChoice, SettingsForm};
 use crate::identity::Identity;
 use crate::import::ImportError;
 use crate::pkcs11::{self, CertInfo};
-use crate::protocol::Failure;
+use crate::protocol::{Failure, Secret};
 use crate::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent};
 use crate::session::{ChallengeAnswer, ProbeForm, ProbeOutcome, SessionCommand};
 use crate::system::{BackendGate, InstallKind, InstallOutcome, RestartKind, SelfUpdateOutcome, SystemCommand};
@@ -18,6 +18,7 @@ pub(crate) enum Command {
   Store(StoreCommand),
   Session(SessionCommand),
   System(SystemCommand),
+  PinTyped(Secret),
 }
 
 type Reply<T> = oneshot::Sender<T>;
@@ -99,6 +100,7 @@ impl CoreHandle {
     }
   }
 
+  #[cfg_attr(windows, allow(dead_code, reason = "nothing on Windows calls it yet"))]
   pub(crate) fn runtime(&self) -> &tokio::runtime::Handle {
     &self.runtime
   }
@@ -205,6 +207,12 @@ impl CoreHandle {
   /// Starts or stops the statistics polling of the details panel.
   pub fn set_details_open(&self, open: bool) {
     self.session(SessionCommand::SetDetailsOpen(open));
+  }
+
+  /// The user typed `pin` in the editor. A card can get it with the next [`CoreHandle::probe`] or connect, also when one
+  /// refused it before, but not when one called it incorrect.
+  pub fn pin_typed(&self, pin: Secret) {
+    self.send(Command::PinTyped(pin));
   }
 
   pub fn probe(&self, form: ProbeForm) -> oneshot::Receiver<ProbeOutcome> {
@@ -411,6 +419,7 @@ impl Command {
         ChallengeAnswer::GatewayAuto { .. } => "gateway_auto".into(),
         ChallengeAnswer::GatewayPassword { .. } => "gateway_password".into(),
         ChallengeAnswer::PastedCallback(_) => "pasted_callback".into(),
+        ChallengeAnswer::AllowAdapters => "allow_adapters".into(),
         ChallengeAnswer::Cancel => "cancel".into(),
       }),
       Command::Session(SessionCommand::SetDetailsOpen(open)) => Some(open.to_string()),
@@ -455,6 +464,7 @@ impl Command {
         SystemCommand::Restart(_) => "restart",
         SystemCommand::Diagnostics { .. } => "diagnostics",
       },
+      Command::PinTyped(_) => "pin_typed",
     }
   }
 }
@@ -495,6 +505,7 @@ mod tests {
       ("answer", Box::new(|c| c.answer(ChallengeAnswer::Cancel))),
       ("extend_session", Box::new(CoreHandle::extend_session)),
       ("set_details_open", Box::new(|c| c.set_details_open(true))),
+      ("pin_typed", Box::new(|c| c.pin_typed(Secret::new("0000")))),
       (
         "probe",
         Box::new(|c| {

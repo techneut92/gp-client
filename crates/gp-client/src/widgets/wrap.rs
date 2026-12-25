@@ -33,17 +33,14 @@ pub(crate) mod tests {
   use std::ops::Range;
   use std::sync::{Arc, LazyLock};
 
-  use gpui_kit::{SharedString, TextRun, TextSystem, WindowTextSystem, font, px};
+  use gpui_kit::{SharedString, TextRun, TextSystem, WindowTextSystem, font};
 
   use super::*;
   use crate::i18n::{self, Locale, with_locale};
   use crate::theme::fonts::{self, UI_FAMILY};
+  use crate::theme::{exact, text_px};
 
-  static SYSTEM: LazyLock<Arc<TextSystem>> = LazyLock::new(|| {
-    let system = TextSystem::new(gpui_kit::platform::current_platform(true).text_system());
-    system.add_fonts(fonts::sources()).expect("the bundled fonts load");
-    Arc::new(system)
-  });
+  static SYSTEM: LazyLock<Arc<TextSystem>> = LazyLock::new(|| Arc::new(TextSystem::new(fonts::tests::text_system())));
 
   /// Asserts that GPUI, shaping `text` in the UI face at `size` as it does to draw it, keeps `unit`
   /// on one line at every width from that of `text[unit]` to that of `text`.
@@ -58,9 +55,9 @@ pub(crate) mod tests {
       let mut lines = system
         .shape_text(
           SharedString::from(text.to_owned()),
-          px(size),
+          text_px(size),
           &[run],
-          width.map(px),
+          width.map(exact),
           None,
         )
         .expect("the text shapes");

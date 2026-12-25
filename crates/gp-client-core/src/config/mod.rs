@@ -24,7 +24,7 @@ pub struct Config {
   pub start_minimized: bool,
   pub remember_unlock: bool,
   pub conn_migrated_to_identity: bool,
-  /// `"en"`, `"nl"` or `"fy"`; absent follows the system.
+  /// The code of a language, such as `"en"`; absent follows the system.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub locale: Option<String>,
   /// The identity picked in the main window (Q24).
@@ -32,6 +32,9 @@ pub struct Config {
   pub selected_identity: Option<String>,
   #[serde(skip_serializing_if = "SsoGraphics::is_default")]
   pub sso_graphics: SsoGraphics,
+  /// The device instance IDs of the network adapters of others that a tunnel may remove or stop.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub allowed_adapters: Vec<String>,
   #[serde(flatten)]
   pub rest: Map<String, Value>,
 }
@@ -47,6 +50,7 @@ impl Default for Config {
       locale: None,
       selected_identity: None,
       sso_graphics: SsoGraphics::Default,
+      allowed_adapters: Vec::new(),
       rest: Map::new(),
     }
   }
@@ -208,14 +212,14 @@ impl ConfigStore {
     Ok(true)
   }
 
-  /// The selection is not a setting: while the file is unreadable it changes in memory only, and the
-  /// first settings save writes it.
-  pub fn update_selection(&mut self, change: impl FnOnce(&mut Option<String>)) -> Result<bool, ConfigError> {
+  /// For what is not a setting, such as the selection: while the file is unreadable it changes in memory only, and
+  /// the first settings save writes it.
+  pub fn remember(&mut self, change: impl FnOnce(&mut Config)) -> Result<bool, ConfigError> {
     if self.unreadable {
-      change(&mut self.config.selected_identity);
+      change(&mut self.config);
       return Ok(false);
     }
-    self.update(|c| change(&mut c.selected_identity))
+    self.update(change)
   }
 }
 
@@ -241,13 +245,22 @@ mod tests {
   #[test]
   fn unknown_keys_are_carried_and_new_fields_round_trip() {
     let text = r#"{"tray_icon":"ring","url":"vpn.example.com","mtu":1300,"future":[1],
-      "locale":"fy","selected_identity":"Work","sso_graphics":"forceShm"}"#;
+      "locale":"fy","selected_identity":"Work","sso_graphics":"forceShm","allowed_adapters":["ROOT\\NET\\0000"]}"#;
     let config: Config = serde_json::from_str(text).unwrap();
     assert_eq!(config.tray_icon(), TrayIcon::Ring);
     assert_eq!(config.sso_graphics, SsoGraphics::ForceShm);
+    assert_eq!(config.allowed_adapters, [r"ROOT\NET\0000"]);
     assert_eq!(config.rest["url"], "vpn.example.com");
     let written = serde_json::to_value(&config).unwrap();
-    for key in ["url", "mtu", "future", "locale", "selected_identity", "sso_graphics"] {
+    for key in [
+      "url",
+      "mtu",
+      "future",
+      "locale",
+      "selected_identity",
+      "sso_graphics",
+      "allowed_adapters",
+    ] {
       assert_eq!(written[key], serde_json::from_str::<Value>(text).unwrap()[key], "{key}");
     }
   }
@@ -344,7 +357,7 @@ mod tests {
     std::fs::write(&path, b"{").unwrap();
 
     let mut store = ConfigStore::load(path.clone());
-    assert_eq!(store.update_selection(|s| *s = Some("Work".into())), Ok(false));
+    assert_eq!(store.remember(|c| c.selected_identity = Some("Work".into())), Ok(false));
     assert_eq!(store.config().selected_identity.as_deref(), Some("Work"));
     assert!(store.unreadable());
     assert_eq!(std::fs::read(&path).unwrap(), b"{");
@@ -354,7 +367,7 @@ mod tests {
       ConfigStore::load(path.clone()).config().selected_identity.as_deref(),
       Some("Work")
     );
-    assert_eq!(store.update_selection(|s| *s = None), Ok(true));
+    assert_eq!(store.remember(|c| c.selected_identity = None), Ok(true));
     assert_eq!(ConfigStore::load(path).config().selected_identity, None);
   }
 

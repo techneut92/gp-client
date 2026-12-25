@@ -1,7 +1,9 @@
 [package]
 name = "gp-sso"
-description = "Sign-in contract types, the callback, HTML and header parsers, and the check of a proxy, shared by GP Client and its sign-in helper."
+description = "The version, the sign-in contract types, the callback, HTML and header parsers, and the check of a proxy, shared by GP Client and its sign-in helper."
 version.workspace = true
+# No library: cargo gives what build.rs says to the build scripts of the crates that depend on this one.
+links = "gp-client"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

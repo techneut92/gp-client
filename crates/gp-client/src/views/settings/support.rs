@@ -3,14 +3,14 @@
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   AnyElement, Background, ClipboardItem, Context, Div, InteractiveElement as _, IntoElement, ObjectFit, ParentElement,
-  Rgba, SharedString, StatefulInteractiveElement as _, Styled, StyledImage as _, Task, Window, div, img, px, relative,
+  Rgba, SharedString, StatefulInteractiveElement as _, Styled, StyledImage as _, Task, Window, div, img, relative,
 };
 
 use super::{SettingsView, footnote, handler, pressable};
 use crate::i18n;
 use crate::platform;
 use crate::theme::tokens::*;
-use crate::theme::{fonts, gradient, motion, shadow};
+use crate::theme::{fonts, gradient, motion, px, shadow, text_px};
 use crate::widgets::card;
 use crate::widgets::icons::{self, Art, Icon};
 use crate::widgets::{focus_ring, tooltip};
@@ -103,7 +103,7 @@ impl SettingsView {
       .gap(px(6.))
       .px(px(14.))
       .rounded(px(10.))
-      .text_size(px(12.5))
+      .text_size(text_px(12.5))
       .font_weight(W700)
       .map(|this| {
         if copied {
@@ -134,7 +134,7 @@ impl SettingsView {
       .border_1()
       .border_color(WHITE_A08)
       .font_family(fonts::MONO_FAMILY)
-      .text_size(px(11.))
+      .text_size(text_px(11.))
       .text_color(ETH_ADDR_TEXT)
       .truncate()
       .tooltip(tooltip::build(ETH_ADDR))
@@ -170,7 +170,7 @@ impl SettingsView {
         div()
           .mt(px(10.))
           .text_center()
-          .text_size(px(11.5))
+          .text_size(text_px(11.5))
           .text_color(TEXT_PILL)
           .child(i18n::settings_eth_net()),
       );
@@ -226,12 +226,18 @@ fn head(
         .min_w_0()
         .child(
           div()
-            .text_size(px(14.5))
+            .text_size(text_px(14.5))
             .font_weight(W680)
             .text_color(TEXT_HEADING)
             .child(title),
         )
-        .child(div().mt(px(2.)).text_size(px(12.)).text_color(TEXT_PILL).child(sub)),
+        .child(
+          div()
+            .mt(px(2.))
+            .text_size(text_px(12.))
+            .text_color(TEXT_PILL)
+            .child(sub),
+        ),
     )
 }
 
@@ -251,7 +257,7 @@ fn qr(id: &'static str, code: Art, alt: &'static str, caption: &'static str, win
         .rounded(px(14.))
         .object_fit(ObjectFit::Contain),
     )
-    .child(div().text_size(px(11.5)).text_color(TEXT_PILL).child(caption))
+    .child(div().text_size(text_px(11.5)).text_color(TEXT_PILL).child(caption))
 }
 
 /// `.kofi-btn` and `.revolut-btn`: the brand colour, its art and label; opens `url`.
@@ -274,7 +280,7 @@ fn link_button(
     .bg(color)
     .hover(move |s| s.bg(hover))
     .shadow(shadow::brand_btn(glow))
-    .text_size(px(13.5))
+    .text_size(text_px(13.5))
     .line_height(relative(LINE_HEIGHT_TEXT))
     .font_weight(W700)
     .text_color(WHITE)

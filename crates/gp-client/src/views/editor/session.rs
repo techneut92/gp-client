@@ -120,6 +120,8 @@ pub(crate) struct Session {
   /// The identity came with a proxy, so its field stays while the user removes it.
   pub had_proxy: bool,
   pub probing: bool,
+  /// The user typed the PIN of the draft here, after the last Detect.
+  pub pin_typed: bool,
   /// A save, delete or forget in flight.
   pub busy: bool,
   pub dns_entry: String,

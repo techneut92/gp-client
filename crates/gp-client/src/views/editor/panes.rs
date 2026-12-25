@@ -5,7 +5,7 @@ use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   Animation, AnimationExt as _, AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-  SharedString, StatefulInteractiveElement as _, Styled, WeakEntity, div, px, relative,
+  SharedString, StatefulInteractiveElement as _, Styled, WeakEntity, div, relative,
 };
 
 use super::session::{Log, Session, Tab};
@@ -14,7 +14,7 @@ use crate::i18n;
 use crate::store::{DISCARD_WINDOW, EditorState};
 use crate::theme::motion::{T_IDN_SLIDE, idn_slide};
 use crate::theme::tokens::*;
-use crate::theme::{gradient, usage};
+use crate::theme::{exact, gradient, px, text_px, usage};
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card;
 use crate::widgets::confirm::ConfirmButton;
@@ -82,15 +82,18 @@ fn label(text: impl Into<SharedString>) -> Div {
 /// A label with the secret suffix `manager_stored_encrypted` (ui-manager 4.1).
 fn secret_label(text: &str) -> Div {
   div()
+    .debug_selector(|| "secret-label".into())
     .flex()
+    .flex_wrap()
+    .gap_x(px(3.))
     .mb(px(8.))
-    .text_size(px(11.))
+    .text_size(text_px(11.))
     .font_weight(W600)
     .text_color(usage::BODY_FAINT.text)
-    .child(text.to_uppercase())
+    .child(i18n::capitals(text))
     .child(
       div()
-        .ml(px(3.))
+        .debug_selector(|| "secret-note".into())
         .font_weight(W500)
         .text_color(usage::BODY_HINT.text)
         .child(i18n::manager_stored_encrypted()),
@@ -102,7 +105,7 @@ fn line() -> Div {
   div()
     .mt(px(9.))
     .pl(px(2.))
-    .text_size(px(11.5))
+    .text_size(text_px(11.5))
     .text_color(usage::BODY_FAINT.text)
 }
 
@@ -115,7 +118,7 @@ fn error(text: impl Into<SharedString>) -> Div {
   div()
     .mt(px(7.))
     .pl(px(2.))
-    .text_size(px(11.5))
+    .text_size(text_px(11.5))
     .text_color(usage::BODY_ERROR.text)
     .child(text.into())
 }
@@ -175,7 +178,7 @@ fn sso_note() -> Div {
         .min_w_0()
         .child(
           div()
-            .text_size(px(13.))
+            .text_size(text_px(13.))
             .font_weight(W600)
             .text_color(usage::NOTE_HEAD.text)
             .child(i18n::manager_sso_title()),
@@ -183,7 +186,7 @@ fn sso_note() -> Div {
         .child(
           div()
             .mt(px(3.))
-            .text_size(px(12.))
+            .text_size(text_px(12.))
             .line_height(relative(1.5))
             .text_color(usage::NOTE_TEXT.text)
             .child(i18n::manager_sso_note()),
@@ -235,29 +238,31 @@ impl Editor {
       .flex()
       .items_center()
       .justify_center()
-      .text_size(px(13.))
+      .text_size(text_px(13.))
       .font_weight(W700)
       .text_color(usage::ON_ACCENT_BUTTON.text)
       .child(form::avatar(&frame.draft));
     let titles = div()
       .min_w_0()
-      .pt(px(2.))
+      // The texts shrink less than the header: lower lines leave space around them.
+      .line_height(relative(LINE_HEIGHT_CONTROL))
       .flex()
       .flex_col()
       .child(
         div()
           .debug_selector(|| "editor-title".into())
           .truncate()
-          .text_size(px(14.5))
+          .text_size(text_px(14.5))
           .font_weight(W650)
           .text_color(usage::BRAND.text)
           .child(form::title(&frame.draft, frame.editing)),
       )
       .child(
         div()
-          .mt(px(1.))
+          .debug_selector(|| "editor-sub".into())
+          .mt(exact(3.))
           .truncate()
-          .text_size(px(11.))
+          .text_size(text_px(11.))
           .text_color(usage::BODY_FAINT.text)
           .child(sub),
       );
@@ -365,7 +370,7 @@ impl Editor {
           .flex_1()
           .min_w_0()
           .min_h(px(15.))
-          .text_size(px(11.5))
+          .text_size(text_px(11.5))
           .text_color(color)
           .children(log),
       )
@@ -435,19 +440,15 @@ impl Editor {
           .children(frame.session.hint.text()),
       )
       .children(method.map(|block| block.mt(px(16.))))
-      .when(!frame.draft.as_gateway, |pane| {
-        pane
-          .child(
-            row(
-              this,
-              "editor-remember",
-              Toggle::Remember,
-              &frame.draft,
-              i18n::manager_remember_sign_in(),
-            )
-            .desc(i18n::manager_remember_sign_in_sub())
-            .look(RowLook::Row),
-          )
+      .child(
+        div()
+          .mt(px(18.))
+          .pt(px(15.))
+          .border_t_1()
+          .border_color(LINE2)
+          .child(label(i18n::settings_sso_method()))
+          .child(self.menu("editor-sso", Pick::Sso))
+          .child(card::help(i18n::settings_sso_help()))
           .when(forget, |pane| {
             pane.child(
               div().mt(px(6.)).ml(px(-8.)).flex().child(
@@ -457,17 +458,7 @@ impl Editor {
                   .on_click(move |_, cx| actions::forget(&store, cx)),
               ),
             )
-          })
-      })
-      .child(
-        div()
-          .mt(px(18.))
-          .pt(px(15.))
-          .border_t_1()
-          .border_color(LINE2)
-          .child(label(i18n::settings_sso_method()))
-          .child(self.menu("editor-sso", Pick::Sso))
-          .child(card::help(i18n::settings_sso_help())),
+          }),
       )
   }
 
@@ -488,12 +479,21 @@ impl Editor {
         Dropdown::new("editor-cert", self.dropdown(Pick::Cert), i18n::manager_no_certs()),
         rescan,
       ))
-      .when(has_cert, |block| block.child(self.cert_detail(frame)));
+      .when(has_cert, |block| block.child(self.cert_detail(frame)))
+      .when(
+        cfg!(windows) && !has_cert && frame.session.certs.as_ref().is_some_and(Vec::is_empty),
+        |block| {
+          block.child(card::help(i18n::manager_no_certs_help_windows()).debug_selector(|| "editor-no-certs".into()))
+        },
+      );
     div()
-      .child(label(i18n::manager_module()))
-      .child(self.menu("editor-module", Pick::Module))
+      .when(!cfg!(windows), |block| {
+        block
+          .child(label(i18n::manager_module()))
+          .child(self.menu("editor-module", Pick::Module))
+      })
       .child(
-        div().mt(px(16.)).child(
+        div().when(!cfg!(windows), |row| row.mt(px(16.))).child(
           row(
             this,
             "editor-store-cert",
@@ -538,12 +538,16 @@ impl Editor {
       })
   }
 
-  /// The selected certificate's slot and expiry, or that the card does not show it (M1, M15).
+  /// The selected certificate's origin and expiry, or that the scan does not show it (M1, M15). On Windows its issuer is
+  /// on a line of its own, since that name can be long.
   fn cert_detail(&self, frame: &Frame) -> Div {
     let line = detail().debug_selector(|| "editor-cert-detail".into());
     let uri = frame.draft.cert_uri();
     let cert = frame.session.certs.iter().flatten().find(|c| Some(c.uri()) == uri);
     let Some(cert) = cert else {
+      if cfg!(windows) && frame.session.certs.is_none() {
+        return line.child(i18n::main_reading_token());
+      }
       return line.child(form::missing_cert_sub(&frame.draft));
     };
     let color = match form::expiry(&cert.expiry, form::today()) {
@@ -551,15 +555,24 @@ impl Editor {
       form::Expiry::Expired => Some(usage::BODY_ERROR.text),
       form::Expiry::Valid | form::Expiry::Unknown => None,
     };
-    line.child(cert.slot.clone()).when(!cert.expiry.is_empty(), |line| {
-      line
-        .child(div().text_color(usage::BODY_SEPARATOR.text).child("\u{b7}"))
-        .child(
-          div()
-            .when_some(color, |exp, color| exp.text_color(color).font_weight(W600))
-            .child(i18n::manager_expires(&cert.expiry)),
-        )
-    })
+    let origin = form::cert_origin(cert);
+    let alone = cfg!(windows) && origin.is_empty();
+    let about = line
+      .when(!alone, |line| line.child(origin))
+      .when(!cert.expiry.is_empty(), |line| {
+        line
+          .when(!alone, |line| {
+            line.child(div().text_color(usage::BODY_SEPARATOR.text).child("\u{b7}"))
+          })
+          .child(
+            div()
+              .when_some(color, |exp, color| exp.text_color(color).font_weight(W600))
+              .child(i18n::manager_expires(&cert.expiry)),
+          )
+      });
+    div()
+      .child(about)
+      .children(form::cert_issuer(cert).map(|issuer| self::line().mt(px(3.)).child(issuer)))
   }
 
   fn cert_file(&self, frame: &Frame) -> Div {
@@ -646,14 +659,28 @@ impl Editor {
   fn connection(&self, frame: &Frame, this: &WeakEntity<Self>) -> Div {
     let draft = &frame.draft;
     let numbers = [
-      (Text::Mtu, i18n::settings_lbl_mtu()),
-      (Text::Reconnect, i18n::settings_lbl_reconnect()),
-      (Text::Dpd, i18n::settings_lbl_force_dpd()),
+      (Text::Mtu, i18n::settings_lbl_mtu(), "editor-mtu"),
+      (Text::Reconnect, i18n::settings_lbl_reconnect(), "editor-reconnect"),
+      (Text::Dpd, i18n::settings_lbl_force_dpd(), "editor-dpd"),
     ]
     .into_iter()
-    .map(|(text, name)| div().child(label(name)).child(self.input(text, "")))
+    .map(|(text, name, id)| {
+      let field = div().debug_selector(move || id.into()).child(self.input(text, ""));
+      div().child(label(name)).child(field)
+    })
     .collect();
-    let script_error = form::script_error(&draft.vpnc_script, frame.session.scripts.as_deref());
+    // On Windows an identity reports this Windows, whatever it holds.
+    let reported = (!cfg!(windows)).then(|| {
+      let os = div()
+        .child(label(i18n::settings_lbl_os()))
+        .child(self.menu("editor-os", Pick::Os));
+      let os_version = div()
+        .debug_selector(|| "editor-os-version".into())
+        .child(label(i18n::settings_lbl_os_version()))
+        .child(self.input(Text::OsVersion, i18n::settings_ph_auto()));
+      grid(12., vec![os, os_version]).mt(px(14.))
+    });
+    let script_error = form::script_error(draft.script(), frame.session.scripts.as_deref());
     let toggles = [
       (
         "editor-disable-ipv6",
@@ -699,33 +726,28 @@ impl Editor {
       .child(self.menu("editor-gateway-ip", Pick::GatewayIp))
       .when(frame.rekey, |tab| tab.child(self.rekey(draft).mt(px(14.))))
       .when(frame.proxy, |tab| tab.child(self.proxy(draft).mt(px(14.))))
-      .child(
-        grid(
-          12.,
-          vec![
-            div()
-              .child(label(i18n::settings_lbl_os()))
-              .child(self.menu("editor-os", Pick::Os)),
-            div()
-              .child(label(i18n::settings_lbl_os_version()))
-              .child(self.input(Text::OsVersion, i18n::settings_ph_auto())),
-          ],
-        )
-        .mt(px(14.)),
-      )
+      .children(reported)
       .child(label(i18n::settings_lbl_user_agent()).mt(px(14.)))
       .child(self.input(Text::UserAgent, ""))
       .child(label(i18n::settings_lbl_client_version()).mt(px(14.)))
       .child(self.input(Text::ClientVersion, i18n::settings_ph_default()))
-      .child(grid(10., numbers).mt(px(16.)))
+      // A label that takes two lines leaves its field beside the others.
+      .child(grid(10., numbers).items_end().mt(px(16.)))
       .children(
         form::numeric_errors(draft, false)
           .into_iter()
           .map(|text| error(text).debug_selector(|| "editor-numeric-error".into())),
       )
-      .child(label(i18n::settings_lbl_vpnc_script()).mt(px(16.)))
-      .child(self.input(Text::VpncScript, VPNC_SCRIPT_PLACEHOLDER))
-      .children(script_error.map(|text| error(text).debug_selector(|| "editor-script-error".into())))
+      .when(!cfg!(windows), |tab| {
+        tab
+          .child(
+            label(i18n::settings_lbl_vpnc_script())
+              .mt(px(16.))
+              .debug_selector(|| "editor-script".into()),
+          )
+          .child(self.input(Text::VpncScript, VPNC_SCRIPT_PLACEHOLDER))
+          .children(script_error.map(|text| error(text).debug_selector(|| "editor-script-error".into())))
+      })
       .child(label(i18n::settings_lbl_local_hostname()).mt(px(14.)))
       .child(self.input(Text::LocalHostname, i18n::settings_ph_auto()))
       .child(
@@ -750,7 +772,7 @@ impl Editor {
           .accessibility_label(i18n::manager_dns_remove(domain))
           .debug_selector(move || format!("editor-dns-remove-{i}"))
           .ml(px(2.))
-          .text_size(px(13.))
+          .text_size(text_px(13.))
           .line_height(relative(1.))
           .cursor_pointer()
           .child("\u{d7}")
@@ -792,29 +814,34 @@ impl Editor {
         )
       })
       .child(line().child(hint))
-      .child(
-        detail()
-          .mt(px(7.))
-          .items_center()
-          .text_color(usage::DNS_WARNING.text)
-          .child(icons::icon(Icon::Warning, 13., 1.9, usage::DNS_WARNING.text).mr(px(5.)))
-          .child(
-            div()
-              .flex_1()
-              .min_w_0()
-              .child(wrap::keep_urls_whole(i18n::manager_dns_chrome_warn())),
-          )
-          .child(
-            div()
-              .id("editor-dns-learn")
-              .flex_none()
-              .text_color(usage::DNS_WARNING_LINK.text)
-              .underline()
-              .cursor_pointer()
-              .hover(|style| style.text_color(usage::DNS_WARNING_LINK_HOVER.text))
-              .child(i18n::manager_dns_chrome_learn())
-              .on_click(|_, _, cx| crate::platform::open_url(SCOPED_DNS_DOC, cx)),
-          ),
-      )
+      .children((!cfg!(windows)).then(chrome_advice))
   }
+}
+
+/// How Chrome looks up names beside a VPN on Linux (ui-manager 9.1): what it gets wrong there is its use of
+/// systemd-resolved.
+fn chrome_advice() -> Div {
+  detail()
+    .debug_selector(|| "editor-dns-chrome".into())
+    .mt(px(7.))
+    .items_center()
+    .text_color(usage::DNS_WARNING.text)
+    .child(icons::icon(Icon::Warning, 13., 1.9, usage::DNS_WARNING.text).mr(px(5.)))
+    .child(
+      div()
+        .flex_1()
+        .min_w_0()
+        .child(wrap::keep_urls_whole(i18n::manager_dns_chrome_warn())),
+    )
+    .child(
+      div()
+        .id("editor-dns-learn")
+        .flex_none()
+        .text_color(usage::DNS_WARNING_LINK.text)
+        .underline()
+        .cursor_pointer()
+        .hover(|style| style.text_color(usage::DNS_WARNING_LINK_HOVER.text))
+        .child(i18n::manager_dns_chrome_learn())
+        .on_click(|_, _, cx| crate::platform::open_url(SCOPED_DNS_DOC, cx)),
+    )
 }

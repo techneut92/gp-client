@@ -5,14 +5,14 @@ use gp_client_core::session::snapshot::AppSnapshot;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   AnyElement, Context, Div, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Styled, StyledText, Window,
-  div, px, relative,
+  div, relative,
 };
 
 use super::{MainView, Secret, SetupError};
 use crate::i18n;
 use crate::store::Disclosure;
 use crate::theme::tokens::*;
-use crate::theme::{gradient, shadow};
+use crate::theme::{gradient, px, shadow, text_px};
 use crate::widgets::Mark as _;
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card;
@@ -114,7 +114,7 @@ impl MainView {
             .bg(WHITE_A025)
             .border_1()
             .border_color(LINE2)
-            .text_size(px(11.))
+            .text_size(text_px(11.))
             .line_height(relative(1.55))
             .text_color(MUTED)
             .child(i18n::main_auto_unlock_note()),
@@ -357,7 +357,7 @@ fn badge(icon: Icon, size: f32) -> Div {
 
 fn title(text: &'static str) -> Div {
   div()
-    .text_size(px(20.))
+    .text_size(text_px(20.))
     .font_weight(W680)
     .text_color(TEXT_HEADING)
     .child(text)
@@ -368,7 +368,7 @@ fn sub(text: &'static str) -> Div {
     .mt(px(6.))
     .mb(px(18.))
     .max_w(px(280.))
-    .text_size(px(12.5))
+    .text_size(text_px(12.5))
     .line_height(relative(1.5))
     .text_color(MUTED)
     .child(text)
@@ -379,10 +379,10 @@ fn vault_label(text: &'static str) -> Div {
   div()
     .mb(px(8.))
     .text_left()
-    .text_size(px(11.))
+    .text_size(text_px(11.))
     .font_weight(W600)
     .text_color(FAINT)
-    .child(text.to_uppercase())
+    .child(i18n::capitals(text))
 }
 
 /// `.reset-warn`: the title in red, the consequence, then confirm and cancel.
@@ -406,7 +406,7 @@ fn reset_warning(confirm: Button, cancel: Button) -> Div {
     .text_left()
     .child(
       div()
-        .text_size(px(12.))
+        .text_size(text_px(12.))
         .line_height(relative(1.55))
         .text_color(RESET_WARN_TEXT)
         .child(StyledText::new(text).with_highlights([(0..title.len(), strong)])),

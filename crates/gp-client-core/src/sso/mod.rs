@@ -2,7 +2,12 @@
 //! [`finish`], the one mapping of a sign-in result to the attempt's next step.
 
 pub(crate) mod browser;
+#[cfg_attr(windows, path = "../windows/handler.rs")]
+pub(crate) mod handler;
 pub(crate) mod helper;
+#[cfg(windows)]
+#[path = "../windows/job.rs"]
+mod job;
 
 use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock};
@@ -22,7 +27,7 @@ pub(crate) struct Texts {
 
 static TEXTS: RwLock<Option<Texts>> = RwLock::new(None);
 
-/// The helper's language (`en`, `nl` or `fy`) and visible texts, filled by the app from its catalog at
+/// The helper's language (a code such as `en`) and visible texts, filled by the app from its catalog at
 /// start and again on every language change. A sign-in that starts before this fails with `internal`.
 pub fn set_strings(lang: impl Into<String>, strings: SsoStrings) {
   *TEXTS.write().unwrap_or_else(PoisonError::into_inner) = Some(Texts {
@@ -208,6 +213,16 @@ const WINDOWS_DEFAULT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWe
                                Chrome/144.0.0.0 Safari/537.36 Edg/144.0.0.0";
 const MAC_DEFAULT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
 
+#[cfg(unix)]
+fn windows_version() -> String {
+  "Microsoft Windows 11 Pro, 64-bit".to_owned()
+}
+
+#[cfg(windows)]
+fn windows_version() -> String {
+  crate::edition::reported()
+}
+
 /// `prefix` and `projectedDefault` of upstream-auth 3.10; the helper composes the final value.
 pub(crate) fn user_agent(identity: &Identity) -> UserAgent {
   let profile = identity.client_profile();
@@ -220,13 +235,10 @@ pub(crate) fn user_agent(identity: &Identity) -> UserAgent {
       }
       .to_owned()
     });
-    let os_version = profile.os_version.clone().unwrap_or_else(|| {
-      match profile.os {
-        ClientOs::Linux => "Linux",
-        ClientOs::Windows => "Microsoft Windows 11 Pro, 64-bit",
-        ClientOs::Mac => "Apple Mac OS X 14.0.0",
-      }
-      .to_owned()
+    let os_version = profile.os_version.clone().unwrap_or_else(|| match profile.os {
+      ClientOs::Linux => "Linux".to_owned(),
+      ClientOs::Windows => windows_version(),
+      ClientOs::Mac => "Apple Mac OS X 14.0.0".to_owned(),
     });
     format!("{GP_USER_AGENT}/{version} ({os_version})")
   });
@@ -429,6 +441,16 @@ mod tests {
     }
   }
 
+  #[cfg(windows)]
+  #[test]
+  fn the_user_agent_names_this_windows() {
+    let agent = user_agent(&Identity::default());
+    let edition = crate::edition::reported();
+    assert_eq!(agent.prefix, format!("PAN GlobalProtect/6.3.3-650 ({edition})"));
+    assert_eq!(agent.projected_default.as_deref(), Some(WINDOWS_DEFAULT));
+  }
+
+  #[cfg(unix)]
   #[test]
   fn user_agents() {
     let linux = user_agent(&Identity::default());

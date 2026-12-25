@@ -34,6 +34,7 @@ licence fields name `GPL-3.0-or-later AND OFL-1.1`.
 | `gp-client-<version>-1.<arch>.rpm` | x86_64, aarch64 | cargo-generate-rpm from the same binaries | installed in `fedora:44`, `rpm -V` |
 | `gp-client-<version>-1-x86_64.pkg.tar.zst` | x86_64 | `packaging/arch/PKGBUILD` in `archlinux:base-devel` | namcap, installed |
 | `gp-client-<version>-r0-<arch>.apk` | x86_64, aarch64 | `packaging/alpine/APKBUILD` in `alpine:3.25` | allowed to fail; attached only when the musl build also passes the capture tests |
+| `gp-client-<version>-x64-setup.exe` | x86_64 | `packaging/windows/build.ps1` on Windows Server 2025, with the service (see [Windows](#windows)) | `build.ps1`, before it makes the installer; nothing installs it in the workflow |
 | `SHA256SUMS` | | the publish job | `scripts/release-assets-check.sh` |
 
 Every installed package goes through `packaging/smoke/installed.sh`: both
@@ -60,7 +61,26 @@ metainfo release `X.Y.Z~rc.N` of type `development`.
 `scripts/check-version.sh --versions TAG` prints these versions for the
 workflow. GitHub turns a `~` in an asset name into a dot, so the deb and rpm
 files of an rc have a `-` there instead, such as
-`gp-client_2.0.0-rc.1-1_amd64.deb`. The binaries print `X.Y.Z` either way.
+`gp-client_2.0.0-rc.1-1_amd64.deb`.
+
+The programs of an rc say `X.Y.Z-rc.N`: `--version`, the settings, About, the
+log and the diagnostics, and on Windows the installer, its name and the list
+of installed programs. The app compares by SemVer, so an rc is offered
+`X.Y.Z`, and nothing before it. `Cargo.toml` keeps `X.Y.Z`. The rc comes from
+the environment variable `GP_PRERELEASE`, which `crates/gp-sso/build.rs`
+reads when the programs are built. It takes `rc.N`, N from 1 on, is empty or
+not set for anything else, and stops the build when it has another form. A
+file in the source tree would need a commit that only the tag has, since the
+Flatpak and the source RPM are built from the commit itself. Some builds
+start without the variables around them, so each of these names it itself:
+
+| Build | Where the rc comes from |
+|---|---|
+| deb, rpm | `GP_PRERELEASE` of the job |
+| COPR | `prerelease` in the spec, which `srpm.sh` writes into it |
+| Arch, Alpine | `pkgver`, which the job sets to the version above |
+| Flatpak | the manifest, where `manifest-for-commit.sh` names it for both programs |
+| Windows | `GP_PRERELEASE` of the job, and `-BackendPrerelease` for the service |
 
 The deb and the rpm are built on Ubuntu 24.04 with stable Rust, so they need
 glibc 2.39 and GTK 4.14 or newer. Their package metadata, dependencies
@@ -85,10 +105,32 @@ included, is in `[package.metadata.deb]` and
   entry once it is dated), that is never marked latest: neither GP Client
   1.6.1, which asks for the latest release, nor 2.0, which skips pre-releases,
   offers it as an update. An rc does not go to COPR on its own (see COPR).
-- `scripts/test-release-scripts.sh` tests `check-version.sh` and
-  `release-assets-check.sh`; the lint workflow runs it.
+- `scripts/release-notes.sh TAG` prints the text of the release page. That of
+  an rc starts with what an rc is, that the app offers the release but never
+  the next rc, and the commands that install the Flatpak and the rpm of that
+  page, since those in the README take the newest release. For the other files
+  it links to the README of that tag, so the steps there have to be right for
+  the rc.
+- `scripts/test-release-scripts.sh` tests these scripts, that the Arch, Alpine
+  and Flatpak builds and the spec get the rc, and that `srpm.sh` writes it into
+  the spec; the lint workflow runs it. It does not see the deb and the rpm of
+  the release and the installer for Windows. When one of those loses its rc,
+  only the run on an rc tag shows it: the smoke checks there stop a deb or an
+  rpm that says another version, and the upload finds no installer with the rc
+  in its name.
 - `packaging/flatpak/cargo-sources.sh --check` must pass, which the release
   checks run too.
+- `packaging/windows/service-tag.txt` has to name the newest release of the
+  service, which goes into the installer for Windows, and both lock files the
+  same `gp-protocol`. The app looks for no newer service on Windows, so an old
+  one stays until the next release of the app. `scripts/check-service-tag.sh`
+  stops a release tag that names another one, and an rc gets a note in the job
+  summary. To keep an older one on purpose, add the line
+  `without vX.Y.Z: <reason>` below the tag, with the newest release in it.
+  While the service does not have that release yet, a pull request, a manual
+  run and an rc tag take the commit or the rc tag of the line
+  `until then <ref>`. With the tag `vX.Y.Z-rc.N` there the service says that
+  rc, which can be another one than that of the app, and with a commit none.
 - The release checks also run the tests marked `at_release`. No text waits for
   a caller (`i18n/pending-keys.txt` is empty), no item in
   `crates/gp-client/src` expects to be dead code (`expect(dead_code)`), every
@@ -203,6 +245,130 @@ The permissions, as the submission explains them:
 The document portal (`org.freedesktop.portal.Desktop`) needs no `--talk-name`:
 Flathub's linter refuses one for portals, and the sandbox reaches portals
 without it.
+
+## Windows
+
+One installer, made with [Inno Setup 7](https://jrsoftware.org/isinfo.php) from `packaging/windows/gp-client.iss`, brings
+the app, the sign-in window and the service to `C:\Program Files\GP Client`. The release workflow builds it, from the tag
+of the app and the release of the service that `packaging/windows/service-tag.txt` names. To take a newer service, change
+that file. Inno Setup and NASM have a fixed version in `release.yaml`, and Inno Setup a SHA-256 too.
+
+By hand it takes a Windows 11 with Rust and its component `rust-docs`, Inno Setup 7, PowerShell 7 and what OpenSSL needs
+to build (Perl and NASM), and a clean checkout of both repositories side by side:
+
+```powershell
+packaging\windows\build.ps1 -Backend ..\GlobalProtect-Service
+```
+
+`build.ps1` builds the release programs of both, so that none is older than its commit. It stops when a checkout has
+changes that are not committed, when the two were made with another `gp-protocol`, when a program does not print the
+version of its checkout, and `gpservice` the commit too, or when one needs a DLL that is not a part of Windows, such as
+the Visual C++ runtime. For a release candidate, set `$env:GP_PRERELEASE` to its `rc.N` and give that of the service with
+`-BackendPrerelease`. The result is `target\installer\gp-client-<version>-x64-setup.exe` with its SHA-256 beside it. The
+workflow uploads the installer only, and `SHA256SUMS` lists it with the other assets.
+
+The programs hold the paths of the folders that they were built in, for the messages of a crash. When those lie in the
+folder of a user they name that user, and `build.ps1` stops. So both checkouts, `CARGO_HOME` and `RUSTUP_HOME` lie
+elsewhere, such as in `D:\`. The workflow does that too. The form for tests takes any programs.
+
+**Licences.** `licenses.ps1` writes them into the folder `licenses` of the installation: those of both programs, all
+crates in them, OpenSSL, the fonts and the standard library of Rust. It compares the texts that a crate brings with the
+licence that it names, and stops when one is missing. For a crate that forgot its text, add that of its project to
+`packaging/windows/licenses`, and never a standard text without a name for a licence that asks for the owner, such as MIT.
+
+### Wintun
+
+The licence of the signed DLL is not a free one, so neither the DLL nor its zip is in a repository or in the installer.
+Setup downloads the official zip, compares its SHA-256, unpacks it with `tar.exe` of Windows, and compares that of the
+DLL and of `LICENSE.txt` again while it copies them. The DLL and its licence lie beside the service.
+
+- **The text on the page** is `wintun-LICENSE.txt` of this repository, since the user has to accept it before the
+  download. It is the same file as in the zip: Inno Setup refuses to make an installer when its hash is another one, and
+  Setup does not install a zip that has another text.
+- **A zip beside the installer** with the right hash goes before the download. It is copied first and compared then.
+- **A proxy:** the download uses the settings of the user whose rights Setup has. When another administrator typed their
+  password, those are of that administrator.
+- **No network, no answer or a wrong hash:** Setup says why, has changed nothing yet, and can try again with Back. An
+  address that does not answer takes about 20 seconds.
+- **Stop download** ends it. When the server went silent in the middle, that takes up to a minute.
+- **An update** that finds the right DLL and licence shows no licence page and downloads nothing.
+
+Setup, the service and their removal never load the DLL, only a tunnel does. That can remove or stop the network adapter
+of another program that uses Wintun, so the app looks for such adapters before it connects, and asks.
+`crates/gp-client-core/src/windows/adapters.rs` says which ones.
+
+For a new version of Wintun: the four values at the top of `gp-client.iss`, `wintun-LICENSE.txt`, the texts in every
+`.isl` file, the README, `check-installed.ps1`, the version of its driver in `adapters.rs`, and the hash that
+`gpservice` compares before it loads the DLL.
+
+### The language of Setup
+
+Setup takes the language of Windows, and asks for one when it does not have it. It has the languages of the app that Inno
+Setup has texts for. `[Languages]` in `gp-client.iss` names for each the file of Inno Setup and the one with our own
+texts, such as `de.isl`. `/LANG=de` chooses one from the command line.
+
+### What Setup does, in this order
+
+1. It refuses to go over a newer version. A release candidate is older than its release, so `X.Y.Z` goes over
+   `X.Y.Z-rc.N`, and not the other way.
+2. It gets Wintun, before anything changes.
+3. An update stops the service, which ends a VPN, and waits until its program can be replaced. When the update ends
+   here, the old service starts again. Then Windows closes the app.
+4. It copies the files, and Cancel is off from here on. When a file cannot be replaced, Setup asks whether to try again,
+   and a silent one stops. It then takes back the files that it added, but not those that it replaced, so an update that
+   stops here leaves a mix of two versions. Setup starts the service that is there and says that it has to run again.
+5. It runs `gpservice install`. The exit code decides, so an installation with a service that does not work is not called
+   a good one.
+6. It starts the app as the user, never elevated. Setup asks Windows whether a program that it starts as that user would
+   be elevated, which is so when Setup itself was started elevated. Explorer starts the app then.
+
+| Exit code | |
+|---|---|
+| 0 | installed |
+| 1 | not started, such as for an older version over a newer one |
+| 2 | canceled before a file changed |
+| 4, 5 | stopped while it copied: a new installation is taken back, and an update has to run again |
+| 7 | stopped before a file changed: Wintun, its licence, another folder than the fixed one, a service that does not stop, or canceled on the page that asks to close GP Client |
+| 10 | installed, but the service does not work |
+
+What Setup expects of the service, whose name is `io.github.techneut92.GPService`:
+
+- `gpservice install` makes or updates the service with its folder below `%ProgramData%`, starts it, and ends with 0 only
+  when it runs. A reason goes to its output, which the log of Setup takes over.
+- `gpservice uninstall` stops the service, cleans up what a connection left, and removes the service and that folder. It
+  ends with 0 also when there is no service. With another code the removal asks whether to go on, and a silent one stops.
+- The process of the service ends within 20 seconds after `net stop` and after `gpservice uninstall`. Until then Windows
+  keeps its files: an update stops then, and a removal leaves them behind.
+
+### How the app updates itself
+
+The app looks on GitHub for a release newer than itself. A release counts when it has both
+`gp-client-<version>-x64-setup.exe` and `SHA256SUMS`, and until one has them the app says that it is the newest. "Update"
+reads `SHA256SUMS` first and stops when the installer is not in it. Then it downloads the installer, compares the hash,
+puts it in `%LOCALAPPDATA%\io.github.techneut92.GPClient\updates`, and runs it without arguments. The app holds the file
+open, so no other user can change it between the check and the question for the rights of an administrator. A program
+that already runs as the same user can, also in what Setup unpacks. `scripts/release-assets-check.sh` stops a release
+without the installer or without its line in `SHA256SUMS`.
+
+The app writes the installer without a mark of the web, so SmartScreen does not look at an update.
+
+The hash says that the download is whole and the one that the release lists. It does not say who made the release: that
+takes a certificate to sign with, which this project does not have.
+
+### Testing it
+
+`build.ps1 -Test <folder> -Programs <folder>` makes the form for tests, from any builds of the three programs. It needs no
+rights, has another name and id, installs only below the temporary folder, makes no shortcut and no service, and leaves
+nothing after its removal. `test/service.cmd` stands for the service: it writes down what it was asked in `service.log`
+beside that folder, and fails when a file `fail-install` or `fail-uninstall` lies there. `/WintunUrl=` gives another
+address for the download.
+
+The release workflow installs, updates, restarts and removes the service of the installer on its runner, without Setup and
+without Wintun. A failure there stops a release.
+
+The real installer is for a computer that may get a service and a driver. After it,
+`packaging/windows/check-installed.ps1 -Version <version> -ServiceVersion <version>` looks whether all is as it should be.
+It only reads. Run it as a normal user and as an administrator.
 
 ## COPR
 

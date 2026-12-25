@@ -128,6 +128,11 @@ fn targets() -> Vec<Target> {
       uri: String::new(),
       pin: None,
     }),
+    Some(ClientCertificate::SmartCard {
+      container: String::new(),
+      chain: vec![SecretBytes::default()],
+      pin: None,
+    }),
     Some(ClientCertificate::File {
       certificate: SecretBytes::default(),
       key: None,
@@ -346,12 +351,17 @@ mod tests {
 
   #[test]
   fn the_samples_hold_every_variant() {
+    let certificates: Vec<_> = targets()
+      .into_iter()
+      .filter_map(|target| target.client_certificate)
+      .collect();
     every_variant!(
-      targets()
-        .into_iter()
-        .filter_map(|target| target.client_certificate)
-        .collect::<Vec<_>>(),
-      [ClientCertificate::Pkcs11 { .. }, ClientCertificate::File { .. }]
+      certificates,
+      [
+        ClientCertificate::Pkcs11 { .. },
+        ClientCertificate::SmartCard { .. },
+        ClientCertificate::File { .. }
+      ]
     );
     every_variant!(
       credentials(),

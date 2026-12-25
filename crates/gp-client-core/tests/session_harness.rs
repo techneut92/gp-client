@@ -3,15 +3,17 @@
 //! for that, so core's process-wide runtime and files start clean. Browser sign-in registers its link
 //! handler with the real xdg-mime, against that home and empty system directories. Every `tracing` event
 //! of that process is captured at TRACE, and no test passes with a canary in it or in the process's stdout
-//! and stderr, where a desktop session's journal would take them (R3).
+//! and stderr, where a desktop session's journal would take them (R3). On Windows the process gets a pipe of
+//! its own in place of the bus, and core a folder of its own in place of the home.
 #![allow(dead_code, reason = "each test binary uses a part of the harness")]
 
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use gp_client_core::identity::{AuthMethod, Identity};
@@ -19,7 +21,12 @@ use gp_client_core::protocol::Secret;
 use gp_client_core::session::snapshot::{ConnSnapshot, CoreEvent, Phase};
 use gp_client_core::session::{ChallengeAnswer, Notice};
 use gp_client_core::sso::SsoStrings;
-use gp_client_core::{APP_ID, Core, CoreHandle, CoreOptions, Zeroizing};
+use gp_client_core::system::BackendGate;
+use gp_client_core::system::test_support::{self, TestAdapters};
+use gp_client_core::vault::format;
+#[cfg(unix)]
+use gp_client_core::{APP_ID, Core};
+use gp_client_core::{CoreHandle, CoreOptions, Zeroizing};
 use gp_mock_service::fake_sso::{self, SsoRecord};
 use gp_mock_service::{Event, Mock, Record, Scenario};
 use serde_json::{Value, json};
@@ -27,14 +34,23 @@ use tokio::sync::{broadcast, watch};
 
 pub const ROLE_ENV: &str = "GP_CORE_TEST_ROLE";
 const DIR_ENV: &str = "GP_CORE_TEST_DIR";
+/// The name of the pipe of the test's backend.
+#[cfg(windows)]
+const PIPE_ENV: &str = "GP_CORE_TEST_PIPE";
+/// A sign-in link starts the test `started_by_a_link` of the program that registered it.
+#[cfg(windows)]
+pub const LINK_ARGUMENTS: &str = r#"--exact started_by_a_link --nocapture "%1""#;
 /// How long one wait for core or the mock may take.
 pub const WAIT: Duration = Duration::from_secs(20);
 const RUN_LIMIT: Duration = Duration::from_secs(240);
+/// How long the vault may take, whose key derivation is slow by design, with as many tests beside this one as
+/// the machine has threads.
+pub const VAULT_WAIT: Duration = Duration::from_secs(120);
 
 pub const PORTAL: &str = "vpn.example.com";
 pub const NAME: &str = "work";
 /// The master PIN of the vault of a [`Session`].
-pub const VAULT_PIN: &str = "000000";
+const VAULT_PIN: &str = "000000";
 /// The key file of scenario 5, and its bytes as they travel in a request.
 pub const KEY_FILE: &str = "cookie-KEYFILE";
 pub const KEY_FILE_B64: &str = "Y29va2llLUtFWUZJTEU=";
@@ -54,8 +70,10 @@ pub const CANARIES: [&str; 11] = [
   KEY_FILE,
   KEY_FILE_B64,
 ];
+#[cfg(unix)]
 const BACKEND: &str = "io.github.techneut92.GPService";
 
+#[cfg(unix)]
 const BUS_CONFIG: &str = r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig>
@@ -72,10 +90,13 @@ const BUS_CONFIG: &str = r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bu
 "#;
 
 /// The app's desktop file for xdg-mime, without the `MimeType` that would make it the handler unasked.
+#[cfg(unix)]
 const DESKTOP_ENTRY: &str = "[Desktop Entry]\nType=Application\nName=GP Client\nExec=gp-client %u\n";
 /// The `gp-client` the desktop files start: xdg-mime reports a handler only when its `Exec` resolves.
+#[cfg(unix)]
 const APP_STUB: &str = "#!/bin/sh\nexit 0\n";
 /// What could make xdg-mime take the desktop's own tools instead of its generic `mimeapps.list` path.
+#[cfg(unix)]
 const DESKTOP_VARS: [&str; 8] = [
   "DESKTOP_SESSION",
   "KDE_FULL_SESSION",
@@ -103,19 +124,32 @@ pub fn dir() -> PathBuf {
 }
 
 /// `$XDG_CONFIG_HOME` of the child.
+#[cfg(unix)]
 pub fn config_home() -> PathBuf {
   dir().join("home/.config")
 }
 
 /// `$XDG_DATA_HOME/applications` of the child, where the app's desktop file is installed.
+#[cfg(unix)]
 pub fn applications() -> PathBuf {
   dir().join("home/.local/share/applications")
 }
 
+/// The vault of the child.
+fn vault_file() -> PathBuf {
+  #[cfg(unix)]
+  let config = config_home();
+  #[cfg(windows)]
+  let config = dir();
+  config.join("gp-client/identities.enc")
+}
+
+#[cfg(unix)]
 pub fn desktop_id() -> String {
   format!("{APP_ID}.desktop")
 }
 
+#[cfg(unix)]
 fn on_path(program: &str) -> bool {
   std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }
@@ -138,7 +172,7 @@ fn fake_helper() -> PathBuf {
   exe
     .ancestors()
     .skip(1)
-    .map(|dir| dir.join("gp-fake-sso"))
+    .map(|dir| dir.join(format!("gp-fake-sso{}", std::env::consts::EXE_SUFFIX)))
     .find(|helper| helper.is_file())
     .unwrap_or_else(|| {
       panic!(
@@ -149,6 +183,7 @@ fn fake_helper() -> PathBuf {
 }
 
 /// `gp-mock-service`, the backend a D-Bus activation starts, found as [`fake_helper`].
+#[cfg(unix)]
 fn mock_binary() -> PathBuf {
   let exe = std::env::current_exe().unwrap();
   exe
@@ -230,6 +265,8 @@ where
   Fut: std::future::Future<Output = ()>,
 {
   if role().is_some() {
+    #[cfg(windows)]
+    end_with_the_parent();
     tracing_subscriber::fmt()
       .with_max_level(tracing::Level::TRACE)
       .with_ansi(false)
@@ -244,12 +281,80 @@ where
     assert_clean("the log", &log());
     return;
   }
+  let tmp = tempfile::tempdir().unwrap();
+  let root = tmp.path();
+  let mut command = own_process(root, setup.private_net);
+  command
+    .args(["--exact", name, "--nocapture", "--test-threads=1", "--include-ignored"])
+    .env(ROLE_ENV, "child")
+    .env(DIR_ENV, root)
+    .env(fake_sso::RECORD_ENV, root.join("sso-record.jsonl"))
+    .env_remove("RUST_LOG")
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+  if let Some(script) = setup.sso {
+    command.env(fake_sso::SCRIPT_ENV, scenario_path(&format!("sso/{script}")));
+  }
+  if let Some(script) = setup.sso_script {
+    let path = root.join("sso-script.jsonl");
+    std::fs::write(&path, script).unwrap();
+    command.env(fake_sso::SCRIPT_ENV, path);
+  }
+  let child = command
+    .spawn()
+    .unwrap_or_else(|e| panic!("the session tests need dbus-run-session (the dbus-daemon package): {e}"));
+  let (ok, output) = supervise(child, RUN_LIMIT);
+  #[cfg(windows)]
+  remove_links(&command);
+  print!("{output}");
+  assert!(ok, "the test process failed");
+  assert!(
+    output.contains("test result: ok. 1 passed"),
+    "the test process did not run {name}"
+  );
+  assert_clean("the test process's output", &output);
+}
+
+/// This binary again, with a backend's pipe of its own. It ends when `stdin` does, and so with this process.
+#[cfg(windows)]
+fn own_process(_root: &Path, _private_net: bool) -> Command {
+  let mut command = Command::new(std::env::current_exe().unwrap());
+  command
+    .env(PIPE_ENV, format!("gp-client-test.{}", uuid::Uuid::new_v4()))
+    .stdin(Stdio::piped());
+  command
+}
+
+/// Removes the sign-in links of a test, whatever became of its process, and what Windows notes of links that it opened.
+#[cfg(windows)]
+fn remove_links(command: &Command) {
+  let scheme = command
+    .get_envs()
+    .find_map(|(name, value)| value.filter(|_| name == PIPE_ENV));
+  let scheme = scheme.and_then(|scheme| scheme.to_str()).expect("the name of the pipe");
+  let _ = windows_registry::CURRENT_USER.remove_tree(format!(r"Software\Classes\{scheme}"));
+  let notes = r"Software\Microsoft\Windows\CurrentVersion\ApplicationAssociationToasts";
+  if let Ok(notes) = windows_registry::CURRENT_USER.options().write().open(notes) {
+    let _ = notes.remove_value(format!("{scheme}_{scheme}"));
+  }
+}
+
+/// Windows ends no process with the one that started it.
+#[cfg(windows)]
+fn end_with_the_parent() {
+  std::thread::spawn(|| {
+    let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+    std::process::exit(1);
+  });
+}
+
+/// This binary again, on a private bus and with a fresh home below `root`.
+#[cfg(unix)]
+fn own_process(root: &Path, private_net: bool) -> Command {
   assert!(
     on_path("xdg-mime"),
     "the session tests need xdg-mime (the xdg-utils package)"
   );
-  let tmp = tempfile::tempdir().unwrap();
-  let root = tmp.path();
   let home = root.join("home");
   let bin = root.join("bin");
   let (system_config, system_data) = (root.join("system/config"), root.join("system/data"));
@@ -272,7 +377,7 @@ where
   std::fs::write(&app, APP_STUB).unwrap();
   std::fs::set_permissions(&app, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
   let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-  let mut command = if setup.private_net {
+  let mut command = if private_net {
     let mut command = Command::new("unshare");
     command.args([
       "-rn",
@@ -290,9 +395,6 @@ where
     .arg(format!("--config-file={}", config.display()))
     .arg("--")
     .arg(std::env::current_exe().unwrap())
-    .args(["--exact", name, "--nocapture", "--test-threads=1"])
-    .env(ROLE_ENV, "child")
-    .env(DIR_ENV, root)
     .env("HOME", &home)
     .env("XDG_CONFIG_HOME", home.join(".config"))
     .env("XDG_DATA_HOME", home.join(".local/share"))
@@ -302,42 +404,19 @@ where
     .env("XDG_DATA_DIRS", &system_data)
     .env("XDG_CURRENT_DESKTOP", "GP-TEST")
     .env("PATH", path)
-    .env(fake_sso::RECORD_ENV, root.join("sso-record.jsonl"))
     .env_remove("WAYLAND_DISPLAY")
     .env_remove("DISPLAY")
     .env_remove("DBUS_SESSION_BUS_ADDRESS")
-    .env_remove("RUST_LOG")
     .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
     .process_group(0);
   for var in DESKTOP_VARS {
     command.env_remove(var);
   }
-  if let Some(script) = setup.sso {
-    command.env(fake_sso::SCRIPT_ENV, scenario_path(&format!("sso/{script}")));
-  }
-  if let Some(script) = setup.sso_script {
-    let path = root.join("sso-script.jsonl");
-    std::fs::write(&path, script).unwrap();
-    command.env(fake_sso::SCRIPT_ENV, path);
-  }
-  let child = command
-    .spawn()
-    .unwrap_or_else(|e| panic!("the session tests need dbus-run-session (the dbus-daemon package): {e}"));
-  let (ok, output) = supervise(child, RUN_LIMIT);
-  print!("{output}");
-  assert!(ok, "the test process failed");
-  assert!(
-    output.contains("test result: ok. 1 passed"),
-    "the test process did not run {name}"
-  );
-  assert_clean("the test process's output", &output);
+  command
 }
 
 /// Waits for the child with a deadline, then kills its whole group; returns its success and output.
 fn supervise(mut child: Child, limit: Duration) -> (bool, String) {
-  let pgid = child.id();
   let read = |pipe: Option<Box<dyn Read + Send>>| {
     std::thread::spawn(move || {
       let mut text = String::new();
@@ -359,7 +438,7 @@ fn supervise(mut child: Child, limit: Duration) -> (bool, String) {
     }
     std::thread::sleep(Duration::from_millis(50));
   };
-  kill_group(pgid);
+  kill(&mut child);
   let status = status.or_else(|| child.wait().ok());
   let output = format!(
     "{}{}",
@@ -372,11 +451,16 @@ fn supervise(mut child: Child, limit: Duration) -> (bool, String) {
   }
 }
 
-pub fn kill_group(pgid: u32) {
+/// Kills a process that [`own_process`] or a test started in a group of its own, with that group. On Windows
+/// what it started ends by itself, at the end of its stdin.
+pub fn kill(child: &mut Child) {
+  #[cfg(unix)]
   let _ = Command::new("kill")
-    .args(["-KILL", "--", &format!("-{pgid}")])
+    .args(["-KILL", "--", &format!("-{}", child.id())])
     .stderr(Stdio::null())
     .status();
+  #[cfg(windows)]
+  let _ = child.kill();
 }
 
 pub fn strings() -> SsoStrings {
@@ -433,10 +517,110 @@ fn owned(vars: &[(&str, String)]) -> Vec<(String, String)> {
 }
 
 pub async fn start_mock(file: &str, vars: &[(&str, String)]) -> Mock {
-  let scenario = Scenario::load(scenario_path(file), &owned(vars)).unwrap();
-  Mock::start(scenario, gp_mock_service::Bus::Session, None)
-    .await
-    .unwrap()
+  let text = std::fs::read_to_string(scenario_path(file)).unwrap();
+  // The scenarios name a smart card as the app on Linux does.
+  #[cfg(windows)]
+  let text = text.replace(r#""kind":"pkcs11","uri":"#, r#""kind":"smartCard","container":"#);
+  serve(Scenario::parse(&text, &owned(vars)).unwrap()).await
+}
+
+/// Lets `identity` name the certificate of a smart card that is there, and returns how a request names it.
+pub fn use_card(identity: &mut Identity) -> String {
+  identity.cert_id = "01".into();
+  #[cfg(unix)]
+  {
+    identity.cert_manufacturer = "piv_II".into();
+  }
+  #[cfg(windows)]
+  cards().insert(&certificate("Alice", 2024), "01");
+  identity.cert_uri().unwrap()
+}
+
+/// One that signed itself, in DER, valid from the start of `year`.
+#[cfg(windows)]
+pub fn certificate(name: &str, year: i32) -> Vec<u8> {
+  let mut params = rcgen::CertificateParams::default();
+  params.distinguished_name = rcgen::DistinguishedName::new();
+  params.distinguished_name.push(rcgen::DnType::CommonName, name);
+  params.not_before = rcgen::date_time_ymd(year, 1, 1);
+  params.not_after = rcgen::date_time_ymd(2090, 1, 1);
+  let key = rcgen::KeyPair::generate().unwrap();
+  params.self_signed(&key).unwrap().der().to_vec()
+}
+
+async fn serve(scenario: Scenario) -> Mock {
+  #[cfg(unix)]
+  let bus = gp_mock_service::Bus::Session;
+  #[cfg(windows)]
+  let bus = gp_mock_service::Bus::Pipe(pipe_name());
+  Mock::start(scenario, bus, None).await.unwrap()
+}
+
+/// The pipe of the test's backend, inside the child, which is the scheme of its sign-in links too.
+#[cfg(windows)]
+pub fn pipe_name() -> String {
+  std::env::var(PIPE_ENV).expect("not in a session test child")
+}
+
+/// What Windows lists in this process, for a test to fill. No test reads the certificates of the user.
+#[cfg(windows)]
+pub fn cards() -> test_support::TestCards {
+  static CARDS: std::sync::LazyLock<test_support::TestCards> = std::sync::LazyLock::new(Default::default);
+  CARDS.clone()
+}
+
+/// The network adapters of others in this process. Core looks at them when a test asked for them before it started.
+pub fn other_adapters() -> TestAdapters {
+  OTHER_ADAPTERS.get_or_init(TestAdapters::default).clone()
+}
+
+static OTHER_ADAPTERS: OnceLock<TestAdapters> = OnceLock::new();
+
+pub fn start_core(helper: PathBuf) -> CoreHandle {
+  let adapters = OTHER_ADAPTERS.get().cloned();
+  #[cfg(unix)]
+  let core = {
+    let bus = gp_client_core::Bus::Session;
+    let options = CoreOptions { bus, helper };
+    match adapters {
+      Some(adapters) => test_support::start_with_adapters(&config_home(), options, adapters),
+      None => Core::start(options),
+    }
+  };
+  // For `real_service.rs`: one that Windows runs under the name of its pipe, or one in a console.
+  #[cfg(windows)]
+  let (name, trust) = match std::env::var("GP_SERVICE_PIPE") {
+    Ok(name) if name.starts_with("io.github.") => (name, gp_client_core::Trust::Service),
+    Ok(name) => (name, gp_client_core::Trust::Administrators),
+    Err(_) => (pipe_name(), gp_client_core::Trust::SameUser),
+  };
+  #[cfg(windows)]
+  let core = test_support::start_with_links(
+    &dir(),
+    CoreOptions {
+      bus: gp_client_core::Bus::Pipe { name, trust },
+      helper,
+    },
+    &pipe_name(),
+    LINK_ARGUMENTS,
+    cards(),
+    adapters,
+  );
+  core.unwrap()
+}
+
+/// Loads the vault with `engine` chosen for its only identity, as 2.1.0 stored it.
+pub async fn store_engine(s: &Session, engine: &str) {
+  let path = vault_file();
+  let file = std::fs::read(&path).unwrap();
+  let salt = format::salt_of(&file).unwrap();
+  let key = format::derive_key(VAULT_PIN, &salt);
+  let mut stored: Value = serde_json::from_slice(&format::open(&key, &file).unwrap()).unwrap();
+  stored[0]["tunnel_engine"] = json!(engine);
+  let text = serde_json::to_vec(&stored).unwrap();
+  std::fs::write(&path, format::seal(&key, &salt, &text)).unwrap();
+  let unlocked = s.core.unlock(Zeroizing::new(VAULT_PIN.into())).await.unwrap();
+  assert_eq!(unlocked, Ok(()));
 }
 
 impl Session {
@@ -447,11 +631,15 @@ impl Session {
 
   /// A scenario of the test's own, in the mock's JSONL.
   pub async fn start_text(text: &str) -> Self {
-    let scenario = Scenario::parse(text, &[]).unwrap();
-    let mock = Mock::start(scenario, gp_mock_service::Bus::Session, None)
-      .await
-      .unwrap();
+    let mock = serve(Scenario::parse(text, &[]).unwrap()).await;
     Self::with_mock(Some(mock)).await
+  }
+
+  /// A backend with a scenario of its own, in the place of the one that was stopped.
+  #[cfg(windows)]
+  pub async fn start_mock(&mut self, text: &str) {
+    self.stop_mock().await;
+    self.mock = Some(serve(Scenario::parse(text, &[]).unwrap()).await);
   }
 
   /// Stops the mock: the backend leaves the bus.
@@ -472,11 +660,7 @@ impl Session {
 
   async fn with_mock(mock: Option<Mock>) -> Self {
     gp_client_core::sso::set_strings("en", strings());
-    let core = Core::start(CoreOptions {
-      bus: gp_client_core::Bus::Session,
-      helper: fake_helper(),
-    })
-    .unwrap();
+    let core = start_core(fake_helper());
     let events = core.events();
     let conn = core.conn();
     let seen = Arc::new(Mutex::new(vec![conn.borrow().clone()]));
@@ -509,7 +693,7 @@ impl Session {
         }
       }
     });
-    tokio::time::timeout(WAIT, core.create_vault(Zeroizing::new(VAULT_PIN.into()), false))
+    tokio::time::timeout(VAULT_WAIT, core.create_vault(Zeroizing::new(VAULT_PIN.into()), false))
       .await
       .expect("vault not created in time")
       .unwrap()
@@ -694,7 +878,23 @@ impl Session {
   }
 }
 
+/// On Windows a connection is one to one backend: it ends with that, and until the versions fit a new one
+/// asks again.
+#[cfg(windows)]
 pub fn assert_one_sender(records: &[Record]) {
+  for backend in records.split(|r| matches!(r.event, Event::Ready { .. })) {
+    let hello = |r: &&Record| matches!(&r.event, Event::Call { member, .. } if member == "GPService2.Hello");
+    let calls: Vec<Record> = backend.iter().filter(|r| !hello(r)).cloned().collect();
+    one_sender(&calls);
+  }
+}
+
+#[cfg(unix)]
+pub fn assert_one_sender(records: &[Record]) {
+  one_sender(records);
+}
+
+fn one_sender(records: &[Record]) {
   let senders: std::collections::BTreeSet<&str> = records
     .iter()
     .filter_map(|r| match &r.event {
@@ -705,6 +905,26 @@ pub fn assert_one_sender(records: &[Record]) {
     })
     .collect();
   assert!(senders.len() <= 1, "calls from more than one connection: {senders:?}");
+}
+
+pub async fn gate_is(s: &Session, gate: BackendGate) {
+  let mut app = s.core.app();
+  tokio::time::timeout(WAIT, app.wait_for(|a| a.system.gate == Some(gate)))
+    .await
+    .unwrap_or_else(|_| {
+      panic!(
+        "the gate never became {gate:?}: {:?}",
+        s.core.app().borrow().system.gate
+      )
+    })
+    .unwrap();
+}
+
+pub async fn recheck(s: &Session) -> BackendGate {
+  tokio::time::timeout(WAIT, s.core.check_backend())
+    .await
+    .expect("no re-check answer in time")
+    .unwrap()
 }
 
 pub fn signal_bodies(records: &[Record]) -> Vec<String> {
@@ -816,16 +1036,19 @@ pub fn user_disconnect(attempt: u64) -> String {
 
 /// Makes the backend activatable on the test's bus: each start runs gp-mock-service with `scenario` and
 /// appends its records to [`activated_records`]. Called again, it changes the scenario of later starts.
+#[cfg(unix)]
 pub async fn activatable(scenario: &str) {
   activatable_as(scenario, false).await;
 }
 
 /// As [`activatable`], but each start is killed as soon as it owns the name, as a backend that crashes
 /// during its start; its records up to `ready` are kept, and a call it got may or may not be answered.
+#[cfg(unix)]
 pub async fn activatable_dying(scenario: &str) {
   activatable_as(scenario, true).await;
 }
 
+#[cfg(unix)]
 async fn activatable_as(scenario: &str, dying: bool) {
   let root = dir();
   let scenario_file = root.join("activated.jsonl");
@@ -876,6 +1099,7 @@ async fn activatable_as(scenario: &str, dying: bool) {
 }
 
 /// The records of every activated backend, in order; `at_ms` starts again with each.
+#[cfg(unix)]
 pub fn activated_records() -> Vec<Record> {
   std::fs::read_to_string(dir().join("activated-records.jsonl"))
     .unwrap_or_default()
@@ -884,10 +1108,12 @@ pub fn activated_records() -> Vec<Record> {
     .collect()
 }
 
+#[cfg(unix)]
 pub fn activations() -> usize {
   backend_starts(&activated_records())
 }
 
+#[cfg(unix)]
 pub fn backend_starts(records: &[Record]) -> usize {
   records
     .iter()
@@ -895,6 +1121,7 @@ pub fn backend_starts(records: &[Record]) -> usize {
     .count()
 }
 
+#[cfg(unix)]
 pub async fn until_activated(what: &str, wanted: impl Fn(&[Record]) -> bool) -> Vec<Record> {
   let deadline = Instant::now() + WAIT;
   loop {
@@ -911,6 +1138,7 @@ pub async fn until_activated(what: &str, wanted: impl Fn(&[Record]) -> bool) -> 
 }
 
 /// Starts the activatable backend from a connection of the test's own, as another client would.
+#[cfg(unix)]
 pub async fn start_backend() {
   let conn = zbus::Connection::session().await.unwrap();
   let dbus = zbus::fdo::DBusProxy::new(&conn).await.unwrap();
@@ -921,6 +1149,7 @@ pub async fn start_backend() {
 }
 
 /// Waits `settle`, then as long again, and returns the number of starts, which did not change between.
+#[cfg(unix)]
 pub async fn activations_settled(settle: Duration) -> usize {
   tokio::time::sleep(settle).await;
   let settled = activations();
@@ -931,6 +1160,7 @@ pub async fn activations_settled(settle: Duration) -> usize {
 
 /// Kills the backend that owns the name, as its idle exit or a crash would end it, and waits until the
 /// name is free.
+#[cfg(unix)]
 pub async fn kill_backend() {
   let conn = zbus::Connection::session().await.unwrap();
   let dbus = zbus::fdo::DBusProxy::new(&conn).await.unwrap();
@@ -946,6 +1176,7 @@ pub async fn kill_backend() {
 }
 
 /// No activated backend saw a violation, and every call came from one connection (R25).
+#[cfg(unix)]
 pub fn assert_activated_clean() {
   let records = activated_records();
   let violations: Vec<&Record> = records.iter().filter(|r| r.event.is_violation()).collect();

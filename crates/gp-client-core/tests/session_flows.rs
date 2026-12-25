@@ -1,4 +1,4 @@
-//! Design 7.4 scenarios 1 to 10, 21 and 22, the rekey policy, the proxy, R21 and `vpnc_script_rejected`:
+//! Design 7.4 scenarios 1 to 9, 21 and 22, the rekey policy, the proxy and `vpnc_script_rejected`:
 //! sign-in flows from connect to disconnect against gp-mock-service and gp-fake-sso.
 
 #[path = "session_harness.rs"]
@@ -15,20 +15,25 @@ use gp_client_core::protocol::features::{PROXY, TUNNEL_ENGINE};
 use gp_client_core::protocol::{
   DisconnectReason, Extension, FailureKind, FileField, IpPreference, Secret, SignInUse, TunnelEngine,
 };
+#[cfg(unix)]
+use gp_client_core::session::snapshot::AppSnapshot;
 use gp_client_core::session::snapshot::{
-  AppSnapshot, Challenge, ConnSnapshot, CoreEvent, GatewaySignInPrompt, HandlerStatus, Latency, Phase, Step,
+  Challenge, ConnSnapshot, CoreEvent, GatewaySignInPrompt, HandlerStatus, Latency, Phase, Step,
 };
 use gp_client_core::session::{ChallengeAnswer, Notice, ProbeForm, ProbeOutcome, ProxyRefusal};
 use gp_client_core::single_instance::{self, Instance};
-use gp_client_core::vault::format;
+use gp_mock_service::Blackhole;
+#[cfg(unix)]
+use gp_mock_service::Event;
 use gp_mock_service::fake_sso::SsoRecord;
-use gp_mock_service::{Blackhole, Event};
 use gp_sso::proxy::{ProxyError, ProxyKind};
 use harness::{
-  KEY_FILE, KEY_FILE_B64, NAME, PORTAL, PROXY_PASSWORD, PROXY_USER, Session, Setup, VAULT_PIN, WAIT, applications,
-  config_home, connected_state, desktop_id, dir, emit, expect, http, identity, isolated, isolated_with,
-  password_connect, password_prompt, reply, saml_prompt, session_info, sso_starts, user_disconnect,
+  KEY_FILE, KEY_FILE_B64, NAME, PORTAL, PROXY_PASSWORD, PROXY_USER, Session, Setup, WAIT, connected_state, dir, emit,
+  expect, http, identity, isolated, isolated_with, password_connect, password_prompt, reply, saml_prompt, session_info,
+  sso_starts, store_engine, use_card, user_disconnect,
 };
+#[cfg(unix)]
+use harness::{applications, config_home, desktop_id};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
@@ -75,7 +80,15 @@ fn s01_portal_saml_helper() {
       launch["samlRequest"],
       "https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL"
     );
-    assert_eq!(launch["userAgent"]["prefix"], "PAN GlobalProtect/6.3.3-619 (Linux)");
+    let agent = launch["userAgent"]["prefix"].as_str().unwrap();
+    if cfg!(windows) {
+      assert!(
+        agent.starts_with("PAN GlobalProtect/6.3.3-650 (Microsoft Windows "),
+        "{agent}"
+      );
+    } else {
+      assert_eq!(agent, "PAN GlobalProtect/6.3.3-619 (Linux)");
+    }
     assert!(
       s.seen()
         .iter()
@@ -118,13 +131,16 @@ fn s02_portal_saml_browser() {
       })
     );
     assert_eq!(waiting.step, Some(Step::SigningIn));
-    let defaults = std::fs::read_to_string(config_home().join("mimeapps.list")).unwrap();
-    let entry = format!("x-scheme-handler/globalprotectcallback={}", desktop_id());
-    let section = defaults.find("[Default Applications]");
-    assert!(
-      section.is_some_and(|at| defaults[at..].lines().any(|line| line == entry)),
-      "{defaults}"
-    );
+    #[cfg(unix)]
+    {
+      let defaults = std::fs::read_to_string(config_home().join("mimeapps.list")).unwrap();
+      let entry = format!("x-scheme-handler/globalprotectcallback={}", desktop_id());
+      let section = defaults.find("[Default Applications]");
+      assert!(
+        section.is_some_and(|at| defaults[at..].lines().any(|line| line == entry)),
+        "{defaults}"
+      );
+    }
     let page = http(&url, "GET").await.unwrap();
     assert!(page.starts_with("HTTP/1.1 200"), "{page}");
     assert!(
@@ -159,7 +175,8 @@ fn browser_wait(c: &ConnSnapshot) -> bool {
 
 /// Scenario 2's `cb:` path (2.8 step 5, R14): a `globalprotectcallback:` start forwarded through the
 /// single-instance socket reaches the waiting sign-in, and its reply byte says whether it was taken.
-/// Runs in a network namespace of its own, where no other GP Client holds the socket.
+/// Runs in a network namespace of its own, where no other GP Client holds the socket. Windows has none, so
+/// the pipe there has a name of the test's own.
 #[test]
 fn s02b_callback_through_the_single_instance() {
   isolated_with(
@@ -173,7 +190,11 @@ fn s02b_callback_through_the_single_instance() {
       let mut browser = identity(AuthMethod::Saml);
       browser.auth_view = AUTH_VIEW_BROWSER.into();
       s.save(browser).await;
-      let Instance::Primary(listener) = single_instance::acquire(["gp-client".to_owned()]) else {
+      #[cfg(unix)]
+      let start = single_instance::acquire;
+      #[cfg(windows)]
+      let start = |args: Vec<String>| single_instance::acquire_as(&format!("{}.start", harness::pipe_name()), args);
+      let Instance::Primary(listener) = start(vec!["gp-client".to_owned()]) else {
         panic!("the namespace had a GP Client already");
       };
       let reveals = Arc::new(AtomicUsize::new(0));
@@ -186,10 +207,7 @@ fn s02b_callback_through_the_single_instance() {
       let forward = |url: &str| {
         let args = vec!["gp-client".to_owned(), url.to_owned()];
         async move {
-          match tokio::task::spawn_blocking(move || single_instance::acquire(args))
-            .await
-            .unwrap()
-          {
+          match tokio::task::spawn_blocking(move || start(args)).await.unwrap() {
             Instance::Forwarded { accepted } => accepted,
             _ => panic!("the callback start did not forward"),
           }
@@ -221,6 +239,7 @@ fn s02b_callback_through_the_single_instance() {
   );
 }
 
+#[cfg(unix)]
 fn handler_shown(c: &ConnSnapshot) -> Option<HandlerStatus> {
   match &c.challenge {
     Some(Challenge::BrowserWait { handler, .. }) => Some(handler.clone()),
@@ -231,6 +250,7 @@ fn handler_shown(c: &ConnSnapshot) -> Option<HandlerStatus> {
 /// Scenario 2's other outcomes, with the real xdg-mime: a `<desktop>-mimeapps.list` naming another
 /// handler is reported with its line and left as it is, and a default xdg-mime does not take, here for a
 /// desktop file it cannot find, is reported against `mimeapps.list`.
+#[cfg(unix)]
 #[test]
 fn a_link_handler_xdg_mime_does_not_take_is_reported() {
   isolated("a_link_handler_xdg_mime_does_not_take_is_reported", None, || async {
@@ -300,10 +320,9 @@ fn s03_password_portal() {
 fn s04_smart_card() {
   isolated("s04_smart_card", Some("success.jsonl"), || async {
     let mut card = identity(AuthMethod::SmartCard);
-    card.cert_manufacturer = "piv_II".into();
-    card.cert_id = "01".into();
     card.pin = Secret::new("S3cr3t-PIN-4711");
-    let uri = card.cert_uri().unwrap();
+    let uri = use_card(&mut card);
+    let manufacturer = card.cert_manufacturer.clone();
     let typed = "S3cr3t-PIN-4711";
     let vars = [("CERT_URI", uri.clone()), ("WRONG_PIN", typed.to_owned())];
     let mut s = Session::start("04-smart-card.jsonl", &vars).await;
@@ -325,7 +344,7 @@ fn s04_smart_card() {
     else {
       unreachable!()
     };
-    assert_eq!(label, "piv_II");
+    assert_eq!(label, manufacturer);
     assert_eq!(preselect.as_deref(), Some(uri.as_str()));
     s.answer(ChallengeAnswer::Pin {
       pin: Zeroizing::new(typed.into()),
@@ -341,7 +360,7 @@ fn s04_smart_card() {
       i.last_cert
         == Some(LastCert {
           id: "01".into(),
-          manufacturer: "piv_II".into(),
+          manufacturer: manufacturer.clone(),
         })
     })
     .await;
@@ -598,185 +617,12 @@ fn s09c_prompt_details_stale() {
   });
 }
 
-/// Scenario 10 and R21: a rejected saved sign-in is cleared and replaced by one interactive sign-in.
-#[test]
-fn s10_remember_sign_in() {
-  isolated("s10_remember_sign_in", Some("success.jsonl"), || async {
-    let mut s = Session::start("10-remember-sign-in.jsonl", &[]).await;
-    let mut remember = identity(AuthMethod::Saml);
-    remember.remember_sign_in = true;
-    s.save(remember).await;
-
-    s.connect_and_wait().await;
-    let issued = s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
-    let saved = issued.saved_sign_in.unwrap();
-    assert_eq!(saved.host_id, "host-id-0001");
-    assert_eq!(saved.user_auth_cookie.expose(), "cookie-ABCDEF");
-    assert_eq!(saved.last_gateway.name, "EU-West");
-    s.disconnect_and_wait().await;
-
-    let reused = s.connect_and_wait().await;
-    assert_eq!(reused.connected.unwrap().sign_in, SignInUse::Saved);
-    assert!(s.seen().iter().any(|c| c.step == Some(Step::UsingSavedSignIn)));
-    s.disconnect_and_wait().await;
-    assert_eq!(sso_starts().len(), 1, "a saved sign-in launched the helper");
-
-    s.connect_and_wait().await;
-    s.disconnect_and_wait().await;
-    let rewritten = s
-      .stored_until("the rewritten last gateway", |i| {
-        i.saved_sign_in
-          .as_ref()
-          .is_some_and(|x| x.last_gateway.name == "US-East")
-      })
-      .await;
-    assert_eq!(rewritten.saved_sign_in.unwrap().last_gateway.address, "gw2.example.com");
-
-    let notices_before = s.notices().len();
-    s.core.connect(NAME);
-    s.called("Probe", 2).await;
-    let cleared = s.stored().await.saved_sign_in.is_none();
-    assert_eq!(
-      s.calls("TakeIssuedSignIn").len(),
-      1,
-      "the retry took its sign-in before the vault was read"
-    );
-    assert!(
-      cleared,
-      "the rejected saved sign-in stayed in the vault during the retry"
-    );
-    s.connected().await;
-    let starts = sso_starts();
-    assert_eq!(starts.len(), 2, "one interactive sign-in after the rejection");
-    assert_eq!(
-      request(&starts[1])["samlRequest"],
-      "https://idp.example.com/sso?SAMLRequest=saml-request-SENTINEL-2"
-    );
-    let ended: Vec<Notice> = s.notices()[notices_before..]
-      .iter()
-      .filter(|n| matches!(n, Notice::Ended(_)))
-      .cloned()
-      .collect();
-    assert!(ended.is_empty(), "the rejection notified: {ended:?}");
-    s.stored_until("the new saved sign-in", |i| {
-      i.saved_sign_in
-        .as_ref()
-        .is_some_and(|x| x.last_gateway.name == "EU-West")
-    })
-    .await;
-    s.disconnect_and_wait().await;
-    assert_eq!(s.calls("Probe").len(), 2);
-    s.finish().await;
-  });
-}
-
-const ISSUE_THEN_HANG: &str = r#"[{"sleepMs":100},{"result":{"result":"success","data":{"username":"alice","preloginCookie":"cookie-ABCDEF","source":"callback"},"origins":["https://idp.example.com"]}}]
-[{"hang":true}]
-"#;
-
-/// R21 when the interactive sign-in after a rejection never completes: the rejected sign-in stays out
-/// of the vault.
-#[test]
-fn r21_a_rejected_sign_in_stays_forgotten_when_the_retry_is_cancelled() {
-  isolated_with(
-    "r21_a_rejected_sign_in_stays_forgotten_when_the_retry_is_cancelled",
-    Setup {
-      sso_script: Some(ISSUE_THEN_HANG),
-      ..Setup::default()
-    },
-    || async {
-      let issued = json!({"server": PORTAL, "username": "alice", "hostId": "host-id-0001",
-        "lastGateway": {"name": "EU-West", "address": "gw1.example.com"},
-        "userAuthCookie": "cookie-ABCDEF", "prelogonUserAuthCookie": "cookie-PRELOGON"});
-      let rejected = json!({"kind": "disconnected", "reason": {"kind": "failed", "failure": {
-        "kind": {"code": "savedSignInRejected"}, "detail": "gateway login refused the saved cookie", "server": "gw1.example.com"}}});
-      let scenario = [
-        expect("Probe"),
-        saml_prompt("saml-request-SENTINEL"),
-        expect("ConnectAuth"),
-        reply(json!(1), 0),
-        emit(1, connected_state(session_info(), "issued")),
-        expect("TakeIssuedSignIn"),
-        reply(issued, 0),
-        user_disconnect(1),
-        expect("ConnectAuth"),
-        reply(json!(2), 0),
-        emit(
-          2,
-          json!({"kind": "authenticating", "portal": PORTAL, "step": "savedSignIn"}),
-        ),
-        emit(2, rejected),
-        expect("Probe"),
-        saml_prompt("saml-request-SENTINEL-2"),
-      ];
-      let mut s = Session::start_text(&scenario.join("\n")).await;
-      let mut remember = identity(AuthMethod::Saml);
-      remember.remember_sign_in = true;
-      s.save(remember).await;
-      s.connect_and_wait().await;
-      s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
-      s.disconnect_and_wait().await;
-
-      s.core.connect(NAME);
-      let deadline = std::time::Instant::now() + WAIT;
-      while sso_starts().len() < 2 {
-        assert!(
-          std::time::Instant::now() < deadline,
-          "the retry never launched the helper"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-      }
-      assert!(s.stored().await.saved_sign_in.is_none(), "the rejection left it stored");
-      s.core.disconnect();
-      s.ended_by_user().await;
-      assert!(s.stored().await.saved_sign_in.is_none(), "the cancel brought it back");
-      no_ended_notice(&s);
-      s.finish().await;
-    },
-  );
-}
-
-/// 6.3 rule 7: an issued sign-in is kept only while the stored identity still remembers sign-ins for the
-/// portal, user, method and certificate the attempt signed in with. An edit during the attempt that
-/// changes any of them leaves it out, as the edit cleared any sign-in saved before.
-#[test]
-fn a_sign_in_issued_after_its_target_changed_is_not_kept() {
-  isolated(
-    "a_sign_in_issued_after_its_target_changed_is_not_kept",
-    None,
-    || async {
-      type Change = fn(&mut Identity);
-      let changes: [(&str, Change); 3] = [
-        ("remember off", |i| i.remember_sign_in = false),
-        ("key file", |i| i.key_file = "/etc/pki/gp-client/other.key".into()),
-        ("method", |i| i.set_auth_method(AuthMethod::Saml)),
-      ];
-      let connected =
-        json!({"emit": {"attempt": 1, "state": connected_state(session_info(), "issued")}, "afterMs": 1500});
-      let round = [password_connect(1, 0), connected.to_string(), user_disconnect(1)].join("\n");
-      let mut s = Session::start_text(&vec![round; changes.len()].join("\n")).await;
-      let mut remember = identity(AuthMethod::Password);
-      remember.remember_sign_in = true;
-      for (round, (what, change)) in changes.into_iter().enumerate() {
-        s.save(remember.clone()).await;
-        s.core.connect(NAME);
-        s.called("ConnectAuth", round + 1).await;
-        let mut changed = remember.clone();
-        change(&mut changed);
-        s.save(changed).await;
-        s.connected().await;
-        assert!(s.calls("TakeIssuedSignIn").is_empty(), "{what}: the cookies were taken");
-        assert!(s.stored().await.saved_sign_in.is_none(), "{what}");
-        s.disconnect_and_wait().await;
-      }
-      s.finish().await;
-    },
-  );
-}
-
+#[cfg(unix)]
 const ALLOWED: &str = "/etc/gpservice/vpnc-scripts/ok";
+#[cfg(unix)]
 const ALLOWED_LATER: &str = "/etc/gpservice/vpnc-scripts/new";
 
+#[cfg(unix)]
 fn with_script(name: &str, script: &str) -> Identity {
   let mut identity = identity(AuthMethod::Password);
   identity.name = name.into();
@@ -784,6 +630,7 @@ fn with_script(name: &str, script: &str) -> Identity {
   identity
 }
 
+#[cfg(unix)]
 async fn rejected_scripts(s: &Session, wanted: &[(&str, bool)]) {
   let flags = |app: &AppSnapshot| {
     let mut flags: Vec<(String, bool)> = app
@@ -806,7 +653,8 @@ async fn rejected_scripts(s: &Session, wanted: &[(&str, bool)]) {
 }
 
 /// 1.18: `vpnc_script_rejected` comes from the backend's `VpncScripts()`, read again when the identities
-/// change, and follows each save.
+/// change, and follows each save. Windows has no script to reject.
+#[cfg(unix)]
 #[test]
 fn vpnc_script_rejected_follows_the_backend_list() {
   isolated("vpnc_script_rejected_follows_the_backend_list", None, || async {
@@ -875,9 +723,11 @@ fn the_rekey_policy_and_the_engine_that_runs() {
     let backend = s.core.app().borrow().system.backend.clone().unwrap();
     assert!(backend.has(TUNNEL_ENGINE) && !backend.has(PROXY));
     let report = s.core.diagnostics().await.unwrap();
+    let protocol = if cfg!(windows) { "6-6" } else { "5-6" };
+    let backend =
+      format!("protocol {protocol}, features tunnelEngine, gate ok\nState: connected, engine native, transport esp");
     assert!(
-      report.contains("protocol 5-6, features tunnelEngine, gate ok\nState: connected, engine native, transport esp")
-        && report.contains("\nTunnel options: rekey every 5400 s\n"),
+      report.contains(&backend) && report.contains("\nTunnel options: rekey every 5400 s\n"),
       "{report}"
     );
     s.disconnect_and_wait().await;
@@ -975,67 +825,20 @@ fn a_proxy_goes_with_the_probe_the_connect_and_the_sign_in() {
   );
 }
 
+/// The feature list of the backend from now on. Over a pipe the app reads it once, so there the backend comes
+/// back with it.
+fn features(list: &[&str]) -> String {
+  let property = json!({"property": "Features", "value": list}).to_string();
+  if cfg!(windows) {
+    property + "\n" + &json!({"restart": 0, "afterMs": 500}).to_string()
+  } else {
+    property
+  }
+}
+
 /// `member`, called with a request that has these fields.
 fn expect_request(member: &str, request: Value) -> String {
   json!({"expect": format!("GPService2.{member}"), "args": {"request": request}}).to_string()
-}
-
-/// A saved sign-in skips the probe, so its connect is the first call that could go past the proxy.
-#[test]
-fn a_saved_sign_in_never_connects_past_the_proxy() {
-  isolated("a_saved_sign_in_never_connects_past_the_proxy", None, || async {
-    let address = "http://proxy.example.com:3128";
-    let target =
-      json!({"server": PORTAL, "proxy": {"url": address, "username": PROXY_USER, "password": PROXY_PASSWORD}});
-    let scenario = [
-      json!({"property": "Features", "value": ["proxy"]}).to_string(),
-      expect_request("Probe", json!({"target": target})),
-      password_prompt(),
-      expect_request("ConnectAuth", json!({"target": target, "rememberSignIn": true})),
-      reply(json!(1), 0),
-      emit(1, connected_state(session_info(), "issued")),
-      expect("TakeIssuedSignIn"),
-      reply(
-        json!({"server": PORTAL, "username": "alice", "hostId": "host-id-0001",
-          "lastGateway": {"name": "EU-West", "address": "gw1.example.com"}, "userAuthCookie": "cookie-ABCDEF"}),
-        0,
-      ),
-      user_disconnect(1),
-      expect_request(
-        "ConnectAuth",
-        json!({"target": target, "credential": {"kind": "savedSignIn", "signIn": {"hostId": "host-id-0001"}}}),
-      ),
-      reply(json!(2), 0),
-      emit(2, connected_state(session_info(), "saved")),
-      user_disconnect(2),
-      json!({"property": "Features", "value": ["tunnelEngine"]}).to_string(),
-    ];
-    let mut s = Session::start_text(&scenario.join("\n")).await;
-    let mut remember = proxied(AuthMethod::Password, address, PROXY_USER, PROXY_PASSWORD);
-    remember.remember_sign_in = true;
-    s.save(remember).await;
-    s.connect_and_wait().await;
-    s.stored_until("a saved sign-in", |i| i.saved_sign_in.is_some()).await;
-    s.disconnect_and_wait().await;
-
-    let reused = s.connect_and_wait().await;
-    assert_eq!(reused.connected.unwrap().sign_in, SignInUse::Saved);
-    s.disconnect_and_wait().await;
-
-    let replaced = s.mock().wait_for(WAIT, |r| r.event == Event::Finished).await;
-    assert!(replaced.is_some(), "the backend kept the feature");
-    s.core.connect(NAME);
-    let refusal = ProxyRefusal::Backend;
-    s.until("a refused proxy", |c| {
-      c.phase == Phase::Idle && c.proxy_refused == Some(refusal)
-    })
-    .await;
-    s.notice("a refused proxy", |n| *n == Notice::ProxyRefused(refusal))
-      .await;
-    assert!(s.stored().await.saved_sign_in.is_some());
-    assert_eq!((s.calls("Probe").len(), s.calls("ConnectAuth").len()), (1, 2));
-    s.finish().await;
-  });
 }
 
 /// The gateway asks for a sign-in of its own, which is a launch apart from the portal's.
@@ -1155,20 +958,6 @@ fn an_identity_with_a_proxy_never_connects_past_it() {
   });
 }
 
-/// Loads the vault with `engine` chosen for its only identity, as 2.1.0 stored it.
-async fn store_engine(s: &Session, engine: &str) {
-  let path = config_home().join("gp-client/identities.enc");
-  let file = std::fs::read(&path).unwrap();
-  let salt = format::salt_of(&file).unwrap();
-  let key = format::derive_key(VAULT_PIN, &salt);
-  let mut stored: Value = serde_json::from_slice(&format::open(&key, &file).unwrap()).unwrap();
-  stored[0]["tunnel_engine"] = json!(engine);
-  let text = serde_json::to_vec(&stored).unwrap();
-  std::fs::write(&path, format::seal(&key, &salt, &text)).unwrap();
-  let unlocked = s.core.unlock(Zeroizing::new(VAULT_PIN.into())).await.unwrap();
-  assert_eq!(unlocked, Ok(()));
-}
-
 /// An identity that chose `engine` in 2.1.0 asks for `asked`, with a proxy and without one. The choice stops
 /// nothing and stays in the vault.
 fn a_stored_engine(name: &str, engine: &'static str, asked: Value) {
@@ -1236,15 +1025,24 @@ fn an_identity_that_chose_native_still_asks_for_it() {
 /// The backend is replaced by one without the feature while the helper runs: neither the connect nor the
 /// next probe goes out.
 fn refused_after_the_sign_in(name: &str, sso: &str) {
-  isolated(name, Some(sso), || async {
+  let mut script = std::fs::read_to_string(harness::scenario_path(&format!("sso/{sso}"))).unwrap();
+  if cfg!(windows) {
+    // Long enough for a backend that comes back.
+    script = script.replace(r#""sleepMs":100"#, r#""sleepMs":2000"#);
+  }
+  let setup = Setup {
+    sso_script: Some(&script),
+    ..Setup::default()
+  };
+  isolated_with(name, setup, || async {
     let scenario = [
       json!({"property": "Features", "value": ["proxy"]}).to_string(),
       expect("Probe"),
       saml_prompt("saml-request-SENTINEL"),
-      json!({"property": "Features", "value": []}).to_string(),
+      features(&[]),
     ];
     let mut s = Session::start_text(&scenario.join("\n")).await;
-    let address = "socks5://proxy.example.com:1080";
+    let address = "http://proxy.example.com:3128";
     s.save(proxied(AuthMethod::Saml, address, PROXY_USER, PROXY_PASSWORD))
       .await;
     s.core.connect(NAME);

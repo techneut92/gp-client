@@ -3,8 +3,8 @@
 
 use gp_client_core::CertInfo;
 use gp_client_core::identity::{AuthMethod, Identity};
-use gp_client_core::protocol::{Failure, FailureKind};
-use gp_client_core::session::{ProbeForm, ProbeOutcome};
+use gp_client_core::protocol::{Failure, FailureKind, Secret};
+use gp_client_core::session::{ProbeForm, ProbeOutcome, refuses_pin};
 use gp_client_core::vault::VaultError;
 use gpui_kit::{App, AsyncApp, Entity, Window};
 use tokio::sync::oneshot;
@@ -126,22 +126,23 @@ pub(super) fn ensure_scan(store: &Entity<Store>, cx: &mut App) {
   }
 }
 
-/// Lists the module's certificates off the UI thread (M22). Without a stored certificate the first
-/// one is chosen; a stored one stays chosen when the card does not show it (M1).
+/// Lists the module's certificates, on Windows those of the user, off the UI thread (M22). Without a stored
+/// certificate the first one is chosen; a stored one stays chosen when the card does not show it (M1).
 pub(super) fn scan(store: &Entity<Store>, cx: &mut App) {
   let editor = &store.read(cx).ui.editor;
   let id = editor.session.id;
   let module = editor.draft.as_ref().map(|d| d.module_path.clone()).unwrap_or_default();
+  let source = cfg!(windows) || !module.is_empty();
   store.update(cx, |store, cx| {
     let session = &mut store.ui.editor.session;
     session.scanned = module.clone();
-    session.scanning = !module.is_empty();
-    if module.is_empty() {
+    session.scanning = source;
+    if !source {
       session.certs = Some(Vec::new());
     }
     cx.notify();
   });
-  if module.is_empty() {
+  if !source {
     return;
   }
   let reply = store::core(cx).scan_certs(&module);
@@ -163,8 +164,7 @@ pub(super) fn scanned(editor: &mut EditorState, module: &str, certs: Vec<CertInf
     && draft.cert_id.is_empty()
     && let Some(first) = certs.first()
   {
-    draft.cert_id = first.id.clone();
-    draft.cert_manufacturer = first.manufacturer.clone();
+    form::choose_cert(draft, first);
   }
   editor.session.certs = Some(certs);
 }
@@ -180,16 +180,22 @@ pub(super) fn detect(store: &Entity<Store>, cx: &mut App) {
   if editor.session.probing {
     return;
   }
+  let pin_typed = editor.session.pin_typed;
   draft.portal = draft.portal.trim().to_owned();
   let empty = draft.portal.is_empty();
   store.update(cx, |store, cx| {
     let session = &mut store.ui.editor.session;
     session.hint = if empty { Hint::PortalEmpty } else { Hint::Detecting };
     session.probing = !empty;
+    session.pin_typed &= empty;
     cx.notify();
   });
   if empty {
     return;
+  }
+  let pin = draft.pin.clone();
+  if pin_typed {
+    store::core(cx).pin_typed(pin.clone());
   }
   let reply = store::core(cx).probe(ProbeForm { draft });
   let target = store.clone();
@@ -204,6 +210,9 @@ pub(super) fn detect(store: &Entity<Store>, cx: &mut App) {
     });
     let scan = apply(&target, id, cx, |editor| {
       editor.session.probing = false;
+      if matches!(&outcome, ProbeOutcome::Failed(failure) if refuses_pin(&failure.kind)) {
+        forget_pin(editor, &pin);
+      }
       detected(editor, outcome)
     });
     if scan == Some(true) {
@@ -211,6 +220,17 @@ pub(super) fn detect(store: &Entity<Store>, cx: &mut App) {
     }
   })
   .detach();
+}
+
+/// Takes the PIN that the card refused out of the form, unless the user typed another one meanwhile. The card gets it
+/// again only when it is typed again.
+fn forget_pin(editor: &mut EditorState, refused: &Secret) {
+  if let Some(draft) = editor.draft.as_mut()
+    && draft.pin == *refused
+  {
+    draft.pin = Secret::default();
+    editor.session.pin_typed = false;
+  }
 }
 
 /// Takes the probe's answer into the form. A portal that wants a certificate selects the method the
@@ -279,7 +299,12 @@ pub(super) fn save(store: &Entity<Store>, cx: &mut App) {
     } else if let Some(identity) = form::for_save(draft) {
       editor.session.busy = true;
       editor.session.log = None;
-      Some((editor.session.id, editor.identity.clone(), identity))
+      Some((
+        editor.session.id,
+        editor.identity.clone(),
+        identity,
+        editor.session.pin_typed,
+      ))
     } else {
       editor.session.log = Some(Log::NeedName);
       editor.session.tab = Tab::Details;
@@ -289,23 +314,29 @@ pub(super) fn save(store: &Entity<Store>, cx: &mut App) {
     cx.notify();
     request
   });
-  let Some((id, previous, identity)) = request else {
+  let Some((id, previous, identity, pin_typed)) = request else {
     return;
   };
-  let scripts = (!identity.vpnc_script.is_empty()).then(|| store::core(cx).vpnc_scripts());
+  let scripts = (!identity.script().is_empty()).then(|| store::core(cx).vpnc_scripts());
   let target = store.clone();
   cx.spawn(async move |cx| {
     if let Some(scripts) = scripts {
       let listed = allowed(scripts.await);
       if apply(&target, id, cx, |editor| {
-        script_checked(editor, &identity.vpnc_script, listed)
+        script_checked(editor, identity.script(), listed)
       }) != Some(true)
       {
         return;
       }
     }
     let name = identity.name.clone();
-    let reply = cx.update(|cx| store::core(cx).save_identity(previous, identity));
+    let reply = cx.update(|cx| {
+      let core = store::core(cx);
+      if pin_typed {
+        core.pin_typed(identity.pin.clone());
+      }
+      core.save_identity(previous, identity)
+    });
     let result = reply.await;
     let done = apply(&target, id, cx, |editor| match result {
       Ok(result) => saved(editor, name, result),
@@ -411,7 +442,7 @@ pub(super) fn deleted(editor: &mut EditorState, result: Result<(), VaultError>) 
   }
 }
 
-/// "Forget sign-in": core drops the saved sign-in and has the next sign-in forget the SSO cookies.
+/// "Forget sign-in": the next sign-in begins without the session of the identity provider.
 pub(super) fn forget(store: &Entity<Store>, cx: &mut App) {
   let request = store.update(cx, |store, cx| {
     let editor = &mut store.ui.editor;
@@ -435,7 +466,6 @@ pub(super) fn forget(store: &Entity<Store>, cx: &mut App) {
       match result {
         Ok(Ok(())) => {
           if let Some(draft) = editor.draft.as_mut() {
-            draft.saved_sign_in = None;
             draft.sso_origins.clear();
           }
         }

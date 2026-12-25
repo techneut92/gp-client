@@ -1,46 +1,168 @@
-# Catalog keys whose nl or fy text is the English text on purpose, one per line, sorted, each followed
-# by its reason (design 1.12). The build warns about every other text identical to English, and fails
-# when a listed key differs from English in every locale: take it off this list then.
-app_name product name
-editor_details kept from the 1.6.1 translations, which 2.0 does not reword
-install_kind_apk distribution and package manager names
-install_kind_apt distribution and package manager names
-install_kind_dnf distribution and package manager names
-install_kind_pacman distribution and package manager names
-install_kind_zypper distribution and package manager names
-main_auth abbreviation, kept from the 1.6.1 translations
-main_auth_saml protocol names
-main_bknew_gui product name
-main_bknew_term_label command and shell names
-main_brand_client part of the product name
-main_brand_gp part of the product name
-main_cert_id technical identifier
-main_details_dns abbreviation (DNS)
-main_details_interface "interface" is the Dutch term for a network interface, as in main_interface (fy: Ynterface)
-main_details_mtu abbreviation (MTU)
-main_details_transport "transport" is also the Dutch and Frisian network term (transportlaag, transportlaach)
-main_details_transport_esp protocol names
-main_details_transport_tls protocol name
-main_details_tunnel "tunnel" is also the Dutch and Frisian word
-main_gateway "gateway" is the term the Dutch and Frisian texts use
-main_gateway_direct "Direct" is also the Dutch word (fy: Direkt)
-main_interface "Interface" is also the Dutch word (fy: Ynterface)
-main_term_label command and shell names
-main_update_sub_app "App" is also the Dutch and Frisian word
-main_update_sub_backend "backend" is the term the Dutch and Frisian texts use
-manager_auth_saml protocol names
-manager_dns_domains_placeholder example domain
-manager_hint_saml protocol names
-manager_keyfile_placeholder example path
-manager_pin abbreviation (PIN)
-manager_portal_placeholder example host name
-manager_sso_title "single sign-on" is the term the Dutch and Frisian texts use
-settings_app_section product name
-settings_footer_copyright copyright line with a name
-settings_gateway_mode "gateway" is the GlobalProtect term every Dutch and Frisian text uses; neither language has its own word
-settings_lbl_mtu network term (MTU)
-settings_lbl_proxy "proxy" is also the Dutch and Frisian word
-settings_lbl_user_agent HTTP header name
-settings_running_flatpak product name
-settings_updates "Updates" is also the Dutch word (fy: Fernijings)
-tray_status "status" is also the Dutch and Frisian word (1.6.1 fy: ferbiningsstatus)
+# Catalog keys whose text is the English text on purpose, one per line, sorted (design 1.12): the key, the
+# languages that keep it, and why. "all" is every language but English. The build warns about every other
+# text identical to English, and fails when a language has another text by now: take it off the line then.
+app_name all product name
+common_cancel sco Scots has no other plain word for this button
+common_close sco 'close' is also the Scots verb; 'steek' and 'sneck' are regional
+editor_details de,fy,nl,sco the word is the same there
+editor_new_title sco both words are the same in Scots
+gw_auto sco same word in Scots
+install_kind_apk all distribution and package manager names
+install_kind_apt all distribution and package manager names
+install_kind_dnf all distribution and package manager names
+install_kind_pacman all distribution and package manager names
+install_kind_rpm_ostree sco distribution and package manager terms
+install_kind_zypper all distribution and package manager names
+install_step_install_it sco same words in Scots
+install_step_install_package sco same words in Scots
+main_add_identity sco 'add' is everyday Scots
+main_add_identity_first sco same words in Scots
+main_auth fy,nl,sco abbreviation
+main_auth_cert_file sco technical term, same in Scots
+main_auth_saml all protocol names
+main_auth_smart_card pt Windows in Portuguese says "smart card" too
+main_auto_unlock_label sco same words in Scots
+main_backend_get_installer sco same words in Scots
+main_bknew_backend sco technical term
+main_bknew_gui all product name
+main_bknew_term_label all command and shell names
+main_bknew_title sco 'update' and the product name
+main_bknew_update sco 'update' and the product name
+main_brand_client all part of the product name
+main_brand_gp all part of the product name
+main_cert_id cy,da,es,fi,fy,ga,gd,nl,nn,pt,sco,sv technical identifier
+main_certificate sco technical term, same in Scots
+main_connect sco same verb in Scots (connectit, connectin)
+main_copy sco same word in Scots
+main_details sco same word in Scots
+main_details_back sco same word in Scots
+main_details_dns all abbreviation (DNS)
+main_details_gateway_ip sco technical term; 'address' is the same in Scots
+main_details_interface nl,pt,sco the term for a network interface is the same there
+main_details_mtu all abbreviation (MTU)
+main_details_received sco same word in Scots
+main_details_routes sco network term
+main_details_search sco DNS term
+main_details_sent sco same word in Scots
+main_details_traffic sco network term, same in Scots
+main_details_transport da,de,fy,nb,nl,nn,sco,sv the network term is the same there
+main_details_transport_esp all protocol names
+main_details_transport_tls all protocol name
+main_details_tunnel da,de,fy,nb,nl,nn,sco,sv the word is the same there
+main_disconnect sco same verb in Scots (disconnectit)
+main_gateway da,de,fy,nb,nl,nn,pt,sco,sv GlobalProtect term, used in all texts of these languages
+main_gateway_direct nl,sco the word is the same there
+main_gateway_via_portal nn both words are the same there
+main_identity sco same word in Scots
+main_install_backend sco technical terms
+main_interface nl,pt,sco the term for a network interface is the same there
+main_manage_identities sco same words in Scots
+main_manage_identities_title sco same words in Scots
+main_portal da,de,es,gd,nb,nn,pt,sco,sv the word is the same there
+main_reset_confirm sco same words in Scots
+main_reset_title sco 'reset' and the product name
+main_setup_confirm_label sco same words in Scots
+main_term_label all command and shell names
+main_try_again sco same words in Scots
+main_unlock sco same word in Scots
+main_update_backend sco technical terms
+main_update_btn sco technical term
+main_update_sub_app da,de,es,fy,nb,nl,nn,sco,sv the word is the same there
+main_update_sub_backend cy,da,es,fy,gd,nb,nl,nn,pt,sco,sv "backend" is the term of all texts of these languages
+main_vpnc_script sco technical term
+manager_auth_certfile sco technical term, same in Scots
+manager_auth_certfile_sub sco format names; 'or' is the same in Scots
+manager_auth_saml all protocol names
+manager_auth_smartcard pt Windows in Portuguese says "smart card" too
+manager_auth_smartcard_sub sco technical term
+manager_authentication sco technical term
+manager_browse sco usual word for this button, no plain Scots one
+manager_browse_cert_title sco technical term, same in Scots
+manager_browse_key_title sco technical term, same in Scots
+manager_certfile_label sco technical term, same in Scots
+manager_certfile_placeholder sco example path; 'or' is the same in Scots
+manager_certfile_placeholder_windows sco example path; 'or' is the same in Scots
+manager_clear sco same word in Scots
+manager_delete sco same word in Scots
+manager_detect sco same verb in Scots (detectin)
+manager_dns_add sco 'add' is everyday Scots
+manager_dns_domains sco network term
+manager_dns_domains_placeholder all example domain
+manager_hint_saml all protocol names
+manager_key_passphrase sco technical terms
+manager_keyfile_label sco technical term, same in Scots
+manager_keyfile_placeholder all example path
+manager_keyfile_placeholder_windows all example path
+manager_module sco technical term
+manager_name de,sco the word is the same there
+manager_new_identity sco both words are the same in Scots
+manager_pin cy,de,es,fy,ga,gd,nl,pt,sco abbreviation (PIN)
+manager_pin_placeholder de,sco the word is the same there
+manager_portal de,sco GlobalProtect terms
+manager_portal_placeholder all example host name
+manager_rescan_tooltip_windows sco same words in Scots
+manager_save_identity sco same words in Scots
+manager_sso_title da,fy,gd,nl,nn,sco the term is the same there
+manager_title sco same word in Scots
+menu_copy sco same word in Scots
+menu_cut sco same word in Scots
+menu_paste sco same word in Scots
+mfa_verify sco same words in Scots
+notify_error_title sco product name and 'error', same in Scots
+pin_card_generic pt Windows in Portuguese says "smart card" too
+pin_card_token sco technical term
+pin_unlock sco same words in Scots
+settings_app_section da,es,fy,nb,nl,nn,sco,sv product name
+settings_backend_section sco technical term
+settings_check_again sco same words in Scots
+settings_copy_diagnostics sco same words in Scots
+settings_eth_copied sco the past of 'copy' is the same in Scots
+settings_eth_copy sco same word in Scots
+settings_eth_title da,nb,nn,sco "send" is the same there; the rest is a currency and a network
+settings_flatpak_runtime sco technical term
+settings_footer_copyright all copyright line with a name
+settings_footer_project_page sco same words in Scots
+settings_gateway_ip sco technical term; 'address' is the same in Scots
+settings_gateway_ip_auto sco same word in Scots
+settings_gateway_ip_v4 sco 'prefer' is the same in Scots, protocol name
+settings_gateway_ip_v6 sco 'prefer' is the same in Scots, protocol name
+settings_gateway_mode da,de,fy,nb,nl,nn,pt,sco,sv GlobalProtect term, used in all texts of these languages
+settings_hip sco same words in Scots, protocol name
+settings_identities_add sco 'add' is everyday Scots
+settings_ignore_tls sco same words in Scots, protocol name
+settings_installed sco the past of 'install' takes -ed in Scots too
+settings_lbl_client_version sco technical term
+settings_lbl_force_dpd sco technical term
+settings_lbl_local_hostname sco technical term
+settings_lbl_mtu all network term (MTU)
+settings_lbl_os_version sco technical term
+settings_lbl_proxy da,de,es,fy,nb,nl,nn,pt,sco,sv the network term is the same there
+settings_lbl_reconnect sco same verb in Scots
+settings_lbl_user_agent all HTTP header name
+settings_lbl_version da,de,sco,sv the word is the same there
+settings_lbl_vpnc_script sco technical term
+settings_nav_auth sco technical term
+settings_nav_connection sco same word in Scots
+settings_nav_general es,sco the word is the same there
+settings_nav_identities sco same word in Scots
+settings_nav_support sco same word in Scots
+settings_no_xmlpost_desc sco protocol terms; 'skip' and 'step' are the same in Scots
+settings_ph_auto sco abbreviation of 'automatic'
+settings_ph_default sco technical term
+settings_rekey_default sco technical term
+settings_running_flatpak all product name
+settings_saved sco same word in Scots
+settings_sso_browser sco technical term
+settings_sso_method sco technical term
+settings_system_section cy,da,de,nb,nn,sco,sv the word is the same there
+settings_tray_icon sco technical term
+settings_tray_ring sco same words in Scots
+settings_tray_shield sco same word in Scots
+settings_updates de,nl,sco the word is the same there
+sso_browser_paste_label sco same words in Scots
+sso_handler_lxqt sco package name and technical terms; 'for' is the same in Scots
+sso_window_title sco 'sign in' is the same in Scots
+status_error es,sco the word is the same there
+tray_open sco 'open' and the product name
+tray_quit sco 'quit' is also Scots
+tray_status da,de,fy,nb,nl,nn,sco,sv the word is the same there

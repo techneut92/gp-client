@@ -5,11 +5,11 @@
 use gpui_kit::base::{Align, POPUP_PRIORITY, Placement, Positioner};
 use gpui_kit::{
   Anchor, App, Bounds, DispatchPhase, Div, IntoElement, KeyBinding, ParentElement, Pixels, Point, ScrollEvent, Styled,
-  Window, canvas, deferred, div, px,
+  Window, canvas, deferred, div,
 };
 
-use crate::theme::shadow;
-use crate::theme::tokens::{MENU_BG, WHITE_A05, hexa};
+use crate::theme::tokens::{DESIGN, Design, MENU_BG, WHITE_A05, hexa};
+use crate::theme::{px, shadow};
 
 gpui_kit::actions!(gp_menu, [Up, Down, First, Last, Confirm, Dismiss, Open]);
 
@@ -28,7 +28,13 @@ const SEARCH_CONTEXT: &str = "GpMenu > Input";
 pub const OFFSET: f32 = 6.0;
 /// Distance kept from the window edge when a menu flips or clamps.
 pub const WINDOW_MARGIN: f32 = 8.0;
-pub const MAX_HEIGHT: f32 = 260.0;
+/// On Linux the five ways to sign in fit without scrolling.
+pub const MAX_HEIGHT: f32 = match DESIGN {
+  Design::Linux => 276.0,
+  Design::Windows => 260.0,
+};
+/// Below this a menu rather covers its trigger than shrinks further.
+const MIN_HEIGHT: f32 = 130.0;
 pub const RADIUS: f32 = 12.0;
 pub const PADDING: f32 = 5.0;
 
@@ -87,6 +93,13 @@ pub fn surface() -> Div {
 
 /// The hover fill of a menu row; a keyboard highlight uses it too.
 pub const ROW_HOVER: gpui_kit::Rgba = WHITE_A05;
+
+/// The height that a menu [`below`] `trigger` can have in a window of `height` without covering it: that of
+/// the side with the most room.
+pub fn room(trigger: Bounds<Pixels>, height: Pixels) -> Pixels {
+  let most = trigger.top().max(height - trigger.bottom());
+  (most - px(OFFSET) - px(WINDOW_MARGIN)).max(px(MIN_HEIGHT))
+}
 
 /// `content` below `trigger`, left-aligned, flipped above it when it does not fit below and clamped
 /// into the window.

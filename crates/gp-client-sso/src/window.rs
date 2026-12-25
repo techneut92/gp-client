@@ -2,11 +2,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::rc::Rc;
-use std::time::Duration;
 
-use gp_protocol::{CertificateReason, FailureKind, SamlMethod, Secret};
+use gp_protocol::{FailureKind, SamlMethod, Secret};
 use gp_sso::ParseError;
-use gp_sso::contract::{MAX_RESULT_LEN, SameSite, SessionCookie, SsoData, SsoRequest, SsoResult, SsoStrings};
+use gp_sso::contract::{SameSite, SessionCookie, SsoData, SsoRequest, SsoResult, SsoStrings};
 use gtk::{gio, glib, pango};
 use gtk4 as gtk;
 use webkit6::prelude::*;
@@ -18,25 +17,29 @@ use webkit6::{
 
 use crate::end::{self, failed, note};
 use crate::proxy::Proxy;
-use crate::status::{self, Action, Machine, Stage, Status, TlsProblem};
+use crate::status::{
+  self, Action, COOKIES_BOUND, FIRST_LOAD_BOUND, Machine, RETRY_DELAY, REVEAL_CAP, SETTLE, Stage, add_session_cookies,
+};
 use crate::tls::{self, Bundles};
-use crate::{uri, user_agent};
+use crate::uri::{self, label};
+use crate::user_agent;
 
 const APP_ID: &str = "io.github.techneut92.GPClient";
 const WIDTH: i32 = 676;
 const HEIGHT: i32 = 704;
-const SETTLE: Duration = Duration::from_millis(1000);
-const REVEAL_CAP: Duration = Duration::from_secs(10);
-const RETRY_DELAY: Duration = Duration::from_secs(1);
-const FIRST_LOAD_BOUND: Duration = Duration::from_secs(30);
-/// How long a completed sign-in waits for its session cookies, which are only a convenience for the next one.
-const COOKIES_BOUND: Duration = Duration::from_secs(1);
 const PAGE_SCRIPT: &str = "document.documentElement.outerHTML";
 const SCRIPT_WORLD: &str = "gp-client-sso";
-const OKTA_SCHEME: &str = "com-okta-authenticator";
 
 /// Runs the sign-in window until it ends the process.
 pub fn run(request: SsoRequest) -> ! {
+  if let Err(err) = gtk::init() {
+    end::finish(failed(
+      FailureKind::SignInCrashed,
+      format!("GTK could not start: {err}"),
+      None,
+    ));
+  }
+  note!("{}", toolkits());
   let app = gtk::Application::builder()
     .application_id(APP_ID)
     .flags(gio::ApplicationFlags::NON_UNIQUE)
@@ -49,6 +52,19 @@ pub fn run(request: SsoRequest) -> ! {
   });
   app.run_with_args::<&str>(&[]);
   end::finish(end::internal("the sign-in window ended without a result"))
+}
+
+/// The GTK and WebKitGTK versions loaded at run time.
+pub fn toolkits() -> String {
+  format!(
+    "GTK {}.{}.{}, WebKitGTK {}.{}.{}",
+    gtk::major_version(),
+    gtk::minor_version(),
+    gtk::micro_version(),
+    webkit6::functions::major_version(),
+    webkit6::functions::minor_version(),
+    webkit6::functions::micro_version()
+  )
 }
 
 /// The read-only address: `host[:port]` in a label of its own, so a long path or query never hides the end of the host,
@@ -403,7 +419,7 @@ impl Flow {
       self.update(|machine| machine.auth_data(gp_sso::parse_callback(target), Stage::Complete, server));
       return true;
     }
-    if uri::has_scheme(target, OKTA_SCHEME) {
+    if uri::has_scheme(target, uri::OKTA_SCHEME) {
       note!("handing the sign-in to Okta FastPass");
       gtk::UriLauncher::new(target).launch(Some(&self.window), None::<&gio::Cancellable>, |launched| {
         if let Err(err) = launched {
@@ -738,23 +754,11 @@ impl Flow {
   fn render(&self) {
     let machine = self.machine.borrow();
     let status = machine.status();
-    let strings = &self.request.strings;
-    let (message, detail) = match status {
-      Status::Idle if self.request.ignore_tls_errors => (Some(&strings.status_cert_bypassed), None),
-      Status::Idle => (None, None),
-      Status::Starting | Status::Retrying => (Some(&strings.status_restarting), None),
-      Status::Loading => (Some(&strings.status_loading), None),
-      Status::Failed => (Some(&strings.status_failed), None),
-      Status::Rejected(_) => (Some(&strings.status_rejected), None),
-      Status::Tls(TlsProblem::Handshake) => (Some(&strings.status_tls_handshake), Some(&strings.tls_reason_handshake)),
-      Status::Tls(TlsProblem::Certificate(reason)) => {
-        (Some(&strings.status_tls_identity), Some(reason_text(strings, *reason)))
-      }
-    };
+    let (message, detail) = status::texts(status, &self.request.strings, self.request.ignore_tls_errors);
     let row = &self.row;
     row.root.set_visible(message.is_some());
-    row.message.set_text(message.map_or("", String::as_str));
-    row.detail.set_text(detail.map_or("", String::as_str));
+    row.message.set_text(message.unwrap_or_default());
+    row.detail.set_text(detail.unwrap_or_default());
     row.detail.set_visible(detail.is_some());
     row.spinner.set_visible(status.is_busy());
     row.spinner.set_spinning(status.is_busy());
@@ -959,40 +963,4 @@ fn soup_cookie(cookie: &SessionCookie) -> soup::Cookie {
     SameSite::None => soup::SameSitePolicy::None,
   });
   restored
-}
-
-/// Adds the cookies to a success, unless its line would then be longer than the GUI reads.
-fn add_session_cookies(result: &mut SsoResult, cookies: Vec<SessionCookie>) {
-  let SsoResult::Success { session_cookies, .. } = result else {
-    return;
-  };
-  *session_cookies = cookies;
-  let fits = serde_json::to_vec(result).is_ok_and(|line| line.len() < MAX_RESULT_LEN);
-  if let SsoResult::Success { session_cookies, .. } = result
-    && !fits
-  {
-    note!(
-      "{} session cookies are too long to keep for the next sign-in",
-      session_cookies.len()
-    );
-    session_cookies.clear();
-  }
-}
-
-const fn reason_text(strings: &SsoStrings, reason: CertificateReason) -> &String {
-  match reason {
-    CertificateReason::Expired => &strings.tls_reason_expired,
-    CertificateReason::NotYetValid => &strings.tls_reason_not_yet_valid,
-    CertificateReason::Untrusted => &strings.tls_reason_untrusted,
-    CertificateReason::HostnameMismatch => &strings.tls_reason_hostname,
-    CertificateReason::Invalid => &strings.tls_reason_invalid,
-  }
-}
-
-/// A URI for the log: its origin, or only its scheme.
-fn label(uri: &str) -> String {
-  uri::origin(uri).unwrap_or_else(|| match uri.split_once(':') {
-    Some((scheme, _)) => format!("a {scheme}: URI"),
-    None => "an empty URI".to_owned(),
-  })
 }

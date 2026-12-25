@@ -14,6 +14,7 @@ use gp_client_core::vault::VaultError;
 use gp_sso::contract::SsoStrings;
 use gp_sso::proxy::{ProxyError, ProxyKind};
 use gpui_kit::SharedString;
+use icu_normalizer::DecomposingNormalizerBorrowed;
 
 /// A key no code calls fails the build as dead code, unless `i18n/pending-keys.txt` lists it (1.12).
 mod generated {
@@ -21,6 +22,37 @@ mod generated {
 }
 
 pub(crate) use generated::*;
+
+/// The texts that Windows has in another form. Each function hides the generated one of the same name, so
+/// that no view can show the wrong text, and calls both keys on every system, so that neither is dead code.
+macro_rules! other_on_windows {
+  ($($key:ident => $windows:ident,)*) => {
+    $(
+      pub(crate) fn $key() -> &'static str {
+        if cfg!(windows) { generated::$windows() } else { generated::$key() }
+      }
+    )*
+  };
+}
+
+other_on_windows! {
+  err_sign_in_crashed => err_sign_in_crashed_windows,
+  main_auto_unlock_help => main_auto_unlock_help_windows,
+  main_auto_unlock_note => main_auto_unlock_note_windows,
+  main_auto_unlock_unavailable => main_auto_unlock_unavailable_windows,
+  main_backend_sub => main_backend_sub_windows,
+  main_backend_sub_update => main_backend_sub_update_windows,
+  main_bknew_no_update => main_bknew_no_update_windows,
+  main_bknew_sub => main_bknew_sub_windows,
+  main_reading_token => main_reading_token_windows,
+  manager_certfile_placeholder => manager_certfile_placeholder_windows,
+  manager_keyfile_placeholder => manager_keyfile_placeholder_windows,
+  manager_rescan_tooltip => manager_rescan_tooltip_windows,
+  settings_about_desc => settings_about_desc_windows,
+  settings_about_title => settings_nav_about,
+  settings_not_installed => settings_not_installed_windows,
+  settings_remember_unlock_desc => settings_remember_unlock_desc_windows,
+}
 
 #[cfg(test)]
 #[path = "../build.rs"]
@@ -84,14 +116,15 @@ fn index(locale: Locale) -> u8 {
     .expect("every locale is in ALL") as u8
 }
 
-/// The first system language whose primary subtag is a catalog locale, else the base locale.
-/// `fy` never falls back to `nl` (theme-i18n 9.10).
+/// The first system language whose primary subtag is a catalog locale, else the base locale: Portuguese
+/// for that of Brazil, and Bokmål for a Norwegian that does not say which. `fy` never falls back to `nl`
+/// (theme-i18n 9.10).
 fn first_supported(tags: impl IntoIterator<Item = String>) -> Locale {
   tags
     .into_iter()
     .find_map(|tag| {
       let primary = tag.split(['-', '_']).next()?.to_ascii_lowercase();
-      Locale::from_code(&primary)
+      Locale::from_code(if primary == "no" { "nb" } else { &primary })
     })
     .unwrap_or(Locale::BASE)
 }
@@ -129,21 +162,53 @@ pub(crate) struct LanguageOption {
 
 const fn names(locale: Locale) -> (&'static str, &'static str) {
   match locale {
+    Locale::Cy => ("Cymraeg", "Welsh"),
+    Locale::Da => ("Dansk", "Danish"),
+    Locale::De => ("Deutsch", "German"),
     Locale::En => ("English", "English"),
-    Locale::Nl => ("Nederlands", "Dutch"),
+    Locale::Es => ("Español", "Spanish"),
+    Locale::Fi => ("Suomi", "Finnish"),
     Locale::Fy => ("Frysk", "Frisian"),
+    Locale::Ga => ("Gaeilge", "Irish"),
+    Locale::Gd => ("Gàidhlig", "Scottish Gaelic"),
+    Locale::Nb => ("Norsk bokmål", "Norwegian Bokmål"),
+    Locale::Nl => ("Nederlands", "Dutch"),
+    Locale::Nn => ("Norsk nynorsk", "Norwegian Nynorsk"),
+    Locale::Pt => ("Português", "Portuguese"),
+    Locale::Sco => ("Scots", "Scots"),
+    Locale::Sv => ("Svenska", "Swedish"),
   }
 }
 
-/// The language list of every picker, in the order of 1.6.1's `localeOptions()`.
+/// `text` for a search or an order that looks at neither case nor accents.
+pub(crate) fn folded(text: &str) -> String {
+  DecomposingNormalizerBorrowed::new_nfd()
+    .normalize_iter(text.chars())
+    .filter(|c| !matches!(c, '\u{300}'..='\u{36f}'))
+    .flat_map(char::to_lowercase)
+    .collect()
+}
+
+/// `text` in capitals. Gaelic keeps an h-, n- or t- in front of a word small: "NA h-IUCHRACH".
+pub(crate) fn capitals(text: &str) -> String {
+  let word = |word: &str| match word.split_at_checked(2) {
+    Some((small @ ("h-" | "n-" | "t-"), rest)) if current() == Locale::Gd => small.to_owned() + &rest.to_uppercase(),
+    _ => word.to_uppercase(),
+  };
+  text.split(' ').map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// The language list of every picker: the system's, then each language in the order of its own name.
 pub(crate) fn language_options() -> Vec<LanguageOption> {
   let system = LanguageOption {
     choice: LocaleChoice::System,
     label: language_system().into(),
     sub: None,
   };
+  let mut locales = Locale::ALL;
+  locales.sort_by_cached_key(|locale| folded(names(*locale).0));
   std::iter::once(system)
-    .chain(Locale::ALL.into_iter().map(|locale| {
+    .chain(locales.into_iter().map(|locale| {
       let (label, sub) = names(locale);
       LanguageOption {
         choice: LocaleChoice::Fixed(locale.code().to_owned()),
@@ -166,7 +231,7 @@ pub(crate) fn duration(secs: u64) -> String {
   }
 }
 
-/// The header pill, the tray status and the tooltip (theme-i18n 8.2).
+/// The tray status and the tooltip (theme-i18n 8.2).
 pub(crate) fn status(conn: &ConnSnapshot) -> &'static str {
   match (conn.kind(), &conn.phase) {
     (1, Phase::Disconnecting { .. }) => status_disconnecting(),
@@ -178,13 +243,21 @@ pub(crate) fn status(conn: &ConnSnapshot) -> &'static str {
   }
 }
 
+/// The header pill, which has no room for a sentence.
+pub(crate) fn status_short(conn: &ConnSnapshot) -> &'static str {
+  match (conn.kind(), &conn.phase) {
+    (1, Phase::Disconnecting { .. }) => status_disconnecting_short(),
+    (4, _) => status_reconnecting_short(),
+    _ => status(conn),
+  }
+}
+
 /// The footer progress line (1.5, 1.18).
 pub(crate) fn progress(step: &Step) -> SharedString {
   match step {
     Step::ContactingService => progress_service().into(),
     Step::CheckingPortal => progress_portal().into(),
     Step::SigningIn => progress_sign_in().into(),
-    Step::UsingSavedSignIn => progress_saved_sign_in().into(),
     Step::GettingGateways => progress_gateways().into(),
     Step::SigningInToGateway => progress_gateway_sign_in().into(),
     Step::TryingGateway { name, index, total } => {
@@ -244,6 +317,8 @@ pub(crate) fn failed(f: &Failure) -> SharedString {
 pub(crate) fn proxy_refused(refusal: &ProxyRefusal) -> &'static str {
   match refusal {
     ProxyRefusal::Backend => err_proxy_backend(),
+    ProxyRefusal::SignInWindow => err_proxy_sign_in_window(),
+    ProxyRefusal::SignInWindowOnly => err_proxy_sign_in_window_only(),
     ProxyRefusal::Stored(_) => err_proxy_stored(),
   }
 }
@@ -273,10 +348,9 @@ pub(crate) fn failure(kind: &FailureKind) -> SharedString {
     FailureKind::TokenError => err_token_error().into(),
     FailureKind::Network => err_network().into(),
     FailureKind::PortalRejected => err_portal_rejected().into(),
-    FailureKind::GatewayRejected => err_gateway_rejected().into(),
+    FailureKind::GatewayRejected | FailureKind::SavedSignInRejected => err_gateway_rejected().into(),
     FailureKind::SamlRejected { .. } => err_saml_rejected().into(),
     FailureKind::MfaRejected => err_mfa_rejected().into(),
-    FailureKind::SavedSignInRejected => err_saved_sign_in_rejected().into(),
     FailureKind::NoGateways => err_no_gateways().into(),
     FailureKind::GatewayNotOffered { address } => err_gateway_not_offered(address).into(),
     FailureKind::AllGatewaysFailed { count } => err_all_gateways_failed(count).into(),
@@ -467,6 +541,7 @@ pub(crate) fn install_outcome_settings(outcome: &InstallOutcome, version: &str) 
 pub(crate) fn self_update_outcome(outcome: &SelfUpdateOutcome) -> String {
   match outcome {
     SelfUpdateOutcome::Installed => settings_updated().to_owned(),
+    SelfUpdateOutcome::Cancelled => settings_update_cancelled().to_owned(),
     SelfUpdateOutcome::OpenedReleasePage => settings_update_opened_release().to_owned(),
     SelfUpdateOutcome::ChecksumMismatch => settings_gui_update_failed(update_err_checksum()),
     SelfUpdateOutcome::Failed { detail } => settings_gui_update_failed(detail),
@@ -525,7 +600,6 @@ mod tests {
       GatewayRejected,
       SamlRejected { status: "403".into() },
       MfaRejected,
-      SavedSignInRejected,
       NoGateways,
       GatewayNotOffered {
         address: "gw.example.com".into(),
@@ -679,6 +753,60 @@ mod tests {
     });
   }
 
+  /// What the texts of each language call the installer. Only in its own language: "installer" is a verb in
+  /// Danish and Norwegian.
+  const fn installer(locale: Locale) -> &'static str {
+    match locale {
+      Locale::Cy => "aglen osod",
+      Locale::Da | Locale::Sv => "installationsprogram",
+      Locale::De => "Installationsprogramm",
+      Locale::En | Locale::Sco => "installer",
+      Locale::Es | Locale::Pt => "instalador",
+      Locale::Fi => "asennusohjelma",
+      Locale::Fy => "ynstallaasjeprogramma",
+      Locale::Ga => "suiteálaí",
+      Locale::Gd => "stàlaichear",
+      Locale::Nb | Locale::Nn => "installasjonsprogram",
+      Locale::Nl => "installatieprogramma",
+    }
+  }
+
+  #[test]
+  fn each_system_has_texts_that_name_its_own_parts() {
+    for locale in Locale::ALL {
+      with_locale(locale, || {
+        let texts = [
+          (main_auto_unlock_note(), "KWallet", "Windows"),
+          (settings_remember_unlock_desc(), "KWallet", "Windows"),
+          (
+            manager_certfile_placeholder(),
+            "/path/to/cert.pem",
+            r"C:\path\to\cert.pem",
+          ),
+          (manager_keyfile_placeholder(), "/path/to/key.pem", r"C:\path\to\key.pem"),
+        ];
+        for (text, linux, windows) in texts {
+          let (own, other) = if cfg!(windows) {
+            (windows, linux)
+          } else {
+            (linux, windows)
+          };
+          assert!(text.contains(own) && !text.contains(other), "{locale:?} {text}");
+        }
+        let with_an_installer = [
+          main_backend_sub(),
+          main_backend_sub_update(),
+          main_bknew_no_update(),
+          main_bknew_sub(),
+          settings_about_desc(),
+        ];
+        for text in with_an_installer {
+          assert_eq!(text.contains(installer(locale)), cfg!(windows), "{locale:?} {text}");
+        }
+      });
+    }
+  }
+
   fn a_failure(kind: FailureKind) -> Failure {
     Failure {
       kind,
@@ -722,6 +850,8 @@ mod tests {
       Notice::Ended(DisconnectReason::ExternalRequest),
       Notice::Ended(DisconnectReason::ControllerLost),
       Notice::ProxyRefused(ProxyRefusal::Backend),
+      Notice::ProxyRefused(ProxyRefusal::SignInWindow),
+      Notice::ProxyRefused(ProxyRefusal::SignInWindowOnly),
       Notice::ProxyRefused(ProxyRefusal::Stored(ProxyError::Address)),
       expiring("", true),
       expiring("Save your work", false),
@@ -805,6 +935,15 @@ mod tests {
           ),
           text(
             "GP Client error",
+            "The sign-in window cannot log in to a SOCKS5 proxy. Choose the system browser for this identity to connect."
+          ),
+          text(
+            "GP Client error",
+            "This portal needs the sign-in window, which cannot log in to a SOCKS5 proxy. Use an HTTP proxy, or a proxy \
+             without a login."
+          ),
+          text(
+            "GP Client error",
             "The proxy of this identity cannot be used. Correct it in the identity's connection settings."
           ),
           (
@@ -848,24 +987,10 @@ mod tests {
 
   #[test]
   fn an_unsupported_gateway_has_its_own_text_in_every_locale() {
-    let expected = [
-      (
-        Locale::En,
-        "The tunnel engine cannot serve this gateway: no common TLS version.",
-      ),
-      (
-        Locale::Nl,
-        "De tunnelengine kan deze gateway niet bedienen: no common TLS version.",
-      ),
-      (
-        Locale::Fy,
-        "De tunnelengine kin dizze gateway net betsjinje: no common TLS version.",
-      ),
-    ];
-    assert_eq!(expected.len(), Locale::ALL.len());
     let body = |reason| notice(&Notice::Ended(reason), 0).body;
-    for (locale, text) in expected {
+    for locale in Locale::ALL {
       with_locale(locale, || {
+        let text = SharedString::from(err_engine_unsupported("no common TLS version"));
         for kind in [FailureKind::TunnelFailed, FailureKind::AllGatewaysFailed { count: 2 }] {
           let failure = Failure {
             unsupported: Some("no common\nTLS version".into()),
@@ -879,44 +1004,32 @@ mod tests {
             text
           );
           for retries in [0, 3] {
-            assert_eq!(dropped_sub(retries, Some(&failure)).as_deref(), Some(text));
+            assert_eq!(dropped_sub(retries, Some(&failure)).as_deref(), Some(text.as_ref()));
             let failure = Some(failure.clone());
             assert_eq!(body(DisconnectReason::Dropped { retries, failure }), text);
           }
         }
       });
     }
+    with_locale(Locale::En, || {
+      assert_eq!(
+        err_engine_unsupported("no common TLS version"),
+        "The tunnel engine cannot serve this gateway: no common TLS version."
+      );
+    });
   }
 
   #[test]
   fn an_attempt_that_would_pass_the_proxy_has_its_own_text_in_every_locale() {
-    let expected = [
-      (
-        Locale::En,
-        "This backend does not support a proxy. Update the backend to connect.",
-        "The proxy of this identity cannot be used. Correct it in the identity's connection settings.",
-      ),
-      (
-        Locale::Nl,
-        "Deze backend ondersteunt geen proxy. Werk de backend bij om verbinding te maken.",
-        "De proxy van deze identiteit kan niet worden gebruikt. Pas hem aan in de verbindingsinstellingen van de \
-         identiteit.",
-      ),
-      (
-        Locale::Fy,
-        "Dizze backend stipet gjin proxy. Wurkje de backend by om ferbining te meitsjen.",
-        "De proxy fan dizze identiteit kin net br\u{fb}kt wurde. Pas him oan yn de ferbiningsynstellingen fan de \
-         identiteit.",
-      ),
-    ];
-    assert_eq!(expected.len(), Locale::ALL.len());
-    for (locale, backend, stored) in expected {
+    for locale in Locale::ALL {
       with_locale(locale, || {
         for (refusal, text) in [
-          (ProxyRefusal::Backend, backend),
-          (ProxyRefusal::Stored(ProxyError::LoginInAddress), stored),
+          (ProxyRefusal::Backend, err_proxy_backend()),
+          (ProxyRefusal::SignInWindow, err_proxy_sign_in_window()),
+          (ProxyRefusal::SignInWindowOnly, err_proxy_sign_in_window_only()),
+          (ProxyRefusal::Stored(ProxyError::LoginInAddress), err_proxy_stored()),
         ] {
-          assert_eq!(notice(&Notice::ProxyRefused(refusal), 0).body, text);
+          assert_eq!(notice(&Notice::ProxyRefused(refusal), 0).body, text, "{locale:?}");
         }
       });
     }
@@ -1001,12 +1114,16 @@ mod tests {
 
   #[test]
   fn system_locale_takes_the_first_supported_primary_subtag() {
-    let tags = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    assert_eq!(first_supported(tags(&["fy-NL", "nl-NL"])), Locale::Fy);
-    assert_eq!(first_supported(tags(&["de_DE", "nl_BE"])), Locale::Nl);
-    assert_eq!(first_supported(tags(&["FY"])), Locale::Fy);
-    assert_eq!(first_supported(tags(&["de-DE"])), Locale::En);
-    assert_eq!(first_supported(tags(&[])), Locale::BASE);
+    let first = |tags: &[&str]| first_supported(tags.iter().map(|tag| (*tag).to_owned()));
+    assert_eq!(first(&["fy-NL", "nl-NL"]), Locale::Fy);
+    assert_eq!(first(&["it_IT", "nl_BE"]), Locale::Nl);
+    assert_eq!(first(&["FY"]), Locale::Fy);
+    assert_eq!(first(&["pt_BR"]), Locale::Pt);
+    assert_eq!(first(&["no_NO"]), Locale::Nb);
+    assert_eq!(first(&["nn-NO", "no"]), Locale::Nn);
+    assert_eq!(first(&["sco"]), Locale::Sco);
+    assert_eq!(first(&["it-IT"]), Locale::En);
+    assert_eq!(first(&[]), Locale::BASE);
     assert_eq!(choice(Some("fy")), LocaleChoice::Fixed("fy".into()));
     assert_eq!(choice(Some("xx")), LocaleChoice::System);
     assert_eq!(choice(None), LocaleChoice::System);
@@ -1014,21 +1131,107 @@ mod tests {
   }
 
   #[test]
-  fn language_list_matches_1_6_1() {
-    with_locale(Locale::En, || {
-      let options = language_options();
-      let rows: Vec<(&str, Option<&str>)> = options.iter().map(|o| (o.label.as_ref(), o.sub)).collect();
-      assert_eq!(
-        rows,
-        [
-          ("System default", None),
-          ("English", Some("English")),
-          ("Nederlands", Some("Dutch")),
-          ("Frysk", Some("Frisian"))
-        ]
-      );
-      assert_eq!(options[3].choice, LocaleChoice::Fixed("fy".into()));
+  fn the_languages_stand_in_the_order_of_their_own_names() {
+    for locale in Locale::ALL {
+      with_locale(locale, || {
+        let options = language_options();
+        assert_eq!(options[0].choice, LocaleChoice::System);
+        assert_eq!(options[0].label, language_system());
+        assert_eq!(options.len(), Locale::ALL.len() + 1);
+        let rows: Vec<(&str, Option<&str>)> = options[1..].iter().map(|o| (o.label.as_ref(), o.sub)).collect();
+        assert_eq!(
+          rows,
+          [
+            ("Cymraeg", Some("Welsh")),
+            ("Dansk", Some("Danish")),
+            ("Deutsch", Some("German")),
+            ("English", Some("English")),
+            ("Español", Some("Spanish")),
+            ("Frysk", Some("Frisian")),
+            ("Gaeilge", Some("Irish")),
+            ("Gàidhlig", Some("Scottish Gaelic")),
+            ("Nederlands", Some("Dutch")),
+            ("Norsk bokmål", Some("Norwegian Bokmål")),
+            ("Norsk nynorsk", Some("Norwegian Nynorsk")),
+            ("Português", Some("Portuguese")),
+            ("Scots", Some("Scots")),
+            ("Suomi", Some("Finnish")),
+            ("Svenska", Some("Swedish")),
+          ]
+        );
+        assert_eq!(options[6].choice, LocaleChoice::Fixed("fy".into()));
+      });
+    }
+  }
+
+  #[test]
+  fn a_folded_text_has_neither_accents_nor_capitals() {
+    assert_eq!(folded("Português"), "portugues");
+    assert_eq!(folded("espan\u{303}ol"), "espanol");
+    assert_eq!(folded("Bokmål Ŵŷ"), "bokmal wy");
+    assert_eq!(folded("SØK ß"), "søk ß");
+  }
+
+  #[test]
+  fn gaelic_keeps_the_letter_in_front_of_a_word_small() {
+    let text = "Faidhle na h-iuchrach (an t-ainm)";
+    with_locale(Locale::Gd, || {
+      assert_eq!(capitals(text), "FAIDHLE NA h-IUCHRACH (AN t-AINM)")
     });
+    with_locale(Locale::En, || assert_eq!(capitals("USB t-shirt"), "USB T-SHIRT"));
+  }
+
+  /// The labels that a view shows in capitals too.
+  #[test]
+  fn the_fonts_have_every_letter_of_every_language() {
+    let fonts = crate::theme::fonts::tests::text_system();
+    for locale in Locale::ALL {
+      let file = format!(
+        "{}/../../i18n/messages/{}.json",
+        env!("CARGO_MANIFEST_DIR"),
+        locale.code()
+      );
+      let text = std::fs::read_to_string(&file).expect("the catalog is readable");
+      let catalog: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&text).expect("the catalog parses");
+      let texts = catalog
+        .values()
+        .filter_map(serde_json::Value::as_str)
+        .collect::<String>();
+      let letters: std::collections::BTreeSet<char> = texts.chars().chain(texts.to_uppercase().chars()).collect();
+      for letter in letters.into_iter().chain("ŴŵŶŷ".chars()).filter(|c| !c.is_control()) {
+        for family in [crate::theme::fonts::UI_FAMILY, crate::theme::fonts::MONO_FAMILY] {
+          assert!(
+            crate::theme::fonts::tests::covers(&*fonts, family, letter),
+            "{locale:?}: {family} lacks {letter:?}"
+          );
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn the_header_has_its_own_words_for_disconnecting_and_reconnecting() {
+    let [disconnecting, reconnecting] = [
+      Phase::Disconnecting { cancelling: false },
+      Phase::Reconnecting {
+        retry: 1,
+        gives_up_at: 0,
+      },
+    ]
+    .map(|phase| ConnSnapshot {
+      phase,
+      ..ConnSnapshot::default()
+    });
+    for locale in Locale::ALL {
+      with_locale(locale, || {
+        assert_eq!(status_short(&disconnecting), status_disconnecting_short());
+        assert_eq!(status_short(&reconnecting), status_reconnecting_short());
+        assert_eq!(status(&disconnecting), status_disconnecting());
+        assert_eq!(status(&reconnecting), status_reconnecting());
+        assert_eq!(status_short(&ConnSnapshot::default()), status_disconnected());
+      });
+    }
   }
 
   #[test]

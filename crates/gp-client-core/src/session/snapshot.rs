@@ -73,7 +73,6 @@ pub enum Step {
   ContactingService,
   CheckingPortal,
   SigningIn,
-  UsingSavedSignIn,
   GettingGateways,
   SigningInToGateway,
   TryingGateway { name: String, index: u32, total: u32 },
@@ -86,7 +85,10 @@ pub enum Challenge {
     card: String,
     module: String,
     certs: Vec<CertInfo>,
+    /// Nothing is chosen without one. One that is not in the list stands for the first of the list.
     preselect: Option<String>,
+    /// The certificate of the identity is not in the list, and that is why this is asked. Only on Windows.
+    missing: bool,
   },
   Mfa {
     prompt_id: u64,
@@ -106,6 +108,18 @@ pub enum Challenge {
     paste_error: bool,
     handler: HandlerStatus,
   },
+  /// The tunnel can remove or stop these. Only on Windows.
+  OtherAdapters {
+    adapters: Vec<OtherAdapter>,
+  },
+}
+
+/// A network adapter of another program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherAdapter {
+  /// Its device instance ID.
+  pub id: String,
+  pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,8 +149,13 @@ pub enum GatewaySignInPrompt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandlerStatus {
   Registered,
-  Override { file: PathBuf, line: u32 },
+  Override {
+    file: PathBuf,
+    line: u32,
+  },
   LxqtToolMissing,
+  /// Another program has the links, and keeps them: only on Windows.
+  OtherProgram,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

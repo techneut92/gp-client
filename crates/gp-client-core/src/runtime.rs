@@ -4,31 +4,64 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use anyhow::Context as _;
 use gp_sso::contract::SessionCookie;
 use tokio::sync::{broadcast, mpsc, watch};
 use zeroize::Zeroizing;
 
+use crate::card_pins::{CardPins, Given};
+#[cfg(windows)]
+use crate::cards::Cards;
 use crate::config::legacy::LegacyConnection;
 use crate::config::{Config, ConfigError, ConfigStore, LocaleChoice, SettingsForm};
 use crate::handle::{Command, CoreHandle, StoreCommand};
 use crate::identity::Identity;
 use crate::import::{self, ImportError};
 use crate::keyring::{PinStore, SecretService};
-use crate::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent, ImportState, VaultStatus};
+#[cfg(unix)]
+use crate::pkcs11;
+use crate::pkcs11::CertInfo;
+use crate::protocol::Secret;
+use crate::session::snapshot::{AppSnapshot, ConnSnapshot, CoreEvent, ImportState, OtherAdapter, VaultStatus};
 use crate::session::{self, SessionCommand};
+#[cfg(windows)]
+use crate::sso::handler::Links;
 use crate::system::{self, SystemCommand};
+#[cfg(unix)]
+use crate::tiling;
 use crate::vault::{Vault, VaultError};
-use crate::{autostart, paths, pkcs11, tiling};
+use crate::{autostart, paths};
 
-/// The D-Bus bus the backend is reached on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The D-Bus bus the backend is reached on, or its named pipe on Windows.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Bus {
+  /// The installed service.
   System,
   /// Tests against the mock service.
   Session,
+  #[cfg(windows)]
+  Pipe {
+    /// Without the `\\.\pipe\` before it.
+    name: String,
+    trust: Trust,
+  },
+}
+
+/// Who may serve the pipe. Anything else gets nothing, not even the first message.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trust {
+  /// The process that Windows runs as the installed service.
+  Service,
+  /// Whatever an administrator runs, for a service in a console, which Windows does not know as one. No release
+  /// build has this.
+  #[cfg(debug_assertions)]
+  Administrators,
+  /// What the user who runs this process serves, such as the mock service.
+  #[cfg(any(test, feature = "test-support"))]
+  SameUser,
 }
 
 #[derive(Debug, Clone)]
@@ -53,8 +86,12 @@ impl Core {
   /// Loads the config and the vault state, starts core's runtime and tasks, and returns the handle.
   /// Call it before the toolkit starts; the first snapshot is complete when this returns.
   pub fn start(options: CoreOptions) -> anyhow::Result<CoreHandle> {
+    Self::start_in(options, Env::here()?)
+  }
+
+  pub(crate) fn start_in(options: CoreOptions, env: Env) -> anyhow::Result<CoreHandle> {
     let runtime = runtime()?;
-    let started = build(options, Env::here()?, runtime.handle());
+    let started = build(options, env, runtime.handle());
     runtime.spawn(session::handle(Arc::clone(&started.state), started.session));
     runtime.spawn(system::handle(started.state, started.system, started.handle.clone()));
     Ok(started.handle)
@@ -76,12 +113,27 @@ fn runtime() -> anyhow::Result<&'static tokio::runtime::Runtime> {
   Ok(RUNTIME.get_or_init(|| runtime))
 }
 
+pub(crate) type LookForAdapters = Arc<dyn Fn() -> Vec<OtherAdapter> + Send + Sync>;
+
 /// Where core reads and writes outside its own runtime state.
 pub(crate) struct Env {
   pub config_file: PathBuf,
   pub vault_file: PathBuf,
   /// The host's `~/.config`, for the autostart entry and the tiling rules.
   pub host_config_dir: Option<PathBuf>,
+  /// The key of the user whose values Windows runs at sign-in; `None` in tests, which leave it alone.
+  #[cfg(windows)]
+  pub run_key: Option<String>,
+  /// The links that a sign-in in the browser ends with; `None` in tests without links of their own.
+  #[cfg(windows)]
+  pub links: Option<Links>,
+  #[cfg(windows)]
+  pub cards: Cards,
+  /// The network adapters of others that a tunnel can remove or stop now; `None` where it leaves them alone. Blocks.
+  pub other_adapters: Option<LookForAdapters>,
+  /// The folder for the installer of an update, which each update empties.
+  #[cfg(windows)]
+  pub updates_dir: PathBuf,
   /// `XDG_CURRENT_DESKTOP`, for the tiling rules.
   pub current_desktop: String,
   pub import: Option<import::Locations>,
@@ -95,6 +147,18 @@ impl Env {
       config_file: paths::config_file().context("no config directory")?,
       vault_file: paths::vault_file().context("no config directory")?,
       host_config_dir: paths::host_config_dir(),
+      #[cfg(windows)]
+      run_key: Some(autostart::RUN_KEY.to_owned()),
+      #[cfg(windows)]
+      links: Some(Links::of_a_sign_in()),
+      #[cfg(windows)]
+      cards: Cards::of_the_user(),
+      #[cfg(unix)]
+      other_adapters: None,
+      #[cfg(windows)]
+      other_adapters: Some(Arc::new(crate::adapters::at_risk)),
+      #[cfg(windows)]
+      updates_dir: paths::updates_dir().context("no folder for local data")?,
       current_desktop: std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
       import: import::Locations::here(),
       flatpak: paths::is_flatpak(),
@@ -102,6 +166,14 @@ impl Env {
     })
   }
 }
+
+/// The identity provider's session cookies for one identity. A sign-in holds on to those that were there at its start,
+/// so what it brings stays with an identity that got another name, and goes nowhere when the identity was deleted or
+/// has another sign-in by then.
+pub(crate) type SessionCookies = Arc<Mutex<Vec<SessionCookie>>>;
+
+/// The name that the identity of an attempt has now, for what the attempt writes back to it.
+pub(crate) type CurrentName = Arc<Mutex<String>>;
 
 pub(crate) struct CoreState {
   #[allow(dead_code, reason = "read by the session actor")]
@@ -116,12 +188,15 @@ pub(crate) struct CoreState {
   config: Mutex<ConfigStore>,
   /// The backend's `VpncScripts()` list, once known; `None` flags no script.
   allowed_vpnc_scripts: Mutex<Option<Vec<String>>>,
-  /// The identity provider's session cookies per identity, kept while the app runs and never written to disk: the
-  /// sign-in helper ends after each sign-in, and its cookie file only keeps cookies with an expiry date.
-  session_cookies: Mutex<HashMap<String, Vec<SessionCookie>>>,
+  /// Per identity, kept while the app runs and never written to disk: the sign-in helper ends after each sign-in, and
+  /// its cookie file only keeps cookies with an expiry date.
+  session_cookies: Mutex<HashMap<String, SessionCookies>>,
+  /// Those that an attempt still holds; a rename changes them.
+  current_names: Mutex<Vec<Weak<Mutex<String>>>>,
+  card_pins: Mutex<CardPins>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -163,16 +238,65 @@ impl CoreState {
       .expect("blocking operation panicked")
   }
 
-  pub(crate) fn session_cookies(&self, identity: &str) -> Vec<SessionCookie> {
-    lock(&self.session_cookies).get(identity).cloned().unwrap_or_default()
+  /// The smart-card certificates to choose from. Linux reads them from the card through `module`, Windows has them
+  /// in its store and is asked whether their card is there. Blocks.
+  pub(crate) fn certificates(&self, module: &str) -> Vec<CertInfo> {
+    #[cfg(unix)]
+    let (found, source) = (pkcs11::enumerate(module), "pkcs11-tool not run");
+    #[cfg(windows)]
+    let (found, source) = {
+      let _ = module;
+      (self.env.cards.list(), "the certificates of Windows not read")
+    };
+    found
+      .inspect_err(|e| tracing::warn!("{source}: {e}"))
+      .unwrap_or_default()
   }
 
-  pub(crate) fn keep_session_cookies(&self, identity: &str, cookies: Vec<SessionCookie>) {
-    lock(&self.session_cookies).insert(identity.to_owned(), cookies);
+  pub(crate) fn card_pins(&self) -> MutexGuard<'_, CardPins> {
+    lock(&self.card_pins)
   }
 
-  pub(crate) fn drop_session_cookies(&self, identity: &str) {
-    lock(&self.session_cookies).remove(identity);
+  /// What `read` says of the PINs once no card looks at `pin` any more: until then nobody knows whether it is refused.
+  pub(crate) async fn after_look<T>(&self, pin: &Secret, read: impl FnOnce(&mut CardPins) -> T) -> T {
+    loop {
+      let over = {
+        let mut pins = self.card_pins();
+        match pins.looking(pin) {
+          Some(over) => over,
+          None => return read(&mut pins),
+        }
+      };
+      over.cancelled().await;
+    }
+  }
+
+  /// The card refused a PIN: it is remembered no longer, so that the next connect asks for one.
+  pub(crate) async fn forget_card_pin(self: &Arc<Self>, (certificate, refused): Given) {
+    let forgotten = self
+      .vault_op(move |vault, _| vault.forget_pin(&certificate, &refused))
+      .await;
+    if let Err(e) = forgotten {
+      tracing::warn!("a refused PIN stays in the vault: {e:?}");
+    }
+  }
+
+  pub(crate) fn session_cookies(&self, identity: &str) -> SessionCookies {
+    let mut all = lock(&self.session_cookies);
+    Arc::clone(all.entry(identity.to_owned()).or_default())
+  }
+
+  fn rename_session_cookies(&self, before: &str, after: String) {
+    let mut all = lock(&self.session_cookies);
+    if let Some(cookies) = all.remove(before) {
+      all.insert(after, cookies);
+    }
+  }
+
+  fn drop_session_cookies(&self, identity: &str) {
+    if let Some(cookies) = lock(&self.session_cookies).remove(identity) {
+      lock(&cookies).clear();
+    }
   }
 
   pub(crate) fn config(&self) -> Config {
@@ -211,8 +335,15 @@ impl CoreState {
   }
 
   fn update_selection(&self, change: impl FnOnce(&mut Option<String>)) {
-    if let Err(e) = self.with_config(|store| store.update_selection(change)) {
+    if let Err(e) = self.with_config(|store| store.remember(|c| change(&mut c.selected_identity))) {
       tracing::warn!("selection not saved: {e:?}");
+    }
+  }
+
+  /// Lets a tunnel hit these network adapters of others from now on. Blocking.
+  pub(crate) fn allow_adapters(&self, ids: Vec<String>) {
+    if let Err(e) = self.with_config(|store| store.remember(|c| c.allowed_adapters.extend(ids))) {
+      tracing::warn!("the allowed network adapters not saved: {e:?}");
     }
   }
 
@@ -245,6 +376,27 @@ impl CoreState {
 
   pub(crate) async fn identity(&self, name: &str) -> Result<Identity, VaultError> {
     self.vault.lock().await.identity(name)
+  }
+
+  /// The identity of an attempt, and its name from now on.
+  pub(crate) async fn identity_to_connect(&self, name: &str) -> Result<(Identity, CurrentName), VaultError> {
+    // Held to the end: a rename takes the vault too, so the name misses none.
+    let vault = self.vault.lock().await;
+    let identity = vault.identity(name)?;
+    let current = CurrentName::new(Mutex::new(name.to_owned()));
+    let mut names = lock(&self.current_names);
+    names.retain(|name| name.strong_count() > 0);
+    names.push(Arc::downgrade(&current));
+    Ok((identity, current))
+  }
+
+  fn rename_current(&self, before: &str, after: &str) {
+    for name in lock(&self.current_names).iter().filter_map(Weak::upgrade) {
+      let mut name = lock(&name);
+      if *name == before {
+        after.clone_into(&mut name);
+      }
+    }
   }
 }
 
@@ -287,13 +439,15 @@ pub(crate) fn build(options: CoreOptions, env: Env, runtime: &tokio::runtime::Ha
     config: Mutex::new(config),
     allowed_vpnc_scripts: Mutex::new(None),
     session_cookies: Mutex::default(),
+    current_names: Mutex::default(),
+    card_pins: Mutex::default(),
   });
 
   let (commands, commands_rx) = mpsc::unbounded_channel();
   let (store_tx, store_rx) = mpsc::unbounded_channel();
   let (session_tx, session_rx) = mpsc::unbounded_channel();
   let (system_tx, system_rx) = mpsc::unbounded_channel();
-  runtime.spawn(route(commands_rx, store_tx, session_tx, system_tx));
+  runtime.spawn(route(Arc::clone(&state), commands_rx, store_tx, session_tx, system_tx));
   runtime.spawn(store(Arc::clone(&state), store_rx));
   let desktop = Arc::clone(&state);
   runtime.spawn_blocking(move || {
@@ -310,6 +464,7 @@ pub(crate) fn build(options: CoreOptions, env: Env, runtime: &tokio::runtime::Ha
 }
 
 async fn route(
+  state: Arc<CoreState>,
   mut commands: mpsc::UnboundedReceiver<Command>,
   store: mpsc::UnboundedSender<StoreCommand>,
   session: mpsc::UnboundedSender<SessionCommand>,
@@ -320,6 +475,11 @@ async fn route(
       Command::Store(c) => store.send(c).is_ok(),
       Command::Session(c) => session.send(c).is_ok(),
       Command::System(c) => system.send(c).is_ok(),
+      // Here, so that it is known before the command that follows it.
+      Command::PinTyped(pin) => {
+        state.card_pins().typed(&pin);
+        true
+      }
     };
     if !delivered {
       tracing::error!("a core task has stopped; command dropped");
@@ -355,17 +515,33 @@ fn probe_keyring(state: &CoreState) {
     .send_if_modified(|s| std::mem::replace(&mut s.keyring_available, available) != available);
 }
 
+/// Writes or removes what starts the app at sign-in.
+fn apply_autostart(env: &Env, enabled: bool, minimized: bool) -> std::io::Result<()> {
+  #[cfg(unix)]
+  return match &env.host_config_dir {
+    Some(dir) => autostart::apply(dir, enabled, minimized, env.flatpak),
+    None => Err(std::io::Error::other("no home directory")),
+  };
+  #[cfg(windows)]
+  return match &env.run_key {
+    Some(key) => autostart::apply(key, enabled, minimized),
+    None => Ok(()),
+  };
+}
+
 /// The autostart entry follows the settings, except while the config is unreadable; the tiling rules
 /// go in at every start.
 fn sync_desktop_files(state: &CoreState) {
+  #[cfg(unix)]
   let Some(dir) = &state.env.host_config_dir else { return };
   let store = lock(&state.config);
   if let Some((enabled, minimized)) = autostart_settings(&store)
-    && let Err(e) = autostart::apply(dir, enabled, minimized, state.env.flatpak)
+    && let Err(e) = apply_autostart(&state.env, enabled, minimized)
   {
     tracing::warn!("autostart entry not updated: {e}");
   }
   drop(store);
+  #[cfg(unix)]
   tiling::ensure(dir, &state.env.current_desktop);
 }
 
@@ -411,7 +587,9 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
         let result = state
           .vault_op(|vault, state| {
             vault.reset()?;
-            lock(&state.session_cookies).clear();
+            for (_, cookies) in lock(&state.session_cookies).drain() {
+              lock(&cookies).clear();
+            }
             state.env.pins.clear();
             state.update_selection(|selected| *selected = None);
             probe_keyring(state);
@@ -425,14 +603,30 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
       }
       StoreCommand::SaveIdentity {
         previous_name,
-        identity,
+        mut identity,
         reply,
       } => {
         let result = state
           .vault_op(move |vault, state| {
+            // The form can still have one that its card refused since it was opened.
+            let given = identity
+              .cert_uri()
+              .map(|certificate| (certificate, identity.pin.clone()));
+            if let Some(given) = given.filter(|given| state.card_pins().refused_by_its_card(given)) {
+              identity.forget_pin(&given.1);
+            }
             let name = identity.name.clone();
+            let before = previous_name.as_deref().unwrap_or(&name);
+            let same = vault
+              .identity(before)
+              .is_ok_and(|before| before.signs_in_like(&identity));
             vault.save_identity(previous_name.as_deref(), *identity)?;
-            state.drop_session_cookies(previous_name.as_deref().unwrap_or(&name));
+            state.rename_current(before, &name);
+            if same {
+              state.rename_session_cookies(before, name.clone());
+            } else {
+              state.drop_session_cookies(before);
+            }
             if let Some(previous) = previous_name {
               follow_selection(state, &previous, Some(name));
             }
@@ -459,7 +653,6 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
             state.drop_session_cookies(&name);
             vault
               .modify(&name, |identity| {
-                identity.saved_sign_in = None;
                 if !identity.sso_origins.is_empty() {
                   identity.sso_forget_pending = true;
                 }
@@ -476,11 +669,10 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
           .await;
       }
       StoreCommand::ScanCerts { module, reply } => {
+        let state = Arc::clone(&state);
         tokio::spawn(async move {
-          let certs = tokio::task::spawn_blocking(move || pkcs11::enumerate(&module))
+          let certs = tokio::task::spawn_blocking(move || state.certificates(&module))
             .await
-            .ok()
-            .and_then(|r| r.inspect_err(|e| tracing::warn!("pkcs11-tool not run: {e}")).ok())
             .unwrap_or_default();
           let _ = reply.send(certs);
         });
@@ -576,15 +768,7 @@ fn save_settings(state: &CoreState, form: &SettingsForm) -> Result<(), ConfigErr
   let Some((enabled, minimized)) = after else {
     return Ok(());
   };
-  let dir = state
-    .env
-    .host_config_dir
-    .as_ref()
-    .ok_or_else(|| ConfigError::Autostart {
-      detail: "no home directory".into(),
-    })?;
-  autostart::apply(dir, enabled, minimized, state.env.flatpak)
-    .map_err(|e| ConfigError::Autostart { detail: e.to_string() })
+  apply_autostart(&state.env, enabled, minimized).map_err(|e| ConfigError::Autostart { detail: e.to_string() })
 }
 
 fn no_home() -> ImportError {
@@ -615,8 +799,6 @@ mod tests {
 
   use super::*;
   use crate::config::TrayIcon;
-  use crate::identity::StoredSignIn;
-  use crate::protocol::Secret;
   use crate::vault::format;
 
   /// Counts the reads of the stored PIN and the probes; the probe answers `available`. A read waits
@@ -688,6 +870,15 @@ mod tests {
       config_file: root.join("gp-client/config.json"),
       vault_file: root.join("gp-client/identities.enc"),
       host_config_dir: Some(root.join("host-config")),
+      #[cfg(windows)]
+      run_key: None,
+      #[cfg(windows)]
+      links: None,
+      #[cfg(windows)]
+      cards: Cards::Test(Default::default()),
+      other_adapters: None,
+      #[cfg(windows)]
+      updates_dir: root.join("updates"),
       current_desktop: "COSMIC".into(),
       import: Some(import::Locations {
         ours: root.join("gp-client"),
@@ -726,6 +917,7 @@ mod tests {
     root.join("host-config/autostart/gp-client.desktop")
   }
 
+  #[cfg(unix)]
   fn cosmic_rules(root: &Path) -> PathBuf {
     root.join("host-config/cosmic/com.system76.CosmicSettings.WindowRules/v1/tiling_exception_custom")
   }
@@ -738,7 +930,9 @@ mod tests {
     let mut app = core.app();
     settle(&mut app, |s| s.keyring_available).await;
     assert!(!app.borrow().vault.exists);
+    #[cfg(unix)]
     assert!(autostart_entry(root.path()).exists(), "run_at_startup defaults to on");
+    #[cfg(unix)]
     assert!(cosmic_rules(root.path()).exists());
     assert!(!root.path().join("host-config/pop-shell").exists());
 
@@ -805,17 +999,9 @@ mod tests {
     std::fs::write(dir.join("config.json"), config).unwrap();
     let mut vault = Vault::load(dir.join("identities.enc"));
     vault.create("0000").unwrap();
-    let identity = Identity {
-      remember_sign_in: true,
-      ..named("Work")
-    };
-    vault.save_identity(None, identity).unwrap();
+    vault.save_identity(None, named("Work")).unwrap();
     vault
       .modify("Work", |i| {
-        i.saved_sign_in = Some(StoredSignIn {
-          user_auth_cookie: Secret::new("cookie-ABCDEF"),
-          ..StoredSignIn::default()
-        });
         i.sso_origins = vec!["https://idp.example.com".into()];
         true
       })
@@ -845,7 +1031,6 @@ mod tests {
 
     core.forget_sign_in("Work").await.unwrap().unwrap();
     let work = core.identity("Work").await.unwrap().unwrap();
-    assert_eq!(work.saved_sign_in, None);
     assert!(work.sso_forget_pending);
     assert_eq!(work.sso_origins.len(), 1);
     assert_eq!(core.forget_sign_in("Gone").await.unwrap(), Err(VaultError::NotFound));
@@ -935,6 +1120,7 @@ mod tests {
   }
 
   /// The entry is a link outside the Flatpak's grants, which cannot be written.
+  #[cfg(unix)]
   #[tokio::test]
   async fn a_settings_save_writes_the_autostart_entry_only_when_its_settings_change() {
     let root = tempfile::tempdir().unwrap();
@@ -961,6 +1147,36 @@ mod tests {
     assert!(matches!(saved, Err(ConfigError::Autostart { .. })), "{saved:?}");
     assert!(app.borrow().config.start_minimized);
     assert_eq!(std::fs::read_link(&entry).unwrap(), outside);
+  }
+
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn what_starts_at_sign_in_follows_the_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let key = autostart::TestKey::new();
+    let env = Env {
+      run_key: Some(key.0.clone()),
+      ..env(root.path(), &MemoryPins::default())
+    };
+    let options = CoreOptions {
+      bus: Bus::Session,
+      helper: PathBuf::from("gp-client-sso.exe"),
+    };
+    let core = build(options, env, &tokio::runtime::Handle::current()).handle;
+    settle(&mut core.app(), |s| s.keyring_available).await;
+    let shown = key.value().expect("run_at_startup defaults to on");
+    let minimized = SettingsForm {
+      start_minimized: true,
+      ..default_settings()
+    };
+    core.save_settings(minimized).await.unwrap().unwrap();
+    assert_eq!(key.value(), Some(format!("{shown} --hidden")));
+    let off = SettingsForm {
+      run_at_startup: false,
+      ..default_settings()
+    };
+    core.save_settings(off).await.unwrap().unwrap();
+    assert_eq!(key.value(), None);
   }
 
   /// The probe never reads the PIN, and a remembered PIN that cannot be read (a locked keyring, a
@@ -1017,7 +1233,9 @@ mod tests {
     let mut app = core.app();
     let snapshot = settle(&mut app, |s| s.keyring_available).await;
     assert!(snapshot.vault.unlocking && !snapshot.vault.unlocked);
+    #[cfg(unix)]
     assert!(autostart_entry(root.path()).exists());
+    #[cfg(unix)]
     assert!(cosmic_rules(root.path()).exists());
 
     drop(prompt);

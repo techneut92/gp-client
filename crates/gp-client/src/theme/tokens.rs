@@ -1,4 +1,6 @@
-//! Design tokens of GP Client 1.6.1 (`ui/src/theme.css` at v1.6.1), from theme-i18n 5.
+//! Design tokens, from theme-i18n 5: those of GP Client 1.6.1 (`ui/src/theme.css` at v1.6.1), with lighter
+//! greys for the texts. The sizes are those of the full design, and the app draws them smaller
+//! (`super::size`).
 
 use std::sync::Arc;
 
@@ -19,6 +21,27 @@ pub const fn hexa(rgb: u32, a: f32) -> Rgba {
   }
 }
 
+/// How much smaller than the full design, that of 1.6.1, the app is (`super::size`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Design {
+  /// Halfway between the full design and that of Windows.
+  Linux,
+  /// Three quarters of the full design, with texts that shrink less.
+  Windows,
+}
+
+/// The design of the system that the app is made for; nothing else decides this. The feature
+/// `windows-design` is there to check on Linux what Windows draws.
+pub const DESIGN: Design = if cfg!(any(windows, feature = "windows-design")) {
+  Design::Windows
+} else {
+  Design::Linux
+};
+
+/// The greys of the texts. Those of 1.6.1 were darker and fall below the WCAG minimum in places; these meet
+/// it everywhere (`tests/contrast.rs`), as the texts are smaller now.
+pub const TEXT_GREYS: [Rgba; 6] = [MUTED, FAINT, HINT, TEXT_PILL, TEXT_SUBTLE, TEXT_HELP];
+
 // :root custom properties (theme.css:1-25).
 pub const BG: Rgba = hex(0x0d1019);
 pub const BG_GRAD_FROM: Rgba = hex(0x1b2236);
@@ -30,9 +53,9 @@ pub const LINE: Rgba = hexa(0xffffff, 0.07);
 pub const LINE2: Rgba = hexa(0xffffff, 0.05);
 pub const TEXT: Rgba = hex(0xeef1f8);
 pub const TEXT_SOFT: Rgba = hex(0xdfe3ee);
-pub const MUTED: Rgba = hex(0x7e8599);
-pub const FAINT: Rgba = hex(0x717892);
-pub const HINT: Rgba = hex(0x5d6378);
+pub const MUTED: Rgba = hex(0xa3aabd);
+pub const FAINT: Rgba = hex(0x969db3);
+pub const HINT: Rgba = hex(0x8b92a8);
 pub const ACCENT: Rgba = hex(0x54a8ff);
 pub const ACCENT_SOFT: Rgba = hex(0x6fb6ff);
 pub const ACCENT_GRAD_FROM: Rgba = hex(0x38bdf8);
@@ -48,10 +71,10 @@ pub const RADIUS_SM: f32 = 11.0;
 // Literal palette (theme-i18n 2.3).
 pub const WHITE: Rgba = hex(0xffffff);
 pub const TEXT_HEADING: Rgba = hex(0xf2f4fa);
-pub const TEXT_PILL: Rgba = hex(0x9aa1b6);
+pub const TEXT_PILL: Rgba = hex(0xb2b8ca);
 pub const TEXT_DIM: Rgba = hex(0xaeb4c6);
-pub const TEXT_SUBTLE: Rgba = hex(0x8a91a8);
-pub const TEXT_HELP: Rgba = hex(0x737a90);
+pub const TEXT_SUBTLE: Rgba = hex(0xa8afc2);
+pub const TEXT_HELP: Rgba = hex(0x9ba2b6);
 pub const SEPARATOR_DOT: Rgba = hex(0x4a5066);
 pub const STEP_LABEL: Rgba = hex(0xc2c8d8);
 pub const STEP_NUM: Rgba = hex(0x9fc6ff);
@@ -179,10 +202,21 @@ pub fn tabular_nums() -> FontFeatures {
   FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
-/// Window content boxes (1.8).
-pub const MAIN_SIZE: (f32, f32) = (460.0, 822.0);
-pub const EDITOR_SIZE: (f32, f32) = (690.0, 740.0);
-pub const SETTINGS_SIZE: (f32, f32) = (640.0, 720.0);
+/// Window content boxes (1.8), before the scale of the design, which makes whole pixels of them: Wayland
+/// does not round every half pixel the same way. The editor and the settings are larger than in 1.6.1, as
+/// their texts shrink less than the window, and most on Windows.
+pub const MAIN_SIZE: (f32, f32) = match DESIGN {
+  Design::Linux => (464.0, 824.0),
+  Design::Windows => (460.0, 824.0),
+};
+pub const EDITOR_SIZE: (f32, f32) = match DESIGN {
+  Design::Linux => (704.0, 768.0),
+  Design::Windows => (712.0, 800.0),
+};
+pub const SETTINGS_SIZE: (f32, f32) = match DESIGN {
+  Design::Linux => (656.0, 776.0),
+  Design::Windows => (664.0, 800.0),
+};
 
 /// Orb, header dot and tray state colour by `ConnSnapshot::kind()` (`index/App.svelte:29`).
 pub const fn state_color(kind: u8) -> Rgba {

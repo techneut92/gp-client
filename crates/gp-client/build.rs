@@ -354,11 +354,11 @@ fn check(project: &Project, catalogs: &[Catalog]) -> Result<(), String> {
   }
 }
 
-/// Per locale, the keys whose text is the English text and that `explained` does not list.
+/// Per locale, the keys whose text is the English text and that `explained` does not list for it.
 fn untranslated<'a>(
   project: &'a Project,
   catalogs: &'a [Catalog],
-  explained: &BTreeSet<String>,
+  explained: &[BTreeSet<String>],
 ) -> Vec<(&'a str, Vec<&'a str>)> {
   let base = &catalogs[project.base];
   project
@@ -367,10 +367,10 @@ fn untranslated<'a>(
     .zip(catalogs)
     .enumerate()
     .filter(|(i, _)| *i != project.base)
-    .map(|(_, (locale, catalog))| {
+    .map(|(i, (locale, catalog))| {
       let keys: Vec<&str> = catalog
         .iter()
-        .filter(|(k, m)| !explained.contains(k.as_str()) && base[k.as_str()].plain() == m.plain())
+        .filter(|(k, m)| !explained[i].contains(k.as_str()) && base[k.as_str()].plain() == m.plain())
         .map(|(k, _)| k.as_str())
         .collect();
       (locale.as_str(), keys)
@@ -379,7 +379,7 @@ fn untranslated<'a>(
     .collect()
 }
 
-fn warn(project: &Project, catalogs: &[Catalog], explained: &BTreeSet<String>) {
+fn warn(project: &Project, catalogs: &[Catalog], explained: &[BTreeSet<String>]) {
   for (locale, keys) in untranslated(project, catalogs, explained) {
     println!(
       "cargo:warning={locale}: {} values identical to English and not in {SAME_AS_ENGLISH}: {}",
@@ -420,7 +420,7 @@ fn pending_attribute(key: &str) -> String {
   )
 }
 
-/// The list of keys whose nl or fy text is the English text on purpose, each with its reason.
+/// The list of keys whose text is the English text on purpose, each with its languages and the reason.
 const SAME_AS_ENGLISH: &str = "same-as-english.txt";
 
 /// The lines of a key list next to the catalogs as the key and the rest of the line: one key per line,
@@ -467,29 +467,43 @@ fn pending(text: &str, base_name: &str, base: &Catalog) -> Result<BTreeSet<Strin
   )
 }
 
-/// The keys of the same-as-English list. Each needs its reason, and a key that differs from English in
-/// every locale fails, so the list never hides a text that has since been translated.
-fn same_as_english(text: &str, project: &Project, catalogs: &[Catalog]) -> Result<BTreeSet<String>, String> {
+/// Per locale, the keys of the same-as-English list. A line names the languages that keep the English text
+/// and why; one that has another text fails, so the list never hides a text that has since been translated.
+fn same_as_english(text: &str, project: &Project, catalogs: &[Catalog]) -> Result<Vec<BTreeSet<String>>, String> {
   let base = &catalogs[project.base];
-  let entries = listed(SAME_AS_ENGLISH, text, &project.locales[project.base], base)?;
+  let base_name = &project.locales[project.base];
+  let others = || project.locales.iter().filter(|locale| *locale != base_name);
+  let mut explained = vec![BTreeSet::new(); catalogs.len()];
   let mut errors = Vec::new();
-  for (key, reason) in &entries {
-    if reason.is_empty() {
-      errors.push(format!("{SAME_AS_ENGLISH}: `{key}` needs its reason"));
-    }
-    let english = base[*key].plain();
-    let same = catalogs
-      .iter()
-      .enumerate()
-      .any(|(i, catalog)| i != project.base && catalog[*key].plain() == english);
-    if !same {
-      errors.push(format!(
-        "{SAME_AS_ENGLISH}: `{key}` differs from English in every locale; take it off"
-      ));
+  for (key, rest) in listed(SAME_AS_ENGLISH, text, base_name, base)? {
+    let Some((named, _reason)) = rest.split_once(char::is_whitespace) else {
+      errors.push(format!("{SAME_AS_ENGLISH}: `{key}` needs its languages and a reason"));
+      continue;
+    };
+    let named: Vec<&str> = if named == "all" {
+      others().map(String::as_str).collect()
+    } else {
+      named.split(',').collect()
+    };
+    for locale in named {
+      if !others().any(|other| other == locale) {
+        errors.push(format!(
+          "{SAME_AS_ENGLISH}: `{key}` names `{locale}`, which is no language"
+        ));
+        continue;
+      }
+      let at = project.locales.iter().position(|l| l == locale).expect("a language");
+      if catalogs[at][key].plain() == base[key].plain() {
+        explained[at].insert(key.to_owned());
+      } else {
+        errors.push(format!(
+          "{SAME_AS_ENGLISH}: `{key}` is translated in `{locale}`; take that off"
+        ));
+      }
     }
   }
   if errors.is_empty() {
-    Ok(entries.into_iter().map(|(k, _)| k.to_owned()).collect())
+    Ok(explained)
   } else {
     Err(errors.join("\n"))
   }
@@ -627,8 +641,31 @@ fn generate(project: &Project, catalogs: &[Catalog], pending: &BTreeSet<String>)
   out
 }
 
+/// The icon and the version of the programs. The tests of the generator take this file in without the crate.
+#[cfg(all(windows, not(test)))]
+fn resources(manifest: &Path) {
+  let file = manifest.join("../../packaging/windows/gp-client.rc");
+  println!("cargo:rerun-if-changed={}", file.display());
+  println!(
+    "cargo:rerun-if-changed={}",
+    manifest.join("../../assets/icons/gp-client.ico").display()
+  );
+  let version = |name: &str| std::env::var(name).expect("cargo sets the version");
+  let macros = [
+    format!("APP_MAJOR={}", version("CARGO_PKG_VERSION_MAJOR")),
+    format!("APP_MINOR={}", version("CARGO_PKG_VERSION_MINOR")),
+    format!("APP_PATCH={}", version("CARGO_PKG_VERSION_PATCH")),
+    format!("APP_VERSION=\"{}\"", version("DEP_GP_CLIENT_VERSION")),
+  ];
+  embed_resource::compile(&file, embed_resource::ParamsMacros(macros))
+    .manifest_required()
+    .expect("the resources compile");
+}
+
 fn main() {
   let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
+  #[cfg(all(windows, not(test)))]
+  resources(&manifest);
   let i18n = manifest.join("../../i18n");
   let settings = i18n.join("project.inlang/settings.json");
   let pending_file = i18n.join(PENDING);
@@ -746,7 +783,7 @@ mod tests {
   fn the_project_settings_find_the_catalogs_where_inlang_does() {
     let i18n = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../i18n");
     let project = super::project(&i18n.join("project.inlang/settings.json")).unwrap();
-    assert_eq!(project.locales, ["en", "nl", "fy"]);
+    assert_eq!(project.locales[project.base], "en");
     let mut catalogs = Vec::new();
     for (locale, file) in project.locales.iter().zip(&project.files) {
       assert!(file.is_file(), "{} does not exist", file.display());
@@ -789,22 +826,30 @@ mod tests {
   fn the_same_as_english_list_explains_texts_left_in_english() {
     let en = entries("en", &json!({ "a": "GP", "b": "Back", "c": "Cut" })).unwrap();
     let nl = entries("nl", &json!({ "a": "GP", "b": "Back", "c": "Knippen" })).unwrap();
-    let (project, catalogs) = (project(), [en, nl]);
-    let explained = same_as_english("# why\na product name\n", &project, &catalogs).unwrap();
-    assert_eq!(explained, keys(&["a"]));
-    assert_eq!(untranslated(&project, &catalogs, &explained), [("nl", vec!["b"])]);
+    let sco = entries("sco", &json!({ "a": "GP", "b": "Back", "c": "Cut" })).unwrap();
+    let project = Project {
+      locales: vec!["en".into(), "nl".into(), "sco".into()],
+      ..project()
+    };
+    let catalogs = [en, nl, sco];
+    let list = |text: &str| same_as_english(text, &project, &catalogs);
+    let explained = list("# why\na all product name\nb sco same word\n").unwrap();
+    assert_eq!(explained, [keys(&[]), keys(&["a"]), keys(&["a", "b"])]);
     assert_eq!(
-      same_as_english("a\n", &project, &catalogs),
-      Err("same-as-english.txt: `a` needs its reason".into())
+      untranslated(&project, &catalogs, &explained),
+      [("nl", vec!["b"]), ("sco", vec!["c"])]
     );
-    assert_eq!(
-      same_as_english("c a reason\n", &project, &catalogs),
-      Err("same-as-english.txt: `c` differs from English in every locale; take it off".into())
-    );
-    assert_eq!(
-      same_as_english("b why\na why\n", &project, &catalogs),
-      Err("same-as-english.txt: `a` comes after `b`; keep the keys sorted".into())
-    );
+    for (text, error) in [
+      ("a\n", "`a` needs its languages and a reason"),
+      ("a all\n", "`a` needs its languages and a reason"),
+      ("a product name\n", "`a` names `product`, which is no language"),
+      ("a en,nl why\n", "`a` names `en`, which is no language"),
+      ("c nl,sco why\n", "`c` is translated in `nl`; take that off"),
+      ("c all why\n", "`c` is translated in `nl`; take that off"),
+      ("b sco why\na all why\n", "`a` comes after `b`; keep the keys sorted"),
+    ] {
+      assert_eq!(list(text), Err(format!("same-as-english.txt: {error}")), "{text:?}");
+    }
   }
 
   #[test]

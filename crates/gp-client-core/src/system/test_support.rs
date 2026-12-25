@@ -4,8 +4,8 @@
 //! and those of the crates above it use it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::mpsc;
@@ -17,13 +17,19 @@ use super::script::{PROLOGUE, SHELL};
 use super::updates::{APP, BACKEND, Lookup, stub};
 use super::{BackendGate, run};
 use crate::CoreHandle;
+#[cfg(windows)]
+use crate::cards::Cards;
 use crate::keyring::PinStore;
-use crate::runtime::{self, Bus, CoreOptions, CoreState, Env};
+use crate::runtime::{self, Bus, CoreOptions, CoreState, Env, LookForAdapters, lock};
 use crate::session::SessionCommand;
-use crate::session::snapshot::AppSnapshot;
+use crate::session::snapshot::{AppSnapshot, OtherAdapter};
+#[cfg(windows)]
+use crate::sso::handler::Links;
 
 pub use super::host::fake::{Answer, Call, FakeHost};
 pub use super::updates::stub::{Reply, Server, serve};
+#[cfg(windows)]
+pub use crate::cards::test_cards::TestCards;
 
 /// The start of the backend install, which runs through pkexec.
 pub const INSTALL: &[&str] = AS_ROOT;
@@ -63,6 +69,17 @@ pub fn fedora(exe: &str) -> FakeHost {
   );
   host.answer(INSTALL, Answer::ok(""));
   host
+}
+
+/// This app as the installer put it on Windows.
+#[cfg(windows)]
+pub fn windows() -> FakeHost {
+  let programs = PathBuf::from(std::env::var_os("ProgramFiles").expect("Windows names the folder"));
+  FakeHost {
+    exe: Some(programs.join(r"GP Client\gp-client.exe")),
+    os_name: Some("Windows 11 Pro".into()),
+    ..FakeHost::default()
+  }
 }
 
 /// An image-based Fedora host, where a backend install takes a reboot.
@@ -112,27 +129,110 @@ impl PinStore for NoPins {
   fn clear(&self) {}
 }
 
-/// A core as tests start it (design 1.6), with its files and the host's `~/.config` under `root`; the
-/// sign-in helper prints versions. Within a tokio runtime.
-pub(crate) fn build(root: &Path) -> runtime::Started {
-  let helper = root.join("gp-client-sso");
-  write_helper(&helper);
-  let env = Env {
+/// The files of core and the host's `~/.config` under `root`.
+fn env(root: &Path) -> Env {
+  Env {
     config_file: root.join("gp-client/config.json"),
     vault_file: root.join("gp-client/identities.enc"),
     host_config_dir: Some(root.join("host-config")),
+    #[cfg(windows)]
+    run_key: None,
+    #[cfg(windows)]
+    links: None,
+    #[cfg(windows)]
+    cards: Cards::Test(TestCards::default()),
+    other_adapters: None,
+    #[cfg(windows)]
+    updates_dir: root.join("updates"),
     current_desktop: "COSMIC".into(),
     import: None,
     flatpak: false,
     pins: Box::new(NoPins),
+  }
+}
+
+/// The network adapters of other programs that a tunnel can hit, as a test has them. Each clone is the same list.
+#[derive(Clone, Default)]
+pub struct TestAdapters(Arc<Mutex<Option<Vec<OtherAdapter>>>>);
+
+impl TestAdapters {
+  /// Each with its device instance ID and its name.
+  pub fn set(&self, adapters: &[(&str, &str)]) {
+    let adapters = adapters.iter().map(|(id, name)| OtherAdapter {
+      id: (*id).to_owned(),
+      name: (*name).to_owned(),
+    });
+    *lock(&self.0) = Some(adapters.collect());
+  }
+
+  /// The look at them fails from now on.
+  pub fn fail(&self) {
+    *lock(&self.0) = None;
+  }
+
+  fn look(self) -> LookForAdapters {
+    Arc::new(move || lock(&self.0).clone().expect("the look fails"))
+  }
+}
+
+/// Starts core as the app does, but in `root` and without the keyring, where a tunnel can hit `adapters`.
+#[cfg(unix)]
+pub fn start_with_adapters(root: &Path, options: CoreOptions, adapters: TestAdapters) -> anyhow::Result<CoreHandle> {
+  let env = Env {
+    other_adapters: Some(adapters.look()),
+    ..env(root)
   };
+  runtime::Core::start_in(options, env)
+}
+
+/// Starts core as the app does, but in `root` and without the keyring and the registry. The tests of the
+/// session need it on Windows, where a process of their own has no profile of its own.
+#[cfg(windows)]
+pub fn start(root: &Path, options: CoreOptions) -> anyhow::Result<CoreHandle> {
+  runtime::Core::start_in(options, env(root))
+}
+
+/// [`start`], where a sign-in in the browser ends with links of `scheme`, a name of the test's own, that start this
+/// program with `arguments`, where Windows lists `cards`, and where a tunnel can hit `adapters`.
+#[cfg(windows)]
+pub fn start_with_links(
+  root: &Path,
+  options: CoreOptions,
+  scheme: &str,
+  arguments: &str,
+  cards: TestCards,
+  adapters: Option<TestAdapters>,
+) -> anyhow::Result<CoreHandle> {
+  let links = Links {
+    scheme: scheme.to_owned(),
+    arguments: arguments.to_owned(),
+  };
+  let env = Env {
+    links: Some(links),
+    cards: Cards::Test(cards),
+    other_adapters: adapters.map(TestAdapters::look),
+    ..env(root)
+  };
+  runtime::Core::start_in(options, env)
+}
+
+/// A core as tests start it (design 1.6), in `root`; the sign-in helper prints versions. Within a tokio
+/// runtime.
+pub(crate) fn build(root: &Path) -> runtime::Started {
+  let helper = root.join("gp-client-sso");
+  write_helper(&helper);
   let options = CoreOptions {
     bus: Bus::Session,
     helper,
   };
-  runtime::build(options, env, &tokio::runtime::Handle::current())
+  runtime::build(options, env(root), &tokio::runtime::Handle::current())
 }
 
+/// Windows starts no script by this name, so there the versions stay unknown.
+#[cfg(windows)]
+fn write_helper(_path: &Path) {}
+
+#[cfg(unix)]
 fn write_helper(path: &Path) {
   use std::os::unix::fs::PermissionsExt;
   std::fs::write(
@@ -172,6 +272,7 @@ impl Served {
     let lookup = Lookup {
       connect_timeout: timeout,
       timeout,
+      one_installer: host.os_name.is_some(),
       ..Lookup::at(api)
     };
     tokio::spawn(run(

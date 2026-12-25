@@ -11,7 +11,7 @@ use gpui_kit::base::input::{self, Input, InputEditorStyle, InputEvent, InputStat
 use gpui_kit::{
   App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
   ParentElement, Pixels, Point, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled, Subscription,
-  TextAlign, Window, div, px, relative,
+  TextAlign, Window, div, relative,
 };
 
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,8 +19,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use super::icons::{self, Icon};
 use super::{Handler, Mark as _, halo, keyboard_focused, menu};
 use crate::i18n;
-use crate::theme::fonts;
 use crate::theme::tokens::*;
+use crate::theme::{exact, fonts, px, text_px, text_size};
 
 /// An edit the context menu offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -325,6 +325,17 @@ impl Look {
   }
 }
 
+/// The height of a [`Look::Search`] field: its line of text, its padding and its borders.
+pub fn search_height() -> Pixels {
+  let chrome = Look::Search.chrome();
+  exact((text_size(chrome.size) * LINE_HEIGHT_CONTROL).round() + 2.0) + px(2.0 * chrome.pad_y)
+}
+
+/// The line of text of a field that has a button beside it.
+pub fn line_height() -> Pixels {
+  exact(text_size(Look::Mono.chrome().size) * LINE_HEIGHT_CONTROL)
+}
+
 /// Limits a field to `max` characters (the setup PINs and the PIN challenge take 63, C9).
 pub fn max_chars(max: usize) -> impl Fn(&str, &mut App) -> bool + 'static {
   move |value, _| value.chars().count() <= max
@@ -417,7 +428,7 @@ impl RenderOnce for Field {
       .rounded(px(chrome.radius))
       .px(px(chrome.pad_x))
       .py(px(chrome.pad_y))
-      .text_size(px(chrome.size))
+      .text_size(text_px(chrome.size))
       .line_height(relative(LINE_HEIGHT_CONTROL))
       .text_color(chrome.text)
       .cursor_text()
@@ -461,7 +472,7 @@ fn render_menu(
       .px(px(11.))
       .py(px(8.))
       .rounded(px(8.))
-      .text_size(px(13.))
+      .text_size(text_px(13.))
       .text_color(if item.enabled { MENU_OPTION_TEXT } else { TEXT_HELP })
       .child(item.edit.label())
       .when(item.enabled, |row| {

@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 use gtk4::glib::{Uri, UriFlags};
 
 struct Web {
@@ -9,6 +10,7 @@ struct Web {
 }
 
 impl Web {
+  #[cfg(target_os = "linux")]
   fn parse(uri: &str) -> Option<Self> {
     let parsed = Uri::parse(uri, UriFlags::ENCODED | UriFlags::PARSE_RELAXED).ok()?;
     let scheme = parsed.scheme().to_ascii_lowercase();
@@ -30,6 +32,27 @@ impl Web {
     })
   }
 
+  /// As the browser engine of Windows reads an address.
+  #[cfg(windows)]
+  fn parse(uri: &str) -> Option<Self> {
+    let parsed = url::Url::parse(uri).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+      return None;
+    }
+    let host = match parsed.host()? {
+      url::Host::Domain(name) => name.to_owned(),
+      url::Host::Ipv4(address) => address.to_string(),
+      url::Host::Ipv6(address) => address.to_string(),
+    };
+    Some(Self {
+      scheme: parsed.scheme().to_owned(),
+      host,
+      port: parsed.port(),
+      path: parsed.path().to_owned(),
+      query: parsed.query().map(str::to_owned),
+    })
+  }
+
   fn authority(&self) -> String {
     let host = if self.host.contains(':') {
       format!("[{}]", self.host)
@@ -45,6 +68,8 @@ impl Web {
 
 /// Schemes a main-frame navigation loads in the window; any other (`mailto:`, `tel:`, an app's) would only fail it.
 const PAGE_SCHEMES: [&str; 6] = ["http", "https", "data", "about", "blob", "javascript"];
+/// Okta FastPass, the one app a sign-in is handed to.
+pub const OKTA_SCHEME: &str = "com-okta-authenticator";
 
 pub fn loads_in_place(uri: &str) -> bool {
   PAGE_SCHEMES.iter().any(|scheme| has_scheme(uri, scheme))
@@ -94,6 +119,14 @@ pub fn record_matches(name: &str, host: &str) -> bool {
   !name.is_empty() && (host == name || host.ends_with(&format!(".{name}")))
 }
 
+/// A URI for the log: its origin, or only its scheme.
+pub fn label(uri: &str) -> String {
+  origin(uri).unwrap_or_else(|| match uri.split_once(':') {
+    Some((scheme, _)) => format!("a {scheme}: URI"),
+    None => "an empty URI".to_owned(),
+  })
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -108,7 +141,11 @@ mod tests {
       display_address("https://user:pw@IdP.Example.com:8443/sso/saml?SAMLRequest=abc#frag"),
       shown("idp.example.com:8443", "/sso/saml?SAMLRequest=abc")
     );
-    assert_eq!(display_address("https://idp.example.com"), shown("idp.example.com", ""));
+    let root = if cfg!(windows) { "/" } else { "" };
+    assert_eq!(
+      display_address("https://idp.example.com"),
+      shown("idp.example.com", root)
+    );
     assert_eq!(
       display_address("https://[2001:db8::1]:443/x"),
       shown("[2001:db8::1]", "/x")
@@ -183,6 +220,16 @@ mod tests {
     ] {
       assert!(!loads_in_place(uri), "{uri}");
     }
+  }
+
+  #[test]
+  fn labels_hold_no_more_than_the_origin() {
+    assert_eq!(
+      label("https://user:pw@idp.example.com/sso?SAMLRequest=abc"),
+      "https://idp.example.com"
+    );
+    assert_eq!(label("globalprotectcallback:token"), "a globalprotectcallback: URI");
+    assert_eq!(label(""), "an empty URI");
   }
 
   #[test]

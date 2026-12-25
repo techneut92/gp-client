@@ -18,51 +18,71 @@ const HELPER_WAIT: Duration = Duration::from_secs(5);
 pub(crate) struct Toolkit {
   pub webkit: Option<String>,
   pub gtk: Option<String>,
+  pub webview2: Option<String>,
 }
 
 pub(crate) struct Facts<'a> {
   pub app: &'a AppSnapshot,
   pub conn: &'a ConnSnapshot,
+  /// `None` on Windows, which has none of it.
+  pub desktop: Option<Desktop<'a>>,
+  pub toolkit: Toolkit,
+}
+
+/// The parts of a Linux desktop that the app and its sign-in window depend on.
+pub(crate) struct Desktop<'a> {
   /// `XDG_SESSION_TYPE`.
   pub session_type: Option<&'a str>,
-  pub desktop: &'a str,
-  pub toolkit: Toolkit,
+  /// `XDG_CURRENT_DESKTOP`.
+  pub name: &'a str,
 }
 
 pub(crate) fn render(facts: &Facts<'_>) -> String {
   let (app, conn) = (facts.app, facts.conn);
   let system = &app.system;
+  let (desktop, toolkit) = (facts.desktop.as_ref(), &facts.toolkit);
   let or_unknown = |value: Option<&str>| value.filter(|v| !v.is_empty()).unwrap_or(UNKNOWN).to_owned();
+  let helper = system
+    .sso_helper_exit
+    .map_or_else(|| "none".into(), |code| code.to_string());
   let lines = [
-    format!("GP Client {APP_VERSION} ({})", running(system)),
-    format!("OS: {}", or_unknown(system.os_name.as_deref())),
-    format!(
-      "Session: {}, {}",
-      or_unknown(facts.session_type),
-      or_unknown(Some(facts.desktop))
-    ),
-    format!("Backend: {}", backend(system)),
-    format!("State: {}", state(conn)),
-    format!(
+    Some(format!("GP Client {APP_VERSION} ({})", running(system))),
+    Some(format!("OS: {}", or_unknown(system.os_name.as_deref()))),
+    desktop.map(|desktop| {
+      format!(
+        "Session: {}, {}",
+        or_unknown(desktop.session_type),
+        or_unknown(Some(desktop.name))
+      )
+    }),
+    Some(format!("Backend: {}", backend(system))),
+    Some(format!("State: {}", state(conn))),
+    Some(format!(
       "Tunnel options: {}",
       identity(app, conn).map_or_else(|| UNKNOWN.into(), tunnel_options)
-    ),
-    format!("Proxy: {}", identity(app, conn).map_or(UNKNOWN, proxy)),
-    format!("Last failure: {}", last_failure(conn).unwrap_or_else(|| "none".into())),
-    format!(
-      "SSO graphics: {}; helper last exit: {}",
-      app.config.sso_graphics.as_str(),
-      system
-        .sso_helper_exit
-        .map_or_else(|| "none".into(), |code| code.to_string())
-    ),
-    format!(
-      "WebKitGTK: {}; GTK: {}",
-      or_unknown(facts.toolkit.webkit.as_deref()),
-      or_unknown(facts.toolkit.gtk.as_deref())
-    ),
+    )),
+    Some(format!("Proxy: {}", identity(app, conn).map_or(UNKNOWN, proxy))),
+    Some(format!(
+      "Last failure: {}",
+      last_failure(conn).unwrap_or_else(|| "none".into())
+    )),
+    Some(match desktop {
+      Some(_) => format!(
+        "SSO graphics: {}; helper last exit: {helper}",
+        app.config.sso_graphics.as_str()
+      ),
+      None => format!("SSO helper last exit: {helper}"),
+    }),
+    Some(match desktop {
+      Some(_) => format!(
+        "WebKitGTK: {}; GTK: {}",
+        or_unknown(toolkit.webkit.as_deref()),
+        or_unknown(toolkit.gtk.as_deref())
+      ),
+      None => format!("WebView2: {}", or_unknown(toolkit.webview2.as_deref())),
+    }),
   ];
-  lines.map(|line| line + "\n").concat()
+  lines.into_iter().flatten().map(|line| line + "\n").collect()
 }
 
 fn running(system: &SystemInfo) -> String {
@@ -84,6 +104,8 @@ fn running(system: &SystemInfo) -> String {
     ),
     Some(RunningAs::Source) => "source build".into(),
     Some(RunningAs::Other) => "unknown install".into(),
+    #[cfg(windows)]
+    Some(RunningAs::Installer) => "installer".into(),
   }
 }
 
@@ -170,6 +192,9 @@ fn engine(engine: TunnelEngine) -> &'static str {
 fn last_failure(conn: &ConnSnapshot) -> Option<String> {
   match conn.proxy_refused {
     Some(ProxyRefusal::Backend) => return Some("proxy not supported by the backend".into()),
+    Some(ProxyRefusal::SignInWindow | ProxyRefusal::SignInWindowOnly) => {
+      return Some("proxy login not supported by the sign-in window".into());
+    }
     Some(ProxyRefusal::Stored(_)) => return Some("proxy not valid".into()),
     None => {}
   }
@@ -229,7 +254,7 @@ pub(crate) async fn toolkit(helper: &Path) -> Toolkit {
   }
 }
 
-/// The version after the words `WebKitGTK` and `GTK`, with or without a colon.
+/// The version after the words `WebKitGTK`, `GTK` and `WebView2`, with or without a colon.
 fn parse_toolkit(text: &str) -> Toolkit {
   let words: Vec<&str> = text
     .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | ':' | '='))
@@ -244,6 +269,7 @@ fn parse_toolkit(text: &str) -> Toolkit {
   Toolkit {
     webkit: after("WebKitGTK"),
     gtk: after("GTK"),
+    webview2: after("WebView2"),
   }
 }
 
@@ -374,11 +400,14 @@ mod tests {
     render(&Facts {
       app,
       conn,
-      session_type: Some("wayland"),
-      desktop: "COSMIC",
+      desktop: Some(Desktop {
+        session_type: Some("wayland"),
+        name: "COSMIC",
+      }),
       toolkit: Toolkit {
         webkit: Some("2.54.1".into()),
         gtk: Some("4.24.1".into()),
+        webview2: None,
       },
     })
   }
@@ -404,6 +433,26 @@ mod tests {
     for canary in CANARIES {
       assert!(!report.contains(canary), "{canary} leaked:\n{report}");
     }
+  }
+
+  #[test]
+  fn a_system_without_that_desktop_gets_no_lines_about_it() {
+    let (app, conn) = (app(), conn());
+    let whole = report(&app, &conn);
+    let report = render(&Facts {
+      app: &app,
+      conn: &conn,
+      desktop: None,
+      toolkit: parse_toolkit("gp-client-sso 2.0.0 (WebView2 159.0.4402.78)"),
+    });
+    for part in ["Session", "wayland", "SSO graphics", "WebKitGTK", "GTK"] {
+      assert!(whole.contains(part) && !report.contains(part), "{part}:\n{report}");
+    }
+    assert!(
+      report.ends_with("\nSSO helper last exit: 0\nWebView2: 159.0.4402.78\n"),
+      "{report}"
+    );
+    assert_eq!(report.lines().count(), whole.lines().count() - 1);
   }
 
   #[test]
@@ -483,6 +532,10 @@ mod tests {
         (None, "tlsHandshake at vpn.example.com"),
         (Some(ProxyRefusal::Backend), "proxy not supported by the backend"),
         (
+          Some(ProxyRefusal::SignInWindow),
+          "proxy login not supported by the sign-in window",
+        ),
+        (
           Some(ProxyRefusal::Stored(ProxyError::LoginInAddress)),
           "proxy not valid",
         ),
@@ -522,8 +575,10 @@ mod tests {
       render(&Facts {
         app,
         conn,
-        session_type: None,
-        desktop: "",
+        desktop: Some(Desktop {
+          session_type: None,
+          name: "",
+        }),
         toolkit: Toolkit::default(),
       })
     };
@@ -616,6 +671,7 @@ mod tests {
     let both = Toolkit {
       webkit: Some("2.54.1".into()),
       gtk: Some("4.24.1".into()),
+      webview2: None,
     };
     for text in [
       "gp-client-sso 2.0.0 (GTK 4.24.1, WebKitGTK 2.54.1)\n",
@@ -626,14 +682,19 @@ mod tests {
     }
     assert_eq!(parse_toolkit("gp-client-sso 2.0.0\n"), Toolkit::default());
     assert_eq!(
+      parse_toolkit("gp-client-sso 2.0.0 (WebView2 not installed)\n"),
+      Toolkit::default()
+    );
+    assert_eq!(
       parse_toolkit("GTK unknown WebKitGTK 2.54.1"),
       Toolkit {
         webkit: Some("2.54.1".into()),
-        gtk: None,
+        ..Toolkit::default()
       }
     );
   }
 
+  #[cfg(unix)]
   #[tokio::test]
   async fn a_missing_or_failing_helper_reads_as_unknown() {
     let dir = tempfile::tempdir().unwrap();

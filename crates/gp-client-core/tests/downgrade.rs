@@ -8,7 +8,7 @@ mod v161;
 
 use fixtures::{copy, key_of, plaintext};
 use gp_client_core::config::{ConfigStore, SsoGraphics};
-use gp_client_core::identity::{LastCert, StoredGateway, StoredSignIn};
+use gp_client_core::identity::{LastCert, StoredGateway};
 use gp_client_core::protocol::Secret;
 use gp_client_core::vault::{Vault, format};
 use serde::Serialize;
@@ -47,19 +47,6 @@ fn a_downgraded_1_6_1_reads_the_vault_2_0_writes() {
       i.proxy = Secret::new("http://proxy.example.com:3128");
       i.proxy_username = Secret::new("alice");
       i.proxy_password = Secret::new("hunter2-pw");
-      i.remember_sign_in = true;
-      i.saved_sign_in = Some(StoredSignIn {
-        server: "vpn.example.com".into(),
-        username: "alice".into(),
-        host_id: "host-1".into(),
-        last_gateway: StoredGateway {
-          name: "EU".into(),
-          address: "gw1.example.com".into(),
-        },
-        user_auth_cookie: Secret::new("cookie-ABCDEF"),
-        prelogon_user_auth_cookie: Some(Secret::new("cookie-ABCDEF")),
-        saved_at: 1_790_000_000,
-      });
       i.last_cert = Some(LastCert {
         id: "03".into(),
         manufacturer: "piv_II".into(),
@@ -74,7 +61,6 @@ fn a_downgraded_1_6_1_reads_the_vault_2_0_writes() {
 
   let plaintext = format::open(&key, &std::fs::read(&path).unwrap()).unwrap();
   let written: Value = serde_json::from_slice(&plaintext).unwrap();
-  assert_eq!(written[0]["saved_sign_in"]["user_auth_cookie"], "cookie-ABCDEF");
   let old: Vec<v161::Identity> = serde_json::from_slice(&plaintext).expect("1.6.1 decodes the vault 2.0 wrote");
   assert_eq!(old.len(), names.len());
   for (old, written) in old.iter().zip(written.as_array().unwrap()) {

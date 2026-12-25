@@ -5,13 +5,13 @@ use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   Animation, AnimationExt as _, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
-  ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+  ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, WindowControlArea, div,
 };
 
 use super::icons::{self, Art, Icon};
 use super::{Handler, Mark as _, focus_handle, focus_ring, keyboard_focused, tooltip};
 use crate::theme::tokens::*;
-use crate::theme::{gradient, motion, shadow};
+use crate::theme::{gradient, motion, px, shadow, text_px};
 
 pub const HEIGHT: f32 = 52.0;
 
@@ -64,8 +64,10 @@ impl RenderOnce for Header {
       .border_b_1()
       .border_color(LINE)
       .on_mouse_down(MouseButton::Left, |_, window, _| start_move(window))
+      // There the system moves the window by the part that says it is the title bar.
+      .when(cfg!(windows), |bar| bar.window_control_area(WindowControlArea::Drag))
       .children(self.left)
-      .child(div().flex().items_center().gap(px(10.)).children(self.right))
+      .child(div().min_w_0().flex().items_center().gap(px(10.)).children(self.right))
   }
 }
 
@@ -91,9 +93,12 @@ pub(super) fn moves() -> usize {
   MOVES.with(std::cell::Cell::get)
 }
 
-/// `.brand`: the shield mark and "GP Client", the second word in the soft accent.
+/// `.brand`: the shield mark and "GP Client", the second word in the soft accent. The margin keeps it clear
+/// of a state that fills the rest of the header.
 pub fn brand(first: impl Into<SharedString>, second: impl Into<SharedString>) -> Div {
   div()
+    .flex_none()
+    .mr(px(10.))
     .flex()
     .items_center()
     .gap(px(10.))
@@ -112,7 +117,7 @@ pub fn brand(first: impl Into<SharedString>, second: impl Into<SharedString>) ->
       div()
         .flex()
         .gap(px(4.))
-        .text_size(px(14.5))
+        .text_size(text_px(14.5))
         .font_weight(W650)
         .text_color(TEXT)
         .child(first.into())
@@ -120,7 +125,8 @@ pub fn brand(first: impl Into<SharedString>, second: impl Into<SharedString>) ->
     )
 }
 
-/// `.pill`: the connection state in words with its coloured dot, which pulses while `live`.
+/// `.pill`: the connection state in words with its coloured dot, which pulses while `live`. Words that
+/// are too long for the header are cut, so that the window buttons stay in it.
 #[derive(IntoElement)]
 pub struct StatusPill {
   text: SharedString,
@@ -179,6 +185,7 @@ impl RenderOnce for StatusPill {
       .children(pulse)
       .child(div().size_full().rounded_full().bg(color));
     div()
+      .min_w_0()
       .flex()
       .items_center()
       .gap(px(8.))
@@ -190,10 +197,16 @@ impl RenderOnce for StatusPill {
       .border_color(LINE)
       .bg(BLACK_A28)
       .whitespace_nowrap()
-      .text_size(px(11.5))
+      .text_size(text_px(11.5))
       .text_color(TEXT_PILL)
       .child(dot)
-      .child(self.text)
+      .child(
+        div()
+          .debug_selector(|| "status-text".into())
+          .min_w_0()
+          .truncate()
+          .child(self.text),
+      )
   }
 }
 
@@ -275,6 +288,7 @@ impl RenderOnce for WindowButton {
       .mark(selector)
       .group(group.clone())
       .relative()
+      .flex_none()
       .size(px(30.))
       .rounded(px(8.))
       .cursor_pointer()

@@ -1,6 +1,7 @@
 mod pipe;
 
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -80,10 +81,11 @@ impl Launch {
     if let Some(record) = record {
       command.env(fake_sso::RECORD_ENV, record);
     }
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command
       .env_remove("WEBKIT_DISABLE_DMABUF_RENDERER")
       .envs(env.iter().copied())
-      .process_group(0)
       .stdin(Stdio::piped())
       .stdout(Stdio::piped())
       .stderr(Stdio::piped())
@@ -164,7 +166,7 @@ fn success_prints_the_result_with_its_exit_code_and_records_the_launch() {
   else {
     panic!("one start record expected: {records:?}");
   };
-  assert_eq!((*launch, *recorded_pid, *pgid), (0, pid, Some(pid)));
+  assert_eq!((*launch, *recorded_pid, *pgid), (0, pid, cfg!(unix).then_some(pid)));
   assert_eq!(request.as_ref().unwrap()["samlMethod"], "REDIRECT");
   assert_eq!(request_error, &None);
   assert_eq!(env.get("WEBKIT_DISABLE_DMABUF_RENDERER").map(String::as_str), Some("1"));
@@ -217,6 +219,7 @@ fn stdin_eof_ends_a_waiting_helper_without_a_result() {
   );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_helper_that_ignores_eof_and_sigterm_ends_only_by_sigkill() {
   let dir = tempfile::tempdir().unwrap();
@@ -247,6 +250,7 @@ fn a_helper_that_ignores_eof_and_sigterm_ends_only_by_sigkill() {
 }
 
 /// The parent of a running process; `None` once it has ended, also as a zombie.
+#[cfg(unix)]
 fn parent_of(pid: u32) -> Option<u32> {
   let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
   let (_, fields) = stat.rsplit_once(')')?;
@@ -257,8 +261,10 @@ fn parent_of(pid: u32) -> Option<u32> {
 }
 
 /// Kills a process group when dropped.
+#[cfg(unix)]
 struct Group(u32);
 
+#[cfg(unix)]
 impl Drop for Group {
   fn drop(&mut self) {
     let _ = Command::new("kill")
@@ -270,6 +276,7 @@ impl Drop for Group {
 
 /// A test that dies before its `killpg` takes the helper's parent with it: a helper that ignores EOF and
 /// SIGTERM must still end then, while its stdin stays open.
+#[cfg(unix)]
 #[test]
 fn a_helper_that_ignores_eof_and_sigterm_ends_with_its_parent() {
   let dir = tempfile::tempdir().unwrap();
@@ -305,6 +312,7 @@ fn a_helper_that_ignores_eof_and_sigterm_ends_with_its_parent() {
   drop(stdin);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_dropped_launch_ends_a_helper_that_ignores_eof_and_sigterm() {
   let dir = tempfile::tempdir().unwrap();
@@ -332,9 +340,12 @@ fn a_helper_that_prints_no_result_fails_the_read_in_time() {
   let message = message.downcast_ref::<String>().map_or("", String::as_str);
   assert_eq!(message, "the stdout of gp-fake-sso had no line within 300ms");
   assert!(started.elapsed() < WAIT, "the read outlived its deadline");
-  let process = PathBuf::from(format!("/proc/{}", launch.child.id()));
-  drop(launch);
-  assert!(!process.exists(), "the helper outlived its launch");
+  #[cfg(unix)]
+  {
+    let process = PathBuf::from(format!("/proc/{}", launch.child.id()));
+    drop(launch);
+    assert!(!process.exists(), "the helper outlived its launch");
+  }
 }
 
 #[test]

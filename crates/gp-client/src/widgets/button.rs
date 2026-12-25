@@ -8,15 +8,15 @@ use std::time::Duration;
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  Animation, AnimationExt as _, AnyElement, App, Background, BoxShadow, ClipboardItem, ElementId, FontWeight,
-  InteractiveElement, IntoElement, ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled,
-  Task, Window, div, px,
+  Animation, AnimationExt as _, AnyElement, App, Background, BoxShadow, ClipboardItem, DefiniteLength, ElementId,
+  FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce, Rgba, SharedString,
+  StatefulInteractiveElement, Styled, Task, Window, div, relative,
 };
 
 use super::icons::{self, Icon};
-use super::{Handler, Mark as _, focus_handle, focus_ring, keyboard_focused, tooltip};
+use super::{Handler, Mark as _, field, focus_handle, focus_ring, keyboard_focused, tooltip};
 use crate::theme::tokens::*;
-use crate::theme::{control_line_height, gradient, motion, shadow};
+use crate::theme::{control_line_height, gradient, motion, px, shadow, text_px};
 
 /// The 1.6.1 class a button draws as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +218,7 @@ pub struct Button {
   disabled: bool,
   busy: bool,
   done: bool,
+  in_line: bool,
   pad: Option<(f32, f32)>,
   tooltip: Option<SharedString>,
   on_click: Option<Handler>,
@@ -235,6 +236,7 @@ impl Button {
       disabled: false,
       busy: false,
       done: false,
+      in_line: false,
       pad: None,
       tooltip: None,
       on_click: None,
@@ -287,6 +289,12 @@ impl Button {
     self
   }
 
+  /// A link in a line of text.
+  pub fn in_line(mut self) -> Self {
+    self.in_line = true;
+    self.pad(6., 0.)
+  }
+
   pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
     self.tooltip = Some(text.into());
     self
@@ -336,6 +344,15 @@ impl RenderOnce for Button {
     let focus = focus_handle(&self.id, window, cx);
     let ring = !inactive && keyboard_focused(&focus, window);
     let border = if look.border.is_some() { 1.0 } else { 0.0 };
+    // A field has more than its share of the height, for its text. The button beside it takes the height of
+    // their row.
+    let stretches = matches!(self.kind, Kind::Soft | Kind::Icon | Kind::Detect);
+    // On Linux the line of the text beside it: its own put the text of the button a pixel higher.
+    let line: DefiniteLength = match DESIGN {
+      Design::Linux if self.in_line => relative(LINE_HEIGHT_TEXT),
+      Design::Linux if stretches => field::line_height().into(),
+      _ => control_line_height(look.size).into(),
+    };
     let selector = format!("button-{}", self.id);
     let text = look.text;
 
@@ -364,13 +381,14 @@ impl RenderOnce for Button {
       .px(px(look.pad_x))
       .py(px(look.pad_y))
       .rounded(px(look.radius))
-      .text_size(px(look.size))
-      .line_height(control_line_height(look.size))
+      .text_size(text_px(look.size))
+      .line_height(line)
       .font_weight(look.weight)
       .text_color(text)
       .when(look.full, |this| this.w_full())
       .when_some(look.width, |this, w| this.w(px(w)))
-      .when_some(look.height, |this, h| this.h(px(h)))
+      .when_some(look.height.filter(|_| !stretches), |this, h| this.h(px(h)))
+      .when_some(look.height.filter(|_| stretches), |this, h| this.min_h(px(h)))
       .when_some(look.bg, |this, bg| this.bg(bg))
       .when_some(look.border, |this, border| this.border_1().border_color(border))
       .when(!look.shadow.is_empty(), |this| this.shadow(look.shadow))
@@ -409,7 +427,8 @@ fn busy_dots(id: &ElementId, color: Rgba, cx: &App) -> impl IntoElement + use<> 
     .flex()
     .items_center()
     .gap(px(5.))
-    .h(px(17.))
+    // The line of the label they stand for.
+    .h(control_line_height(14.5))
     .children((0..3).map(|i| {
       let dot = div().size(px(5.)).rounded_full().bg(color);
       if looping {

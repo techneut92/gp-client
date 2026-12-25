@@ -1,15 +1,17 @@
 //! Headless captures of the windows for the golden tests (design 7.5). Every case in
 //! `tests/golden/cases/*.toml` is drawn by the app's own modules on GPUI's headless platform, with the
 //! real text system and the wgpu renderer, into `target/capture/<window>/<case>.png`. The overflow pass
-//! then draws every case in `nl` and `fy` and records the text a clip hides. `tests/golden.rs` runs this
-//! binary, compares the captures and writes the report.
+//! then draws every case in each language and records the text and the icons that a clip cuts, those that
+//! lie over each other, the texts that are larger than their button or box, and the texts of the app that
+//! end in dots since they do not fit. `tests/golden.rs` runs this binary, compares the captures and writes
+//! the report.
 //!
 //! A case file holds `[[case]]` tables:
 //!
 //! ```toml
 //! [[case]]
 //! name = "idle"               # unique per window: target/capture/<window>/<name>.png
-//! window = "main"             # main (460x822), editor (690x740), settings (640x720) or gallery
+//! window = "main"             # main, editor, settings or gallery
 //! page = "rest"               # gallery only: a `widgets::gallery::GalleryPage` by name; default "rest"
 //! conn = "idle"               # a ConnSnapshot of `fixtures::conn`; default "idle"
 //! app = "unlocked"            # an AppSnapshot of `fixtures::app`; default "unlocked"
@@ -17,41 +19,38 @@
 //! locale = "en"               # the capture's language; default "en", shown as "System default"
 //! stage = ["open:identity"]   # what a user does after the first frame, in order; default none
 //! phase_ms = 650              # simulated time before the capture, for animations; default 0
-//! reference = "main-idle"     # a case of reshoot.toml; without it tests/golden/v2/<file>/<name>.png
-//! pending_review = true       # no reference and no golden yet: the capture waits for the owner's review
+//! scrolls = ["editor-content"] # the `ScrollArea`s that may cut text at their top and bottom; default none
+//! pending_review = "why"      # the capture waits for the owner's review, with or without a golden
 //!
-//! [case.thresholds]           # overrides the compare thresholds; a value left out keeps its default:
-//!                             # `REFERENCE_LIMITS` or, without a reference, `GOLDEN_LIMITS` of golden.rs
+//! [case.thresholds]           # overrides `GOLDEN_LIMITS` of golden.rs; a value left out keeps its default
 //! channel = 16                # a pixel fails when a channel differs by more than this (of 255)
 //! pixels_percent = 0.5        # the case fails above this share of failing pixels
 //! mean = 2.0                  # or above this mean difference (of 255)
 //! reason = "why"
 //!
-//! [[case.mask]]               # left out of the compare: a rectangle or the four corner squares
+//! [[case.mask]]               # left out of the compare
 //! rect = [x, y, width, height]
 //! reason = "why"
-//! [[case.mask]]
-//! corners = 14
-//! reason = "1.6.1 rounds its window corners"
-//!
-//! [[case.clip]]               # the overflow pass accepts text cut at this rectangle's edges
-//! rect = [x, y, width, height]
-//! reason = "the pane scrolls"
 //! ```
 //!
-//! Rectangles are logical pixels from the window's top left. A fixture that does not exist yet is added
-//! to the `fixtures` module below, next to the others.
+//! The golden of a case is `tests/golden/v2/<file>/<name>.png`, a copy of its capture at scale 1.
+//! `--scale 2` draws the captures larger, to look at them or for the screenshots in `docs/`. The goldens
+//! are of the design of Linux. With the feature `windows-design` the program draws that of Windows.
+//!
+//! Rectangles are logical pixels from the window's top left, as drawn. A fixture that does not exist yet
+//! is added to `common/fixtures.rs`, next to the others.
 //!
 //! A stage step is `click:<mark>` (a left click on the centre of the element marked so with
 //! `widgets::Mark`, such as `button-unlock` or `link-forgot`), `open:<dropdown id>` (a click on that
 //! dropdown's trigger), `scroll:<mark>` (the wheel over the element marked so, down to its end),
-//! `type:<text>` (typed into the focused field) or `key:<keys>` (keystrokes as GPUI parses them, such as
-//! `enter` or `shift-tab`, separated by spaces). The window is drawn before every
-//! step, and the pointer leaves the window after the last, as in the 1.6.1 reshoot. No core serves the
-//! capture, so a step that calls core fails; a state that needs core's answer is a `ui` fixture.
+//! `type:<text>` (typed into the focused field), `key:<keys>` (keystrokes as GPUI parses them, such as
+//! `enter` or `shift-tab`, separated by spaces) or `wait:<ms>` (simulated time: a menu closes when its
+//! trigger moves, so a card has to be in its place first). The window is drawn before every step, and the
+//! pointer leaves the window after the last. No core serves the capture, so a step that calls core fails; a
+//! state that needs core's answer is a `ui` fixture.
 //!
-//! The `en` cases show the language picker on "System default", as the 1.6.1 reshoot did, so the
-//! system language must be English: `tests/golden.rs` runs the binary with `LANGUAGE=en`. The gallery window is the widget gallery at
+//! The `en` cases show the language picker on "System default", so the system language must be English:
+//! `tests/golden.rs` runs the binary with `LANGUAGE=en`. The gallery window is the widget gallery at
 //! `widgets::gallery::SIZE`, written to `target/capture/widgets/<name>.png`. It reads no store: `conn`,
 //! `app` and `ui` do not apply to it, `locale` does.
 
@@ -65,6 +64,8 @@
 mod app;
 #[path = "../views/editor/fixtures.rs"]
 mod editor_fixtures;
+#[path = "common/fixtures.rs"]
+mod fixtures;
 #[path = "../i18n.rs"]
 mod i18n;
 #[path = "../platform/mod.rs"]
@@ -76,7 +77,8 @@ mod store;
 mod test_bus;
 #[path = "../theme/mod.rs"]
 mod theme;
-#[path = "../tray.rs"]
+#[cfg_attr(not(windows), path = "../tray.rs")]
+#[cfg_attr(windows, path = "../platform/windows/tray.rs")]
 mod tray;
 #[path = "../views/mod.rs"]
 mod views;
@@ -98,17 +100,16 @@ use futures::FutureExt as _;
 use gpui_kit::{
   AnyWindowHandle, AppContext as _, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
   MouseUpEvent, Pixels, PlatformHeadlessRenderer, PlatformInput, PlatformTextSystem, Render, ScrollDelta, ScrollEvent,
-  Size, Styled as _, px, size,
+  Size, Styled as _, size,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 
+use crate::theme::{exact, px};
 use crate::widgets::gallery::{self, Gallery, GalleryPage};
 use crate::windows::Surface;
 
 const LOCALE: &str = "en";
-/// The languages of the overflow pass (theme-i18n 7.5).
-const OVERFLOW_LOCALES: [&str; 2] = ["nl", "fy"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -177,16 +178,6 @@ struct Thresholds {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Mask {
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  rect: Option<[f32; 4]>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  corners: Option<f32>,
-  reason: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Allow {
   rect: [f32; 4],
   reason: String,
 }
@@ -211,15 +202,13 @@ struct Case {
   #[serde(default)]
   phase_ms: u64,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  reference: Option<String>,
-  #[serde(default)]
-  pending_review: bool,
+  pending_review: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   thresholds: Option<Thresholds>,
   #[serde(default)]
   mask: Vec<Mask>,
   #[serde(default)]
-  clip: Vec<Allow>,
+  scrolls: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -241,6 +230,7 @@ enum Step<'a> {
   Scroll(String),
   Type(&'a str),
   Keys(Vec<gpui_kit::Keystroke>),
+  Wait(Duration),
 }
 
 impl<'a> Step<'a> {
@@ -264,7 +254,12 @@ impl<'a> Step<'a> {
           })
           .collect::<Result<_>>()?,
       ),
-      _ => bail!("the stage step {step:?} is not click, open, scroll, type or key"),
+      "wait" => Step::Wait(Duration::from_millis(
+        arg
+          .parse()
+          .with_context(|| format!("{step:?} is not in milliseconds"))?,
+      )),
+      _ => bail!("the stage step {step:?} is not click, open, scroll, type, key or wait"),
     })
   }
 }
@@ -295,8 +290,8 @@ fn check(case: &Case) -> Result<()> {
     case.locale
   );
   ensure!(
-    !(case.pending_review && case.reference.is_some()),
-    "{}: a case with a 1.6.1 reference is never pending review",
+    case.pending_review.as_ref().is_none_or(|why| !why.trim().is_empty()),
+    "{}: pending_review needs a reason",
     case.name
   );
   ensure!(
@@ -317,20 +312,8 @@ fn check(case: &Case) -> Result<()> {
   }
   for mask in &case.mask {
     ensure!(
-      mask.rect.is_some() != mask.corners.is_some(),
-      "{}: a mask is either a rect or corners",
-      case.name
-    );
-    ensure!(
       !mask.reason.trim().is_empty(),
       "{}: every mask needs a reason",
-      case.name
-    );
-  }
-  for allow in &case.clip {
-    ensure!(
-      !allow.reason.trim().is_empty(),
-      "{}: every clip needs a reason",
       case.name
     );
   }
@@ -372,708 +355,7 @@ fn load(dir: &Path) -> Result<Vec<Loaded>> {
   Ok(cases)
 }
 
-/// Named snapshots for the cases. Each view unit adds what its cases name.
-mod fixtures {
-  use std::sync::Arc;
-
-  use anyhow::{Context as _, Result, bail};
-  use gp_client_core::CertInfo;
-  use gp_client_core::config::ConfigError;
-  use gp_client_core::identity::AuthMethod;
-  use gp_client_core::protocol::{
-    ConnectedInfo, DisconnectReason, Extension, Failure, FailureKind, Gateway, SessionInfo, SessionWarning, SignInUse,
-    SkipReason, SkippedGateway, TunnelAddress, TunnelConfiguration, TunnelStatistics, TunnelTransport, features,
-  };
-  use gp_client_core::session::ProxyRefusal;
-  use gp_client_core::session::snapshot::{
-    AppSnapshot, Challenge, ConnSnapshot, GatewayRow, GatewaySignInPrompt, HandlerStatus, IdentitySummary, Latency,
-    Phase, SmartCardRef, Step,
-  };
-  use gp_client_core::system::{
-    BackendGate, BackendInfo, FlatpakInstall, FlatpakOrigin, FlatpakScope, InstallKind, InstallOutcome, Release,
-    RunningAs, SelfUpdateOutcome, UpdateCheckError,
-  };
-  use gp_client_core::vault::VaultError;
-  use gp_sso::proxy::ProxyError;
-  use gpui_kit::{point, px};
-
-  use crate::store::{MainRoute, SettingsTab, UiState, UpdateRun, UpdateStep};
-
-  /// The time every capture is drawn at, in Unix seconds: 2026-12-01 00:00 UTC.
-  pub(crate) const NOW: u64 = 1_796_083_200;
-  /// The app version every capture shows.
-  pub(crate) const VERSION: &str = "2.0.0";
-  /// The release the update cases offer. Core compares it with the app's own version, not with
-  /// [`VERSION`], so it is one no release reaches.
-  const UPDATE: &str = "99.0.0";
-  /// How long the connected fixtures have been up: `Connected · 00:12:34`.
-  const UP_SECS: u64 = 754;
-
-  fn identity(name: &str, auth_method: AuthMethod) -> IdentitySummary {
-    IdentitySummary {
-      name: name.into(),
-      portal: "vpn.example.com".into(),
-      auth_method,
-      as_gateway: false,
-      username: "alice".into(),
-      cert_file_name: None,
-      smart_card: None,
-      vpnc_script_rejected: false,
-      tunnel_rekey: None,
-      proxy: Ok(None),
-    }
-  }
-
-  /// The identities of the 1.6.1 fixture vault, in its order (reshoot.toml).
-  fn reshoot() -> Vec<IdentitySummary> {
-    let card = |name: &str, cert_id: &str| IdentitySummary {
-      smart_card: Some(SmartCardRef {
-        module_path: "/usr/lib64/opensc-pkcs11.so".into(),
-        cert_id: cert_id.into(),
-        cert_manufacturer: "piv_II".into(),
-      }),
-      ..identity(name, AuthMethod::SmartCard)
-    };
-    vec![
-      identity("Auto detect", AuthMethod::Auto),
-      card("Card stored", "03"),
-      card("Card ask PIN", "03"),
-      card("Card ask cert", ""),
-      card("Card ask both", ""),
-      IdentitySummary {
-        cert_file_name: Some("client.p12".into()),
-        ..identity("Cert file", AuthMethod::CertFile)
-      },
-      identity("SAML browser", AuthMethod::Saml),
-      identity("Password", AuthMethod::Password),
-    ]
-  }
-
-  fn cert(id: &str, slot: &str, expiry: &str) -> CertInfo {
-    CertInfo {
-      manufacturer: "piv_II".into(),
-      id: id.into(),
-      label: format!("Certificate for {slot}"),
-      subject: "CN=Alice Example,O=Example".into(),
-      token: "Alice Example".into(),
-      model: "YubiKey".into(),
-      slot: slot.into(),
-      expiry: expiry.into(),
-    }
-  }
-
-  fn gateway(name: &str, address: &str) -> Gateway {
-    Gateway {
-      name: name.into(),
-      address: address.into(),
-    }
-  }
-
-  fn connected_info() -> ConnectedInfo {
-    ConnectedInfo {
-      portal: "vpn.example.com".into(),
-      gateway: gateway("EU-West", "gw1.example.com"),
-      gateways: vec![
-        gateway("EU-West", "gw1.example.com"),
-        gateway("US-East", "gw2.example.com"),
-        gateway("AP-South", "gw3.example.com"),
-      ],
-      established_at: (NOW - UP_SECS) * 1000,
-      session: Some(SessionInfo {
-        expires_at: Some(NOW + 8 * 3600),
-        lifetime_warning: Some(SessionWarning {
-          prior_secs: 600,
-          message: String::new(),
-        }),
-        inactivity_warning: None,
-        admin_logout_message: None,
-        can_extend: false,
-        extension: Extension::None,
-      }),
-      tunnel: TunnelConfiguration {
-        interface: "tun0".into(),
-        ipv4: Some(TunnelAddress {
-          address: "10.8.0.12".into(),
-          prefix_length: 32,
-        }),
-        ipv6: None,
-        gateway_ip: "192.0.2.10".into(),
-        dns: vec!["10.0.0.53".into()],
-        search_domains: vec!["corp.example.com".into()],
-        split_dns: Vec::new(),
-        included_routes: vec!["10.0.0.0/8".into()],
-        excluded_routes: Vec::new(),
-        mtu: 1400,
-        truncated: false,
-      },
-      transport: TunnelTransport::Esp,
-      skipped: Vec::new(),
-      sign_in: SignInUse::Interactive,
-      engine: None,
-      advised_engine: None,
-    }
-  }
-
-  fn release(version: &str) -> Release {
-    Release {
-      version: version.into(),
-      url: format!("https://github.com/techneut92/gp-client/releases/tag/v{version}"),
-    }
-  }
-
-  /// Settings as the re-shoot saw them, on a 2.0 host: a bundle Flatpak on the GNOME 50 runtime, the
-  /// backend 1.7.0 running, both up to date.
-  fn settings(app: &mut AppSnapshot) {
-    app.identities = reshoot();
-    app.config.selected_identity = Some("Auto detect".into());
-    app.system.backend = Some(BackendInfo {
-      version: "1.7.0 (abcdef123)".into(),
-      protocol: (5, 6),
-      features: Vec::new(),
-    });
-    app.system.install_kind = Some(InstallKind::RpmOstree);
-    app.system.os_name = Some("Fedora Linux 44 (Workstation Edition)".into());
-    app.system.running_as = Some(RunningAs::Flatpak(FlatpakInstall {
-      origin: FlatpakOrigin::Bundle,
-      scope: Some(FlatpakScope::User),
-      branch: Some("stable".into()),
-      runtime: Some("GNOME Platform 50".into()),
-    }));
-    app.updates.app = Some(Ok(release(VERSION)));
-    app.updates.backend = Some(Ok(release("1.7.0")));
-    app.updates.backend_known = Some(release("1.7.0"));
-  }
-
-  pub(crate) fn conn(name: &str) -> Result<ConnSnapshot> {
-    let work = Some("Work".to_owned());
-    Ok(match name {
-      "idle" => ConnSnapshot::default(),
-      "connecting" => ConnSnapshot {
-        seq: 1,
-        identity: work,
-        phase: Phase::Authenticating,
-        step: Some(Step::SigningIn),
-        ..ConnSnapshot::default()
-      },
-      "connected" => ConnSnapshot {
-        seq: 1,
-        identity: work,
-        phase: Phase::Connected,
-        connected: Some(Arc::new(connected_info())),
-        ..ConnSnapshot::default()
-      },
-      "failed" => ConnSnapshot {
-        seq: 1,
-        identity: work,
-        ended: Some(DisconnectReason::Failed {
-          failure: Failure {
-            kind: FailureKind::Network,
-            detail: String::new(),
-            server: Some("vpn.example.com".into()),
-            unsupported: None,
-          },
-        }),
-        ..ConnSnapshot::default()
-      },
-      _ => return main_conn(name),
-    })
-  }
-
-  /// The main window's states (ui-main 6.3, 1.18), for the identity "Auto detect" of the reshoot
-  /// vault.
-  fn main_conn(name: &str) -> Result<ConnSnapshot> {
-    let auto = Some("Auto detect".to_owned());
-    let busy = |challenge: Challenge| ConnSnapshot {
-      seq: 2,
-      identity: auto.clone(),
-      phase: Phase::Authenticating,
-      challenge: Some(challenge),
-      ..ConnSnapshot::default()
-    };
-    let up = |phase: Phase, info: ConnectedInfo| ConnSnapshot {
-      seq: 2,
-      identity: auto.clone(),
-      phase,
-      connected: Some(Arc::new(info)),
-      ..ConnSnapshot::default()
-    };
-    let ended = |reason: DisconnectReason| ConnSnapshot {
-      seq: 2,
-      identity: auto.clone(),
-      ended: Some(reason),
-      ..ConnSnapshot::default()
-    };
-    let rows = |latencies: [Latency; 3]| {
-      connected_info()
-        .gateways
-        .into_iter()
-        .zip(latencies)
-        .map(|(gateway, latency)| GatewayRow { gateway, latency })
-        .collect::<Vec<_>>()
-    };
-    Ok(match name {
-      "auth-failed" => ended(DisconnectReason::Failed {
-        failure: Failure {
-          kind: FailureKind::GatewayRejected,
-          detail: "sending ConnectAuth to gpservice: org.freedesktop.DBus.Error.Failed: gateway login failed: invalid \
-                   username or password"
-            .into(),
-          server: Some("gw1.example.com".into()),
-          unsupported: None,
-        },
-      }),
-      "unsupported" => ended(DisconnectReason::Failed {
-        failure: Failure {
-          kind: FailureKind::TunnelFailed,
-          // As backend 1.9 words it, with what to do about it.
-          detail: "The tunnel engine cannot serve this gateway: client key: no signature scheme the gateway accepts. \
-                   Report it at https://github.com/techneut92/GlobalProtect-Service/issues, without the name of your \
-                   gateway"
-            .into(),
-          server: Some("gw1.example.com".into()),
-          unsupported: Some("client key: no signature scheme the gateway accepts".into()),
-        },
-      }),
-      "proxy-backend" | "proxy-stored" => {
-        let refusal = match name {
-          "proxy-backend" => ProxyRefusal::Backend,
-          _ => ProxyRefusal::Stored(ProxyError::Address),
-        };
-        ConnSnapshot {
-          proxy_refused: Some(refusal),
-          ..ended(DisconnectReason::Failed {
-            failure: Failure {
-              kind: FailureKind::Internal,
-              detail: refusal.to_string(),
-              server: None,
-              unsupported: None,
-            },
-          })
-        }
-      }
-      "dropped" => ended(DisconnectReason::Dropped {
-        retries: 4,
-        failure: Some(Failure {
-          kind: FailureKind::Network,
-          detail: "gw1.example.com: connection timed out".into(),
-          server: Some("gw1.example.com".into()),
-          unsupported: None,
-        }),
-      }),
-      "session-ended" => ended(DisconnectReason::SessionEnded {
-        message: Some("Your session was ended by the administrator.".into()),
-      }),
-      "card-removed" => ended(DisconnectReason::SmartCardRemoved),
-      "trying-gateway" => ConnSnapshot {
-        seq: 2,
-        identity: auto.clone(),
-        phase: Phase::Connecting,
-        step: Some(Step::TryingGateway {
-          name: "US-East".into(),
-          index: 2,
-          total: 3,
-        }),
-        ..ConnSnapshot::default()
-      },
-      "disconnecting" => ConnSnapshot {
-        phase: Phase::Disconnecting { cancelling: false },
-        ..up(Phase::Connected, connected_info())
-      },
-      "reconnecting" => up(
-        Phase::Reconnecting {
-          retry: 2,
-          gives_up_at: (NOW + 600) * 1000,
-        },
-        connected_info(),
-      ),
-      "extend" => {
-        let mut info = connected_info();
-        if let Some(session) = info.session.as_mut() {
-          session.expires_at = Some(NOW + 9 * 60);
-          session.can_extend = true;
-        }
-        up(Phase::Connected, info)
-      }
-      "engine" => {
-        let mut info = connected_info();
-        info.gateway = gateway("AP-South", "gw3.example.com");
-        info.skipped = vec![
-          SkippedGateway {
-            gateway: gateway("EU-West", "gw1.example.com"),
-            reason: SkipReason::TunnelFailed,
-            unsupported: Some("client key: no signature scheme the gateway accepts".into()),
-          },
-          SkippedGateway {
-            gateway: gateway("US-East", "gw2.example.com"),
-            reason: SkipReason::Unreachable,
-            unsupported: None,
-          },
-        ];
-        up(Phase::Connected, info)
-      }
-      "details" => {
-        let mut info = connected_info();
-        info.tunnel.ipv6 = Some(TunnelAddress {
-          address: "fd00:10:8::12".into(),
-          prefix_length: 64,
-        });
-        info.tunnel.dns.push("10.0.0.54".into());
-        info.tunnel.split_dns = vec!["corp.example.com".into(), "lab.example.com".into()];
-        info.tunnel.included_routes = (0..11).map(|i| format!("10.{i}.0.0/16")).collect();
-        info.tunnel.excluded_routes = vec!["10.0.99.0/24".into()];
-        info.skipped = vec![SkippedGateway {
-          gateway: gateway("US-East", "gw2.example.com"),
-          reason: SkipReason::Unreachable,
-          unsupported: None,
-        }];
-        ConnSnapshot {
-          statistics: Some(TunnelStatistics {
-            rx_bytes: 52_428_800,
-            tx_bytes: 3_250_585,
-            rx_packets: 41_000,
-            tx_packets: 23_000,
-            age_ms: 1200,
-          }),
-          ..up(Phase::Connected, info)
-        }
-      }
-      "pin" => busy(Challenge::Pin {
-        card: "piv_II".into(),
-        module: "/usr/lib64/opensc-pkcs11.so".into(),
-        certs: Vec::new(),
-        preselect: None,
-      }),
-      "pin-certs" => busy(Challenge::Pin {
-        card: "piv_II".into(),
-        module: "/usr/lib64/opensc-pkcs11.so".into(),
-        certs: vec![
-          cert("01", "PIV Authentication", "2027-06-30"),
-          cert("03", "Key Management", "2027-06-30"),
-        ],
-        preselect: None,
-      }),
-      "mfa" => busy(Challenge::Mfa {
-        prompt_id: 1,
-        message: "Enter the code from your authenticator app".into(),
-      }),
-      "gateway" => busy(Challenge::Gateway {
-        prompt_id: 1,
-        preferred: "gw1.example.com".into(),
-        gateways: rows([Latency::Millis(18), Latency::Pending, Latency::Unreachable]),
-      }),
-      "gateway-password" => busy(Challenge::GatewaySignIn {
-        prompt_id: 1,
-        gateway: gateway("EU-West", "gw1.example.com"),
-        prompt: GatewaySignInPrompt::Password {
-          username_label: "Username".into(),
-          password_label: "Password".into(),
-          rejected: true,
-        },
-      }),
-      "gateway-saml" => busy(Challenge::GatewaySignIn {
-        prompt_id: 1,
-        gateway: gateway("EU-West", "gw1.example.com"),
-        prompt: GatewaySignInPrompt::Saml,
-      }),
-      "browser" => busy(Challenge::BrowserWait {
-        paste_error: false,
-        handler: HandlerStatus::Registered,
-      }),
-      "browser-problem" => busy(Challenge::BrowserWait {
-        paste_error: true,
-        handler: HandlerStatus::Override {
-          file: "/home/alice/.config/mimeapps.list".into(),
-          line: 4,
-        },
-      }),
-      _ => bail!("no ConnSnapshot fixture {name:?}"),
-    })
-  }
-
-  pub(crate) fn app(name: &str) -> Result<AppSnapshot> {
-    let mut app = AppSnapshot {
-      keyring_available: true,
-      tray_online: true,
-      identities: vec![
-        identity("Work", AuthMethod::Saml),
-        identity("Lab", AuthMethod::Password),
-      ],
-      ..AppSnapshot::default()
-    };
-    app.system.gate = Some(BackendGate::Ok);
-    app.vault.exists = true;
-    app.vault.unlocked = true;
-    app.config.selected_identity = Some("Work".into());
-    match name {
-      "unlocked" => {}
-      "empty" => {
-        app.identities.clear();
-        app.config.selected_identity = None;
-      }
-      "boot" => app = AppSnapshot::default(),
-      "setup" => {
-        app.vault.exists = false;
-        app.vault.unlocked = false;
-        app.identities.clear();
-      }
-      "locked" => {
-        app.vault.unlocked = false;
-        app.identities.clear();
-      }
-      "backend-missing" => app.system.gate = Some(BackendGate::Missing),
-      "settings" => settings(&mut app),
-      "settings-deleted" => {
-        settings(&mut app);
-        app.identities.remove(0);
-      }
-      "settings-renamed" => {
-        settings(&mut app);
-        let mut renamed = app.identities.remove(0);
-        renamed.name = "Auto detect EU".into();
-        app.identities.push(renamed);
-      }
-      "settings-locked" => {
-        settings(&mut app);
-        app.vault.unlocked = false;
-        app.identities.clear();
-      }
-      "settings-empty" => {
-        settings(&mut app);
-        app.identities.clear();
-      }
-      "settings-no-keyring" => {
-        settings(&mut app);
-        app.keyring_available = false;
-      }
-      "settings-config-unreadable" => {
-        settings(&mut app);
-        app.config_unreadable = true;
-      }
-      "settings-update" => {
-        settings(&mut app);
-        app.updates.app = Some(Ok(release(UPDATE)));
-        app.updates.backend = Some(Ok(release("1.7.1")));
-        app.updates.backend_known = Some(release("1.7.1"));
-      }
-      "settings-flathub" => {
-        settings(&mut app);
-        app.updates.app = Some(Ok(release(UPDATE)));
-        if let Some(RunningAs::Flatpak(install)) = &mut app.system.running_as {
-          install.origin = FlatpakOrigin::Flathub;
-        }
-      }
-      "settings-check-failed" => {
-        settings(&mut app);
-        app.updates.app = Some(Err(UpdateCheckError::Unreachable));
-        app.updates.backend = Some(Err(UpdateCheckError::Unreachable));
-      }
-      "settings-checking" => {
-        settings(&mut app);
-        app.updates.checking = true;
-      }
-      "settings-backend-missing" => {
-        settings(&mut app);
-        app.system.gate = Some(BackendGate::Missing);
-        app.system.backend = None;
-      }
-      "settings-native" => {
-        settings(&mut app);
-        app.system.running_as = Some(RunningAs::Package { from_repository: true });
-        app.system.install_kind = Some(InstallKind::Dnf);
-      }
-      "settings-native-update" => {
-        settings(&mut app);
-        app.system.running_as = Some(RunningAs::Package { from_repository: false });
-        app.system.install_kind = Some(InstallKind::Dnf);
-        app.updates.app = Some(Ok(release(UPDATE)));
-      }
-      "settings-no-installer" => {
-        settings(&mut app);
-        app.system.running_as = Some(RunningAs::Source);
-        app.system.install_kind = None;
-        app.system.os_name = Some("NixOS 26.05 (Xantusia)".into());
-        app.updates.backend = Some(Ok(release("1.7.1")));
-        app.updates.backend_known = Some(release("1.7.1"));
-      }
-      _ => return main_app(name),
-    }
-    Ok(app)
-  }
-
-  /// The 1.6.1 fixture vault unlocked, as the reshoot shot it: no keyring, no tray.
-  fn main_app(name: &str) -> Result<AppSnapshot> {
-    let mut app = AppSnapshot {
-      identities: reshoot(),
-      ..AppSnapshot::default()
-    };
-    app.system.gate = Some(BackendGate::Ok);
-    app.system.install_kind = Some(InstallKind::Dnf);
-    app.system.running_as = Some(RunningAs::Package { from_repository: true });
-    app.vault.exists = true;
-    app.vault.unlocked = true;
-    app.config.selected_identity = Some("Auto detect".into());
-    match name {
-      "reshoot" => {}
-      "reshoot-card" => app.config.selected_identity = Some("Card stored".into()),
-      "vpnc-rejected" => app.identities[0].vpnc_script_rejected = true,
-      "update" => {
-        app.updates.app = Some(Ok(release(UPDATE)));
-        app.updates.backend = Some(Ok(release("1.7.2")));
-        app.system.backend = Some(BackendInfo {
-          version: "1.7.0".into(),
-          protocol: (6, 6),
-          features: Vec::new(),
-        });
-      }
-      "tunnel-engine" | "proxy" => {
-        let mut listed = vec![features::TUNNEL_ENGINE.to_owned()];
-        if name == "proxy" {
-          listed.push(features::PROXY.to_owned());
-        }
-        app.system.backend = Some(BackendInfo {
-          version: "1.8.0".into(),
-          protocol: (5, 6),
-          features: listed,
-        });
-      }
-      "setup-no-keyring" => {
-        app.identities.clear();
-        app.vault.exists = false;
-        app.vault.unlocked = false;
-        app.config.selected_identity = None;
-      }
-      "unreadable" => {
-        app.identities.clear();
-        app.vault.unlocked = false;
-        app.vault.unreadable = true;
-      }
-      "import" => {
-        app.identities.clear();
-        app.vault.exists = false;
-        app.vault.unlocked = false;
-        app.import.available = true;
-      }
-      "backend-too-old" => app.system.gate = Some(BackendGate::TooOld),
-      "backend-too-new" => {
-        app.system.gate = Some(BackendGate::TooNew);
-        app.system.backend = Some(BackendInfo {
-          version: "1.9.0".into(),
-          protocol: (7, 7),
-          features: Vec::new(),
-        });
-      }
-      _ => bail!("no AppSnapshot fixture {name:?}"),
-    }
-    // The install commands name the machine's architecture; the goldens show x86_64.
-    for step in app
-      .system
-      .install_options
-      .iter_mut()
-      .flat_map(|option| &mut option.steps)
-    {
-      step.command = step.command.replace(std::env::consts::ARCH, "x86_64");
-    }
-    Ok(app)
-  }
-
-  fn settings_tab(tab: SettingsTab) -> UiState {
-    UiState {
-      settings_tab: tab,
-      ..UiState::default()
-    }
-  }
-
-  /// About during or after "Update all" of backend 1.7.1 and GP Client [`UPDATE`] (fixture `settings-update`).
-  fn settings_run(change: impl FnOnce(&mut UpdateRun)) -> UiState {
-    let mut run = UpdateRun::start(true, true, "1.7.1".into(), UPDATE.into());
-    change(&mut run);
-    settings_ran(run)
-  }
-
-  fn settings_ran(run: UpdateRun) -> UiState {
-    UiState {
-      settings_update: run,
-      ..settings_tab(SettingsTab::About)
-    }
-  }
-
-  pub(crate) fn ui(name: &str) -> Result<UiState> {
-    Ok(match name {
-      "default" => UiState::default(),
-      "details" => UiState {
-        main_route: MainRoute::Details,
-        ..UiState::default()
-      },
-      "extended" => UiState {
-        extension_result: Some(true),
-        ..UiState::default()
-      },
-      // The unlock with 111111 that core refused: the reply is the store's, so a capture seeds it.
-      "wrong-pin" => {
-        let mut ui = UiState::default();
-        ui.typed.lock_pin.push_str("111111");
-        ui.vault.error = Some(VaultError::WrongPin);
-        ui
-      }
-      "settings-identities" => settings_tab(SettingsTab::Identities),
-      "settings-general" => settings_tab(SettingsTab::General),
-      "settings-support" => settings_tab(SettingsTab::Support),
-      "settings-about" => settings_tab(SettingsTab::About),
-      "settings-identities-end" => {
-        let mut ui = settings_tab(SettingsTab::Identities);
-        ui.settings_scroll
-          .insert(SettingsTab::Identities, point(px(0.), px(-100_000.)));
-        ui
-      }
-      "settings-about-end" => {
-        let mut ui = settings_tab(SettingsTab::About);
-        ui.settings_scroll
-          .insert(SettingsTab::About, point(px(0.), px(-100_000.)));
-        ui
-      }
-      "settings-update-backend-running" => settings_run(|run| run.backend = UpdateStep::Running(12)),
-      "settings-update-app-running" => settings_run(|run| {
-        run.backend_finished(InstallOutcome::RestartPending);
-        run.app = UpdateStep::Running(5);
-      }),
-      "settings-update-restart" => settings_run(|run| {
-        run.backend_finished(InstallOutcome::RestartPending);
-        run.app_finished(SelfUpdateOutcome::Installed);
-      }),
-      "settings-update-reboot" => settings_run(|run| {
-        run.backend_finished(InstallOutcome::Installed { reboot: true });
-        run.app_finished(SelfUpdateOutcome::Installed);
-      }),
-      "settings-update-backend-failed" => settings_run(|run| {
-        run.backend_finished(InstallOutcome::Failed {
-          detail: "Could not depsolve transaction: globalprotect-openconnect-dw-1.7.1 requires openconnect".into(),
-        });
-      }),
-      "settings-update-app-failed" => settings_run(|run| {
-        run.backend_finished(InstallOutcome::Installed { reboot: false });
-        run.app_finished(SelfUpdateOutcome::ChecksumMismatch);
-      }),
-      "settings-update-opened" => {
-        let mut run = UpdateRun::start(false, true, String::new(), UPDATE.into());
-        run.app_finished(SelfUpdateOutcome::OpenedReleasePage);
-        settings_ran(run)
-      }
-      "settings-general-save-error" => UiState {
-        settings_save_error: Some(ConfigError::Autostart {
-          detail: "Permission denied (os error 13)".into(),
-        }),
-        ..settings_tab(SettingsTab::General)
-      },
-      "settings-general-saved" => UiState {
-        settings_saved: true,
-        ..settings_tab(SettingsTab::General)
-      },
-      _ => crate::editor_fixtures::ui(name).with_context(|| format!("no UiState fixture {name:?}"))?,
-    })
-  }
-}
-
-/// Clipped text the overflow pass found, as `golden.rs` reads it.
+/// What the overflow pass found, as `golden.rs` reads it.
 mod overflow {
   use std::borrow::Cow;
   use std::cell::RefCell;
@@ -1083,8 +365,8 @@ mod overflow {
 
   use anyhow::Result;
   use gpui_kit::{
-    AtlasKey, AtlasTextureId, AtlasTile, Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, Hsla,
-    LineLayout, MissingGlyphSink, Pixels, PlatformAtlas, PlatformHeadlessRenderer, PlatformTextSystem,
+    AtlasKey, AtlasTextureId, AtlasTile, Bounds, DevicePixels, DrawOrder, Font, FontId, FontMetrics, FontRun, GlyphId,
+    Hsla, LineLayout, MissingGlyphSink, Pixels, PlatformAtlas, PlatformHeadlessRenderer, PlatformTextSystem,
     RenderGlyphParams, SUBPIXEL_VARIANTS_X, ScaledPixels, Scene, Size, TextRenderingMode, TileId, point, size,
   };
   use image::RgbaImage;
@@ -1096,6 +378,8 @@ mod overflow {
   /// A glyph may cross its mask by this much (device pixels) before it counts as cut: raster boxes are
   /// whole pixels and layout rounds.
   const TOLERANCE: f32 = 1.0;
+  /// The letters of one line may touch by this much (device pixels), as kerned ones do.
+  const TOUCH: f32 = 2.0;
 
   #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
   #[serde(rename_all = "lowercase")]
@@ -1106,7 +390,21 @@ mod overflow {
     Bottom,
   }
 
-  /// A run of glyphs on one baseline that one mask cuts or hides, in logical pixels.
+  /// A text that is not whole, without a mask that cuts it, in logical pixels.
+  #[derive(Debug, Clone, Serialize)]
+  pub(crate) struct Fault {
+    pub locale: String,
+    pub what: String,
+    pub rect: [f32; 4],
+  }
+
+  #[derive(Debug, Default)]
+  pub(crate) struct Found {
+    pub clips: Vec<Clip>,
+    pub faults: Vec<Fault>,
+  }
+
+  /// A run of glyphs on one baseline, or an icon, that one mask cuts or hides, in logical pixels.
   #[derive(Debug, Clone, Serialize)]
   pub(crate) struct Clip {
     pub locale: String,
@@ -1179,12 +477,10 @@ mod overflow {
     }
 
     fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-      let ink = self.inner.glyph_raster_bounds(params)?;
-      self
-        .ink
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(params.clone(), ink);
+      let mut known = self.ink.lock().unwrap_or_else(PoisonError::into_inner);
+      if !known.contains_key(params) {
+        known.insert(params.clone(), self.inner.glyph_raster_bounds(params)?);
+      }
       Ok(Bounds {
         origin: point(DevicePixels(-REACH), DevicePixels(-REACH)),
         size: size(DevicePixels(2 * REACH), DevicePixels(2 * REACH)),
@@ -1242,8 +538,12 @@ mod overflow {
       if let Some(tile) = tiles.by_key.get(&key) {
         return Ok(Some(*tile));
       }
-      let Some((size, _)) = build()? else {
-        return Ok(None);
+      let size = match &key {
+        AtlasKey::Svg(icon) => icon.size,
+        _ => match build()? {
+          Some((size, _)) => size,
+          None => return Ok(None),
+        },
       };
       tiles.next += 1;
       let tile = AtlasTile {
@@ -1288,18 +588,30 @@ mod overflow {
     }
   }
 
-  /// Draws nothing: on a capture it records the clipped text of the scene instead.
+  /// Draws nothing: on a capture it records what is wrong with the texts of the scene instead.
   pub(crate) struct Renderer {
     pub atlas: Arc<Atlas>,
     pub text: Arc<Text>,
-    pub found: Rc<RefCell<Vec<Clip>>>,
+    pub found: Rc<RefCell<Found>>,
     pub locale: String,
+    /// The texts of the app in this language.
+    pub texts: Vec<String>,
   }
 
-  /// One painted glyph: its extent on its line, in device pixels, and the mask sides it crosses.
+  /// A glyph or an icon of the scene, in device pixels.
+  struct Sprite {
+    order: DrawOrder,
+    key: AtlasKey,
+    bounds: Bounds<f32>,
+    mask: Bounds<f32>,
+  }
+
+  /// One painted glyph: its extent on its line, in device pixels, its ink and the mask sides it crosses.
   struct Placed {
+    order: DrawOrder,
     left: f32,
     right: f32,
+    ink: Option<Bounds<f32>>,
     sides: Vec<Side>,
     ch: char,
   }
@@ -1313,32 +625,117 @@ mod overflow {
     glyphs: Vec<Placed>,
   }
 
-  impl Renderer {
-    fn glyphs(&self, scene: &Scene) -> Vec<(RenderGlyphParams, Bounds<f32>, Bounds<f32>)> {
-      let tiles = self.atlas.0.lock().unwrap_or_else(PoisonError::into_inner);
-      let plain = |b: Bounds<ScaledPixels>| Bounds {
-        origin: point(b.origin.x.0, b.origin.y.0),
-        size: size(b.size.width.0, b.size.height.0),
+  impl Run {
+    fn text(&self) -> String {
+      let text: String = self.glyphs.iter().map(|glyph| glyph.ch).collect();
+      text.trim().to_owned()
+    }
+  }
+
+  /// What shows of a glyph or an icon: `line` counts the lines and the icons.
+  struct Ink {
+    order: DrawOrder,
+    line: usize,
+    bounds: Bounds<f32>,
+  }
+
+  fn plain(b: Bounds<ScaledPixels>) -> Bounds<f32> {
+    Bounds {
+      origin: point(b.origin.x.0, b.origin.y.0),
+      size: size(b.size.width.0, b.size.height.0),
+    }
+  }
+
+  /// The sides of `mask` that `ink` crosses.
+  fn crossed(ink: Bounds<f32>, mask: Bounds<f32>) -> Vec<Side> {
+    let mut sides = Vec::new();
+    if ink.left() < mask.left() - TOLERANCE {
+      sides.push(Side::Left);
+    }
+    if ink.top() < mask.top() - TOLERANCE {
+      sides.push(Side::Top);
+    }
+    if ink.right() > mask.right() + TOLERANCE {
+      sides.push(Side::Right);
+    }
+    if ink.bottom() > mask.bottom() + TOLERANCE {
+      sides.push(Side::Bottom);
+    }
+    sides
+  }
+
+  /// A box of the scene, in device pixels, with the part of it that shows.
+  struct Area {
+    order: DrawOrder,
+    bounds: Bounds<f32>,
+    shown: Bounds<f32>,
+    opaque: bool,
+    /// Without a background it is a border, which is drawn after the content of its box.
+    border: bool,
+    rounded: bool,
+  }
+
+  /// The boxes of the scene, which holds a box in strips with a mask each.
+  fn areas(scene: &Scene) -> Vec<Area> {
+    let mut areas: Vec<Area> = Vec::new();
+    for quad in &scene.quads {
+      let area = Area {
+        order: quad.order,
+        bounds: plain(quad.bounds),
+        shown: plain(quad.bounds.intersect(&quad.content_mask.bounds)),
+        opaque: match quad.background.as_solid() {
+          Some(color) => color.a > 0.9,
+          None => !quad.background.is_transparent(),
+        },
+        border: quad.background.is_transparent(),
+        rounded: quad.corner_radii.top_left.0 > 0.0,
       };
+      let same = |known: &&mut Area| (known.bounds, known.border) == (area.bounds, area.border);
+      match areas.iter_mut().find(same) {
+        Some(known) => {
+          known.shown = known.shown.union(&area.shown);
+          known.opaque |= area.opaque;
+          known.rounded |= area.rounded;
+        }
+        None => areas.push(area),
+      }
+    }
+    areas
+  }
+
+  /// Whether something opaque hides all of `ink` that was drawn up to `from`, below what `to` draws.
+  fn covered(areas: &[Area], ink: Bounds<f32>, from: DrawOrder, to: DrawOrder) -> bool {
+    areas
+      .iter()
+      .any(|area| area.opaque && from < area.order && area.order <= to && crossed(ink, area.shown).is_empty())
+  }
+
+  impl Renderer {
+    fn sprites(&self, scene: &Scene) -> Vec<Sprite> {
+      let tiles = self.atlas.0.lock().unwrap_or_else(PoisonError::into_inner);
       let monochrome = scene
         .monochrome_sprites
         .iter()
-        .map(|s| (s.tile.tile_id, s.bounds, s.content_mask.bounds));
+        .map(|s| (s.order, s.tile.tile_id, s.bounds, s.content_mask.bounds));
       let subpixel = scene
         .subpixel_sprites
         .iter()
-        .map(|s| (s.tile.tile_id, s.bounds, s.content_mask.bounds));
+        .map(|s| (s.order, s.tile.tile_id, s.bounds, s.content_mask.bounds));
       monochrome
         .chain(subpixel)
-        .filter_map(|(tile, bounds, mask)| match tiles.keys.get(&tile.0) {
-          Some(AtlasKey::Glyph(params)) => Some((params.clone(), plain(bounds), plain(mask))),
-          _ => None,
+        .filter_map(|(order, tile, bounds, mask)| {
+          Some(Sprite {
+            order,
+            key: tiles.keys.get(&tile.0)?.clone(),
+            bounds: plain(bounds),
+            mask: plain(mask),
+          })
         })
         .collect()
     }
 
-    /// Where the glyph of `params` sits and which sides of `mask` its ink or its advance crosses.
-    fn place(&self, params: &RenderGlyphParams, sprite: Bounds<f32>, mask: Bounds<f32>) -> Option<Placed> {
+    /// Where the glyph of `params` sits and which sides of the mask its ink or its advance crosses.
+    fn place(&self, params: &RenderGlyphParams, sprite: &Sprite) -> Option<Placed> {
       let ink = *self
         .text
         .ink
@@ -1348,28 +745,27 @@ mod overflow {
       let metrics = self.text.inner.font_metrics(params.font_id);
       let scale = f32::from(params.font_size) * params.scale_factor / metrics.units_per_em as f32;
       let advance = self.text.inner.advance(params.font_id, params.glyph_id).ok()?.width * scale;
-      let (origin_x, origin_y) = (sprite.origin.x + REACH as f32, sprite.origin.y + REACH as f32);
-      let x = origin_x + f32::from(params.subpixel_variant.x) / f32::from(SUBPIXEL_VARIANTS_X);
+      let origin = sprite.bounds.origin.map(|side| side + REACH as f32);
+      let x = origin.x + f32::from(params.subpixel_variant.x) / f32::from(SUBPIXEL_VARIANTS_X);
       let (mut left, mut right) = (x, x + advance);
-      let mut sides = Vec::new();
-      if ink.size.width.0 > 0 && ink.size.height.0 > 0 {
-        let ink_left = origin_x + ink.origin.x.0 as f32;
-        let ink_top = origin_y + ink.origin.y.0 as f32;
-        if ink_top < mask.origin.y - TOLERANCE {
-          sides.push(Side::Top);
-        }
-        if ink_top + ink.size.height.0 as f32 > mask.origin.y + mask.size.height + TOLERANCE {
-          sides.push(Side::Bottom);
-        }
-        left = left.min(ink_left);
-        right = right.max(ink_left + ink.size.width.0 as f32);
+      let ink = (ink.size.width.0 > 0 && ink.size.height.0 > 0).then(|| Bounds {
+        origin: origin + ink.origin.map(|side| side.0 as f32),
+        size: ink.size.map(|side| side.0 as f32),
+      });
+      // A space has no ink, so it cannot be cut at its top or bottom.
+      let mut reach = Bounds {
+        origin: point(left, sprite.mask.top()),
+        size: size(advance, 0.0),
+      };
+      if let Some(ink) = ink {
+        left = left.min(ink.left());
+        right = right.max(ink.right());
+        reach = Bounds {
+          origin: point(left, ink.top()),
+          size: size(right - left, ink.size.height),
+        };
       }
-      if left < mask.origin.x - TOLERANCE {
-        sides.push(Side::Left);
-      }
-      if right > mask.origin.x + mask.size.width + TOLERANCE {
-        sides.push(Side::Right);
-      }
+      let sides = crossed(reach, sprite.mask);
       let ch = self
         .text
         .chars
@@ -1378,17 +774,39 @@ mod overflow {
         .get(&(params.font_id, params.glyph_id))
         .copied()
         .unwrap_or('?');
-      Some(Placed { left, right, sides, ch })
+      Some(Placed {
+        order: sprite.order,
+        left,
+        right,
+        ink,
+        sides,
+        ch,
+      })
     }
 
-    fn clips(&self, scene: &Scene) -> Vec<Clip> {
+    fn find(&self, scene: &Scene) -> Found {
       let mut runs: BTreeMap<([i32; 4], i32), Run> = BTreeMap::new();
-      for (params, sprite, mask) in self.glyphs(scene) {
-        let Some(placed) = self.place(&params, sprite, mask) else {
+      let mut icons = Vec::new();
+      let mut scale = 1.0;
+      for sprite in self.sprites(scene) {
+        let params = match &sprite.key {
+          AtlasKey::Glyph(params) => params,
+          AtlasKey::Svg(icon) => {
+            let name = icon.path.to_string();
+            // The rings of the state are art, which its circle cuts.
+            if name.starts_with("gp/icon/") {
+              icons.push((name, sprite));
+            }
+            continue;
+          }
+          _ => continue,
+        };
+        scale = params.scale_factor;
+        let Some(placed) = self.place(params, &sprite) else {
           continue;
         };
-        let baseline = sprite.origin.y + REACH as f32;
-        let mask = [mask.origin.x, mask.origin.y, mask.size.width, mask.size.height];
+        let baseline = sprite.bounds.origin.y + REACH as f32;
+        let mask = array(sprite.mask);
         let key = (mask.map(quarter), quarter(baseline));
         runs
           .entry(key)
@@ -1402,7 +820,151 @@ mod overflow {
           .glyphs
           .push(placed);
       }
-      runs.into_values().filter_map(|run| self.clip(run)).collect()
+      let runs: Vec<Run> = runs.into_values().collect();
+      let areas = areas(scene);
+      let mut faults = self.overlaps(&areas, &runs, &icons, scale);
+      faults.extend(runs.iter().flat_map(|run| self.larger(&areas, run)));
+      faults.extend(runs.iter().filter_map(|run| self.elided(run)));
+      let mut clips: Vec<Clip> = runs.into_iter().filter_map(|run| self.clip(run)).collect();
+      clips.extend(icons.iter().filter_map(|(name, icon)| {
+        let sides = crossed(icon.bounds, icon.mask);
+        (!sides.is_empty()).then(|| Clip {
+          locale: self.locale.clone(),
+          text: name.clone(),
+          rect: array(icon.bounds).map(|side| logical(side, scale)),
+          mask: array(icon.mask).map(|side| logical(side, scale)),
+          sides,
+        })
+      }));
+      Found { clips, faults }
+    }
+
+    /// The texts that lie over another text or an icon, unless something opaque lies between them, such as
+    /// the background of a menu.
+    fn overlaps(&self, areas: &[Area], runs: &[Run], icons: &[(String, Sprite)], scale: f32) -> Vec<Fault> {
+      let mut inks = Vec::new();
+      for (line, run) in runs.iter().enumerate() {
+        let mask = bounds(run.mask);
+        inks.extend(run.glyphs.iter().filter_map(|glyph| {
+          Some(Ink {
+            order: glyph.order,
+            line,
+            bounds: glyph.ink?.intersect(&mask),
+          })
+        }));
+      }
+      let glyphs = inks.len();
+      inks.extend(icons.iter().enumerate().map(|(i, (_, icon))| Ink {
+        order: icon.order,
+        line: runs.len() + i,
+        bounds: icon.bounds.intersect(&icon.mask),
+      }));
+      let name = |line: usize| match runs.get(line) {
+        Some(run) => run.text(),
+        None => icons[line - runs.len()].0.clone(),
+      };
+      let mut order: Vec<usize> = (0..inks.len()).collect();
+      order.sort_by(|a, b| inks[*a].bounds.top().total_cmp(&inks[*b].bounds.top()));
+      let mut found: BTreeMap<(usize, usize), Bounds<f32>> = BTreeMap::new();
+      for (at, &a) in order.iter().enumerate() {
+        let below = order[at + 1..]
+          .iter()
+          .take_while(|b| inks[**b].bounds.top() < inks[a].bounds.bottom() - TOUCH);
+        for &b in below {
+          let (first, second) = if inks[a].order < inks[b].order {
+            (&inks[a], &inks[b])
+          } else {
+            (&inks[b], &inks[a])
+          };
+          let both = first.bounds.intersect(&second.bounds);
+          if a.min(b) >= glyphs || both.size.width <= TOUCH || both.size.height <= TOUCH {
+            continue;
+          }
+          if !covered(areas, both, first.order, second.order) {
+            let lines = (first.line, second.line);
+            found
+              .entry(lines)
+              .and_modify(|all| *all = all.union(&both))
+              .or_insert(both);
+          }
+        }
+      }
+      found
+        .into_iter()
+        .map(|((under, over), rect)| Fault {
+          locale: self.locale.clone(),
+          what: if under == over {
+            format!("the texts of {:?} lie over each other", name(under))
+          } else {
+            format!("{:?} lies under {:?}", name(under), name(over))
+          },
+          rect: array(rect).map(|side| logical(side, scale)),
+        })
+        .collect()
+    }
+
+    /// The texts of the run that cross the edge of the rounded box that they lie on, such as a button.
+    fn larger(&self, areas: &[Area], run: &Run) -> Vec<Fault> {
+      let mut glyphs: Vec<&Placed> = run.glyphs.iter().collect();
+      glyphs.sort_by(|a, b| a.left.total_cmp(&b.left));
+      let texts = glyphs.chunk_by(|a, b| b.left - a.right < TOUCH);
+      let found = texts.filter_map(|text| {
+        let ink = text.iter().filter_map(|glyph| glyph.ink).reduce(|a, b| a.union(&b))?;
+        let shown = ink.intersect(&bounds(run.mask));
+        let order = text.first()?.order;
+        let crosses = areas.iter().any(|area| {
+          let both = shown.intersect(&area.shown);
+          (area.order <= order || area.border)
+            && area.rounded
+            && both.size.width > TOUCH
+            && both.size.height > TOUCH
+            && !crossed(shown, area.bounds).is_empty()
+            && !covered(areas, both, area.order.min(order), area.order.max(order))
+        });
+        crosses.then(|| Fault {
+          locale: self.locale.clone(),
+          what: format!(
+            "{:?} is larger than its box",
+            text.iter().map(|glyph| glyph.ch).collect::<String>()
+          ),
+          rect: array(shown).map(|side| logical(side, run.scale)),
+        })
+      });
+      found.collect()
+    }
+
+    /// The run when it ends in a text of the app whose end made way for dots. Names, such as that of a
+    /// certificate, may end so.
+    fn elided(&self, run: &Run) -> Option<Fault> {
+      let text = run.text();
+      // The text can stand behind a name, with a dot between the two.
+      let last = text.rsplit('\u{b7}').next()?.trim_start();
+      if !self.shortened(&text) && !self.shortened(last) {
+        return None;
+      }
+      let (left, right) = (run.glyphs.first()?.left, run.glyphs.last()?.right);
+      let rect = [left, run.baseline - run.height, right - left, run.height * 1.25];
+      Some(Fault {
+        locale: self.locale.clone(),
+        what: format!("{text:?} is not whole"),
+        rect: rect.map(|side| logical(side, run.scale)),
+      })
+    }
+
+    /// Whether `text` is the start of a text of the app with dots in place of the rest.
+    fn shortened(&self, text: &str) -> bool {
+      let Some(start) = text.strip_suffix('\u{2026}').map(str::trim_end) else {
+        return false;
+      };
+      let from = |whole: &String| {
+        let behind_head = whole.split_once('{').is_some_and(|(head, _)| {
+          head.trim().chars().count() > 2 && start.starts_with(head) && !whole.ends_with('\u{2026}')
+        });
+        // What stands around the placeholders.
+        behind_head || whole.split(['{', '}']).step_by(2).any(|part| part.contains(start))
+      };
+      let ends_so = |whole: &String| whole.ends_with(text);
+      !start.is_empty() && self.texts.iter().any(from) && !self.texts.iter().any(ends_so)
     }
 
     /// The run as a [`Clip`] in logical pixels when a mask cuts any of its glyphs.
@@ -1414,12 +976,11 @@ mod overflow {
       sides.sort();
       sides.dedup();
       run.glyphs.sort_by(|a, b| a.left.total_cmp(&b.left));
-      let text: String = run.glyphs.iter().map(|g| g.ch).collect();
-      let logical = |v: f32| (v / run.scale * 4.0).round() / 4.0;
+      let logical = |side: f32| logical(side, run.scale);
       let top = run.baseline - run.height;
       Some(Clip {
         locale: self.locale.clone(),
-        text: text.trim().to_owned(),
+        text: run.text(),
         rect: [left, top, right - left, run.height * 1.25].map(logical),
         mask: run.mask.map(logical),
         sides,
@@ -1431,9 +992,24 @@ mod overflow {
     (v * 4.0).round() as i32
   }
 
+  fn logical(side: f32, scale: f32) -> f32 {
+    (side / scale * 4.0).round() / 4.0
+  }
+
+  fn array(b: Bounds<f32>) -> [f32; 4] {
+    [b.origin.x, b.origin.y, b.size.width, b.size.height]
+  }
+
+  fn bounds([x, y, width, height]: [f32; 4]) -> Bounds<f32> {
+    Bounds {
+      origin: point(x, y),
+      size: size(width, height),
+    }
+  }
+
   impl PlatformHeadlessRenderer for Renderer {
     fn render_scene_to_image(&mut self, scene: &Scene, _size: Size<DevicePixels>) -> Result<RgbaImage> {
-      *self.found.borrow_mut() = self.clips(scene);
+      *self.found.borrow_mut() = self.find(scene);
       Ok(RgbaImage::new(1, 1))
     }
 
@@ -1447,7 +1023,7 @@ mod overflow {
   }
 }
 
-use overflow::Clip;
+use overflow::{Clip, Fault, Found};
 
 /// Keeps core's side of the store's channels open while a case is drawn.
 struct Feeds {
@@ -1457,11 +1033,16 @@ struct Feeds {
 }
 
 /// Sets up the app as `app::run` does, with the case's snapshots in the store and no core, and opens
-/// the case's window at scale 1.
-fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWindowHandle, Option<Feeds>)> {
-  cx.update(app::init);
+/// the case's window at `scale`.
+fn open(
+  cx: &mut HeadlessAppContext,
+  case: &Case,
+  locale: &str,
+  scale: f32,
+) -> Result<(AnyWindowHandle, Option<Feeds>)> {
+  cx.update(app::setup);
   let Some(surface) = case.window.surface() else {
-    return open_gallery(cx, case, locale).map(|window| (window, None));
+    return open_gallery(cx, case, locale, scale).map(|window| (window, None));
   };
   let conn = fixtures::conn(&case.conn)?;
   let mut app = fixtures::app(&case.app)?;
@@ -1489,7 +1070,7 @@ fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWi
     .into_iter()
     .next()
     .context("the window did not open")?;
-  cx.simulate_window_scale_factor_change(window, 1.0);
+  cx.simulate_window_scale_factor_change(window, scale);
   settle(cx, case, window)?;
   Ok((
     window,
@@ -1501,16 +1082,16 @@ fn open(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<(AnyWi
   ))
 }
 
-/// Opens the widget gallery at rest, then stages the case's page on a fresh gallery at scale 1, so a
+/// Opens the widget gallery at rest, then stages the case's page on a fresh gallery at `scale`, so a
 /// menu the page opens is placed on the frame the capture draws. The fresh gallery gets the `Root`
 /// that `gpui_kit::open_window` puts around every view, which also moves the focus on Tab.
-fn open_gallery(cx: &mut HeadlessAppContext, case: &Case, locale: &str) -> Result<AnyWindowHandle> {
+fn open_gallery(cx: &mut HeadlessAppContext, case: &Case, locale: &str, scale: f32) -> Result<AnyWindowHandle> {
   let page = case.page()?;
   i18n::apply(Some(locale));
   let opening = cx.update(|cx| Gallery::open(cx, GalleryPage::Rest));
   cx.run_until_parked();
   let (window, _) = opening.now_or_never().context("the gallery window did not open")??;
-  cx.simulate_window_scale_factor_change(window, 1.0);
+  cx.simulate_window_scale_factor_change(window, scale);
   cx.run_until_parked();
   cx.update_window(window, |_, window, cx| {
     let gallery = cx.new(|cx| Gallery::new(page, window, cx));
@@ -1552,6 +1133,10 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
   for step in &case.stage {
     let parsed = Step::parse(step)?;
     cx.run_until_parked();
+    if let Step::Wait(time) = parsed {
+      cx.advance_clock(time);
+      continue;
+    }
     cx.update_window(window, |_, window, cx| -> Result<()> {
       widgets::marks::MARKS.with_borrow_mut(HashMap::clear);
       window.draw(cx).clear(cx);
@@ -1567,7 +1152,7 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
           window.dispatch_event(mouse(at, 0), cx);
           let wheel = PlatformInput::Scroll(ScrollEvent {
             position: at,
-            delta: ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-100_000.))),
+            delta: ScrollDelta::Pixels(gpui_kit::point(exact(0.), exact(-100_000.))),
             ..ScrollEvent::default()
           });
           window.dispatch_event(wheel, cx);
@@ -1586,6 +1171,7 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
             window.dispatch_keystroke(keystroke, cx);
           }
         }
+        Step::Wait(_) => {}
       }
       Ok(())
     })??;
@@ -1593,7 +1179,7 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
   if !case.stage.is_empty() {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
-      window.dispatch_event(mouse(gpui_kit::point(px(-1.), px(-1.)), 0), cx);
+      window.dispatch_event(mouse(gpui_kit::point(exact(-1.), exact(-1.)), 0), cx);
     })?;
   }
   Ok(())
@@ -1620,14 +1206,14 @@ fn renderer() -> Result<Option<Box<dyn PlatformHeadlessRenderer>>> {
   }
 }
 
-fn capture(text: &Arc<dyn PlatformTextSystem>, case: &Case, png: &Path) -> Result<()> {
+fn capture(text: &Arc<dyn PlatformTextSystem>, case: &Case, scale: f32, png: &Path) -> Result<()> {
   let mut cx = HeadlessAppContext::with_platform(text.clone(), Arc::new(app::Assets), renderer);
-  let (window, _feeds) = open(&mut cx, case, &case.locale)?;
+  let (window, _feeds) = open(&mut cx, case, &case.locale, scale)?;
   let image = cx.capture_screenshot(window)?;
   let want = case.window.size();
-  let want = (f32::from(want.width) as u32, f32::from(want.height) as u32);
+  let want = [want.width, want.height].map(|side| (f32::from(side) * scale).round() as u32);
   ensure!(
-    image.dimensions() == want,
+    <[u32; 2]>::from(image.dimensions()) == want,
     "the capture is {:?}, the window {want:?}",
     image.dimensions()
   );
@@ -1637,39 +1223,64 @@ fn capture(text: &Arc<dyn PlatformTextSystem>, case: &Case, png: &Path) -> Resul
   image.save(png).with_context(|| format!("writing {}", png.display()))
 }
 
+fn catalog(locale: &str) -> Result<Vec<String>> {
+  let path = format!("{}/../../i18n/messages/{locale}.json", env!("CARGO_MANIFEST_DIR"));
+  let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
+  let texts: HashMap<String, String> = serde_json::from_str(&text).with_context(|| format!("parsing {path}"))?;
+  Ok(texts.into_values().collect())
+}
+
 fn probe_with(
-  text: &Arc<dyn PlatformTextSystem>,
+  text: &Arc<overflow::Text>,
   locale: &str,
   draw: impl FnOnce(&mut HeadlessAppContext) -> Result<AnyWindowHandle>,
-) -> Result<Vec<Clip>> {
-  let probe = Arc::new(overflow::Text::new(text.clone()));
-  let found = Rc::new(RefCell::new(Vec::new()));
+) -> Result<Found> {
+  let found = Rc::new(RefCell::new(Found::default()));
+  let texts = catalog(locale)?;
   let factory = {
-    let (probe, found, locale) = (probe.clone(), found.clone(), locale.to_owned());
+    let (text, found, locale, texts) = (text.clone(), found.clone(), locale.to_owned(), texts);
     move || -> Result<Option<Box<dyn PlatformHeadlessRenderer>>> {
       Ok(Some(Box::new(overflow::Renderer {
         atlas: Arc::default(),
-        text: probe.clone(),
+        text: text.clone(),
         found: found.clone(),
         locale: locale.clone(),
+        texts: texts.clone(),
       })))
     }
   };
-  let mut cx = HeadlessAppContext::with_platform(probe, Arc::new(app::Assets), factory);
+  let mut cx = HeadlessAppContext::with_platform(text.clone(), Arc::new(app::Assets), factory);
   let window = draw(&mut cx)?;
   cx.capture_screenshot(window)?;
   Ok(found.take())
 }
 
-fn probe(text: &Arc<dyn PlatformTextSystem>, case: &Case, locale: &str) -> Result<Vec<Clip>> {
+/// A [`ScrollArea`](widgets::scroll::ScrollArea) of the case, where it lies in one language.
+#[derive(Serialize)]
+struct Scroll {
+  locale: String,
+  rect: [f32; 4],
+}
+
+fn probe(text: &Arc<overflow::Text>, case: &Case, locale: &str) -> Result<(Found, Vec<Scroll>)> {
+  widgets::marks::MARKS.with_borrow_mut(HashMap::clear);
   let mut feeds = None;
-  let clips = probe_with(text, locale, |cx| {
-    let (window, kept) = open(cx, case, locale)?;
+  let found = probe_with(text, locale, |cx| {
+    let (window, kept) = open(cx, case, locale, 1.0)?;
     feeds = kept;
     Ok(window)
   })?;
   drop(feeds);
-  Ok(clips)
+  let scrolls = case.scrolls.iter().map(|name| {
+    let bounds = widgets::marks::MARKS.with_borrow(|marks| marks.get(name).copied());
+    let bounds = bounds.with_context(|| format!("{}: no scroll area {name:?}", case.name))?;
+    let sides = [bounds.left(), bounds.top(), bounds.size.width, bounds.size.height];
+    Ok(Scroll {
+      locale: locale.to_owned(),
+      rect: sides.map(f32::from),
+    })
+  });
+  Ok((found, scrolls.collect::<Result<_>>()?))
 }
 
 /// What one case produced, as `golden.rs` reads it from `manifest.json`.
@@ -1678,9 +1289,11 @@ struct Entry<'a> {
   file: &'a str,
   #[serde(flatten)]
   case: &'a Case,
+  scrolled: Vec<Scroll>,
   png: String,
   error: Option<String>,
   overflow: Vec<Clip>,
+  faults: Vec<Fault>,
 }
 
 #[derive(Serialize)]
@@ -1688,25 +1301,32 @@ struct Manifest<'a> {
   cases: Vec<Entry<'a>>,
 }
 
-/// A label wider than its box, a label that fits, and a paragraph taller than its box: the pass must
-/// find the first and the last and nothing else.
+/// A label wider than its box, a label that fits, a paragraph taller than its box, two texts that lie over
+/// each other, two with a background between them, a text of the app that ends in dots, a name that does, a
+/// text of the app behind a name that ends in dots after and before its date, a text that is wider than its
+/// button, one that is wider than its outlined button and one that fits: the pass must find the first, the
+/// third, the fourth, the sixth, the eighth, the ninth, the tenth and the eleventh, and nothing else.
 struct Sample;
 
 impl Render for Sample {
   fn render(&mut self, _: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
-    use gpui_kit::{ParentElement as _, div, px};
+    use gpui_kit::prelude::FluentBuilder as _;
+    use gpui_kit::{ParentElement as _, div};
     let label = |top: f32, width: f32| {
       div()
         .absolute()
-        .left(px(20.))
-        .top(px(top))
-        .w(px(width))
-        .h(px(24.))
+        .left(exact(20.))
+        .top(exact(top))
+        .w(exact(width))
+        .h(exact(24.))
         .overflow_hidden()
         .whitespace_nowrap()
         .child("Verbinding wordt verbroken")
     };
+    let behind = format!("A key \u{b7} {}", i18n::manager_expires("2027-06-30"));
     theme::text_root(div())
+      // The boxes are made for this size of the text, whatever the design.
+      .text_size(exact(theme::tokens::FONT_SIZE_BASE))
       .size_full()
       .relative()
       .child(label(20., 90.))
@@ -1714,20 +1334,76 @@ impl Render for Sample {
       .child(
         div()
           .absolute()
-          .left(px(20.))
-          .top(px(100.))
-          .w(px(120.))
-          .h(px(28.))
+          .left(exact(20.))
+          .top(exact(100.))
+          .w(exact(120.))
+          .h(exact(28.))
           .overflow_hidden()
           .child("Opnij kontrolearje en dan wer ferbine mei de tsjinner"),
       )
+      .children(
+        [
+          (380., 20., 70., i18n::main_manage_identities_title().to_owned()),
+          (380., 40., 70., "A long name of someone".to_owned()),
+          (20., 140., 130., behind.clone()),
+          (20., 160., 80., behind),
+        ]
+        .map(|(left, top, width, text)| {
+          div()
+            .absolute()
+            .left(exact(left))
+            .top(exact(top))
+            .w(exact(width))
+            .truncate()
+            .child(text)
+        }),
+      )
+      .children(
+        [
+          (100., "Disconnect", true),
+          (130., "Reconnect", false),
+          (160., "Stop", true),
+        ]
+        .map(|(top, text, filled)| {
+          div()
+            .absolute()
+            .left(exact(380.))
+            .top(exact(top))
+            .w(exact(50.))
+            .h(exact(24.))
+            .flex()
+            .justify_center()
+            .rounded(exact(6.))
+            .map(|button| match filled {
+              true => button.bg(theme::tokens::WHITE),
+              false => button.border_1().border_color(theme::tokens::WHITE),
+            })
+            .child(div().flex_none().whitespace_nowrap().child(text))
+        }),
+      )
+      .children([(20., false), (60., true)].map(|(top, covered)| {
+        div()
+          .absolute()
+          .left(exact(300.))
+          .top(exact(top + 100.))
+          .whitespace_nowrap()
+          .child("Portal")
+          .child(
+            div()
+              .absolute()
+              .left(exact(10.))
+              .top_0()
+              .when(covered, |label| label.bg(theme::tokens::WHITE))
+              .child("Gateway"),
+          )
+      }))
   }
 }
 
-fn self_test(text: &Arc<dyn PlatformTextSystem>) -> Result<Vec<Clip>> {
-  let clips = probe_with(text, LOCALE, |cx| {
-    cx.update(app::init);
-    let window = cx.open_window(size(gpui_kit::px(460.), gpui_kit::px(200.)), |_, cx| cx.new(|_| Sample))?;
+fn self_test(text: &Arc<overflow::Text>) -> Result<Vec<Clip>> {
+  let Found { clips, faults } = probe_with(text, LOCALE, |cx| {
+    cx.update(app::setup);
+    let window = cx.open_window(size(exact(460.), exact(200.)), |_, cx| cx.new(|_| Sample))?;
     let window: AnyWindowHandle = window.into();
     cx.simulate_window_scale_factor_change(window, 1.0);
     cx.run_until_parked();
@@ -1754,6 +1430,28 @@ fn self_test(text: &Arc<dyn PlatformTextSystem>) -> Result<Vec<Clip>> {
     clips.len() == narrow.len() + paragraph.len(),
     "unexpected clips: {clips:?}"
   );
+  let (dots, faults): (Vec<&str>, Vec<&str>) = faults
+    .iter()
+    .map(|fault| &*fault.what)
+    .partition(|what| what.ends_with("is not whole"));
+  ensure!(
+    faults
+      == [
+        "the texts of \"PortalGateway\" lie over each other",
+        "\"Disconnect\" is larger than its box",
+        "\"Reconnect\" is larger than its box",
+      ],
+    "the faults: {faults:?}"
+  );
+  let behind: Vec<bool> = dots
+    .iter()
+    .filter(|what| what.contains("A key"))
+    .map(|what| what.contains("20"))
+    .collect();
+  ensure!(
+    dots.len() == 3 && behind.len() == 2 && behind.contains(&true) && behind.contains(&false),
+    "the shortened texts: {dots:?}"
+  );
   Ok(clips)
 }
 
@@ -1761,6 +1459,7 @@ struct Args {
   cases: PathBuf,
   out: PathBuf,
   only: Vec<String>,
+  scale: f32,
   overflow: bool,
   self_test: bool,
 }
@@ -1779,6 +1478,7 @@ fn args() -> Result<Args> {
     cases: PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/cases")),
     out: default_out()?,
     only: Vec::new(),
+    scale: 1.0,
     overflow: true,
     self_test: false,
   };
@@ -1789,10 +1489,14 @@ fn args() -> Result<Args> {
       "--cases" => args.cases = value()?.into(),
       "--out" => args.out = value()?.into(),
       "--case" => args.only.push(value()?),
+      "--scale" => args.scale = value()?.parse().context("--scale is a number, such as 1.5")?,
       "--no-overflow" => args.overflow = false,
       "--self-test" => args.self_test = true,
       _ => {
-        bail!("usage: capture [--cases DIR] [--out DIR] [--case NAME]... [--no-overflow] | --self-test (unknown {arg})")
+        bail!(
+          "usage: capture [--cases DIR] [--out DIR] [--case NAME]... [--scale N] [--no-overflow] | --self-test \
+           (unknown {arg})"
+        )
       }
     }
   }
@@ -1804,8 +1508,10 @@ fn run() -> Result<bool> {
   views::pinned::NOW_MS.get_or_init(|| fixtures::NOW * 1000);
   views::pinned::VERSION.get_or_init(|| fixtures::VERSION);
   let text = gpui_kit::platform::current_platform(true).text_system();
+  text.add_fonts(theme::fonts::sources())?;
+  let probed = Arc::new(overflow::Text::new(text.clone()));
   if args.self_test {
-    for clip in self_test(&text)? {
+    for clip in self_test(&probed)? {
       println!(
         "capture: found {:?} cut on {:?} by {:?}",
         clip.text, clip.sides, clip.mask
@@ -1822,12 +1528,16 @@ fn run() -> Result<bool> {
       continue;
     }
     let png = format!("{}/{}.png", case.window.dir(), case.name);
-    let mut error = capture(&text, case, &args.out.join(&png)).err();
-    let mut overflow = Vec::new();
+    let mut error = capture(&text, case, args.scale, &args.out.join(&png)).err();
+    let (mut overflow, mut faults, mut scrolled) = (Vec::new(), Vec::new(), Vec::new());
     if args.overflow && error.is_none() {
-      for locale in OVERFLOW_LOCALES {
-        match probe(&text, case, locale) {
-          Ok(clips) => overflow.extend(clips),
+      for locale in i18n::Locale::ALL.map(i18n::Locale::code) {
+        match probe(&probed, case, locale) {
+          Ok((found, scrolls)) => {
+            overflow.extend(found.clips);
+            faults.extend(found.faults);
+            scrolled.extend(scrolls);
+          }
           Err(e) => {
             error = Some(e.context(format!("the {locale} overflow pass")));
             break;
@@ -1846,9 +1556,11 @@ fn run() -> Result<bool> {
     entries.push(Entry {
       file,
       case,
+      scrolled,
       png,
       error,
       overflow,
+      faults,
     });
   }
   let manifest = serde_json::to_string_pretty(&Manifest { cases: entries })?;

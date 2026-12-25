@@ -1,21 +1,24 @@
 //! The challenge cards under the compact hero while connecting (ui-main 7.6 to 7.9, 1.18, 5.1): the
-//! smart-card PIN, the MFA response, the gateway picker, the gateway sign-in and the browser wait.
+//! smart-card PIN, the MFA response, the gateway picker, the gateway sign-in, the browser wait and, on Windows, the
+//! network adapters of other programs.
 
 use gp_client_core::CertInfo;
 use gp_client_core::protocol::Gateway;
 use gp_client_core::session::ChallengeAnswer;
 use gp_client_core::session::snapshot::{
-  Challenge, ConnSnapshot, GatewayRow as Row, GatewaySignInPrompt, HandlerStatus, Latency,
+  Challenge, ConnSnapshot, GatewayRow as Row, GatewaySignInPrompt, HandlerStatus, Latency, OtherAdapter,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div, px, relative,
+  AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div, relative,
 };
 
 use super::{MainView, PinError, Secret};
 use crate::i18n;
 use crate::store::{self, GatewayChoice};
 use crate::theme::tokens::{PLACEHOLDER_UA, WARN_TEXT};
+use crate::theme::{px, text_px};
+use crate::views::editor::form;
 use crate::widgets::Mark as _;
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card;
@@ -35,8 +38,12 @@ impl MainView {
         card,
         module,
         certs,
-        preselect,
-      } => self.pin_card(card, module, certs, preselect.as_deref(), cx),
+        missing,
+        ..
+      } => {
+        let chosen = self.store.read(cx).ui.prompt.chosen_cert(conn.challenge.as_ref());
+        self.pin_card(card, module, certs, chosen.as_deref(), *missing, cx)
+      }
       Challenge::Mfa { message, .. } => self.mfa_card(message, cx),
       Challenge::Gateway {
         prompt_id,
@@ -45,18 +52,9 @@ impl MainView {
       } => self.gateway_card(conn, *prompt_id, preferred, gateways, cx),
       Challenge::GatewaySignIn { gateway, prompt, .. } => self.sign_in_card(gateway, prompt, cx),
       Challenge::BrowserWait { paste_error, handler } => self.browser_card(*paste_error, handler, cx),
+      Challenge::OtherAdapters { adapters } => self.adapters_card(adapters, cx),
     };
     Some(card)
-  }
-
-  /// The certificate the PIN answer carries: the user's pick, else the prompt's, else the first.
-  fn chosen_cert(&self, certs: &[CertInfo], preselect: Option<&str>, cx: &Context<Self>) -> Option<String> {
-    let picked = self.store.read(cx).ui.prompt.certificate.clone();
-    let listed = |uri: &str| certs.iter().any(|c| c.uri() == uri);
-    picked
-      .filter(|uri| listed(uri))
-      .or_else(|| preselect.filter(|uri| listed(uri)).map(str::to_owned))
-      .or_else(|| certs.first().map(CertInfo::uri))
   }
 
   fn pin_card(
@@ -64,7 +62,8 @@ impl MainView {
     card: &str,
     module: &str,
     certs: &[CertInfo],
-    preselect: Option<&str>,
+    chosen: Option<&str>,
+    missing: bool,
     cx: &mut Context<Self>,
   ) -> AnyElement {
     let choices: Vec<Choice> = certs
@@ -75,16 +74,19 @@ impl MainView {
           .icon(Icon::SmartCard)
       })
       .collect();
-    let chosen = self.chosen_cert(certs, preselect, cx);
     self.certificate.update(cx, |state, cx| {
       if state.choices() != choices.as_slice() {
         state.set_choices(choices, cx);
       }
-      if state.selected_value().as_deref() != chosen.as_deref() {
-        state.select(chosen.as_deref(), cx);
+      if state.selected_value().as_deref() != chosen {
+        state.select(chosen, cx);
       }
     });
-    let sub = if card.is_empty() {
+    let sub = if cfg!(windows) && certs.is_empty() {
+      i18n::pin_no_certs_windows().to_owned()
+    } else if missing {
+      i18n::manager_cert_missing_windows().to_owned()
+    } else if card.is_empty() {
       i18n::pin_prompt_default().to_owned()
     } else {
       i18n::pin_prompt_device(card)
@@ -94,7 +96,11 @@ impl MainView {
       _ => i18n::pin_card_generic().to_owned(),
     };
     let module = module.rsplit('/').next().unwrap_or_default();
-    let module = if module.is_empty() {
+    let module = if !certs.is_empty() {
+      i18n::common_select()
+    } else if cfg!(windows) {
+      i18n::manager_no_certs()
+    } else if module.is_empty() {
       i18n::pin_card_token()
     } else {
       module
@@ -125,7 +131,7 @@ impl MainView {
         div().mt(px(16.)).child(
           Button::new("pin-unlock", Kind::Challenge)
             .label(i18n::pin_unlock())
-            .disabled(empty || (!certs.is_empty() && chosen.is_none()))
+            .disabled(empty || unchosen(certs, chosen))
             .on_click(move |window, cx| submit(window, cx)),
         ),
       )
@@ -133,12 +139,15 @@ impl MainView {
   }
 
   pub(super) fn submit_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    let Some(Challenge::Pin { certs, preselect, .. }) = self.store.read(cx).conn.challenge.clone() else {
+    let store = self.store.read(cx);
+    let challenge = store.conn.challenge.as_ref();
+    let Some(Challenge::Pin { certs, .. }) = challenge else {
       return;
     };
-    let chosen = self.chosen_cert(&certs, preselect.as_deref(), cx);
+    let chosen = store.ui.prompt.chosen_cert(challenge);
+    let unchosen = unchosen(certs, chosen.as_deref());
     let pin = self.secret(Secret::Pin, cx);
-    if !certs.is_empty() && chosen.is_none() {
+    if unchosen {
       self.local.pin_error = Some(PinError::PickCert);
     } else if pin.is_empty() {
       self.local.pin_error = Some(PinError::Enter);
@@ -399,6 +408,7 @@ impl MainView {
       HandlerStatus::Registered => None,
       HandlerStatus::Override { file, .. } => Some(i18n::sso_handler_override(file.display())),
       HandlerStatus::LxqtToolMissing => Some(i18n::sso_handler_lxqt().to_owned()),
+      HandlerStatus::OtherProgram => Some(i18n::sso_handler_other_program().to_owned()),
     };
     let cancel = self.act(cx, |_, _, cx| store::core(cx).answer(ChallengeAnswer::Cancel));
     ChallengeCard::new("chal-browser", Icon::GlobePortal, i18n::sso_window_title())
@@ -406,7 +416,7 @@ impl MainView {
       .children(problem.map(|text| {
         div()
           .mt(px(14.))
-          .text_size(px(11.5))
+          .text_size(text_px(11.5))
           .line_height(relative(1.5))
           .text_color(WARN_TEXT)
           .child(text)
@@ -432,6 +442,30 @@ impl MainView {
       .into_any_element()
   }
 
+  /// The tunnel can remove or stop `adapters`, so another VPN may stop working.
+  fn adapters_card(&self, adapters: &[OtherAdapter], cx: &mut Context<Self>) -> AnyElement {
+    let names: Vec<&str> = adapters.iter().map(|adapter| adapter.name.as_str()).collect();
+    let answer = |answer: fn() -> ChallengeAnswer| self.act(cx, move |_, _, cx| store::core(cx).answer(answer()));
+    let connect = answer(|| ChallengeAnswer::AllowAdapters);
+    let cancel = answer(|| ChallengeAnswer::Cancel);
+    ChallengeCard::new("chal-adapters", Icon::Warning, i18n::adapters_title())
+      .sub(i18n::adapters_sub(names.join(", ")))
+      .wrap_sub()
+      .child(
+        div().mt(px(16.)).child(
+          Button::new("adapters-connect", Kind::Challenge)
+            .label(i18n::adapters_connect())
+            .on_click(move |window, cx| connect(window, cx)),
+        ),
+      )
+      .child(challenge::links(vec![
+        Link::new("adapters-cancel", i18n::common_cancel())
+          .on_click(move |window, cx| cancel(window, cx))
+          .into_any_element(),
+      ]))
+      .into_any_element()
+  }
+
   pub(super) fn submit_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     if !matches!(self.store.read(cx).conn.challenge, Some(Challenge::BrowserWait { .. })) {
       return;
@@ -446,8 +480,17 @@ impl MainView {
   }
 }
 
+/// Whether a certificate has to be chosen first. Without a list Linux uses that of the identity; what Windows does not
+/// list cannot be used.
+fn unchosen(certs: &[CertInfo], chosen: Option<&str>) -> bool {
+  chosen.is_none() && (cfg!(windows) || !certs.is_empty())
+}
+
 /// `cert.display` of 1.6.1: the holder, the device and its PIV slot.
 fn cert_label(cert: &CertInfo) -> String {
+  if cert.from_windows() {
+    return form::cert_label(cert);
+  }
   let model = if cert.model.trim().is_empty() {
     i18n::pin_card_generic()
   } else {
@@ -458,6 +501,9 @@ fn cert_label(cert: &CertInfo) -> String {
 
 /// The slot's purpose and the expiry.
 fn cert_sub(cert: &CertInfo) -> String {
+  if cert.from_windows() {
+    return form::cert_sub(cert);
+  }
   let slot = if cert.slot.is_empty() {
     i18n::main_cert_id(&cert.id)
   } else {

@@ -26,7 +26,7 @@ use gp_client_core::protocol::IpPreference;
 use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::{
   AnyView, App, AppContext as _, Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Point, Render,
-  ScrollHandle, Styled, Subscription, Task, Window, div, point, px,
+  ScrollHandle, Styled, Subscription, Task, Window, div, point,
 };
 
 pub(crate) use session::Session;
@@ -35,6 +35,7 @@ use session::{Hint, Tab};
 use crate::i18n;
 use crate::store::{self, DISCARD_WINDOW, EditorState, Store};
 use crate::theme::motion::T_IDN_SLIDE;
+use crate::theme::px;
 use crate::widgets::dropdown::{Choice, DropdownEvent, DropdownState};
 use crate::widgets::field::FieldState;
 
@@ -162,7 +163,10 @@ impl Text {
       Text::Portal => d.portal = value,
       Text::Username => d.username = value,
       Text::Password => d.password = value.into(),
-      Text::Pin => d.pin = value.into(),
+      Text::Pin => {
+        d.pin = value.into();
+        editor.session.pin_typed = true;
+      }
       Text::CertFile => d.cert_file = value,
       Text::KeyFile => d.key_file = value,
       Text::KeyPassword => d.key_password = value.into(),
@@ -279,7 +283,12 @@ impl Pick {
         if let Some((draft, uri)) = draft.and_then(|d| Some((d, d.cert_uri()?)))
           && !choices.iter().any(|c| c.value.as_ref() == uri)
         {
-          choices.push(Choice::new(uri, i18n::manager_cert_not_present()).sub(form::missing_cert_sub(draft)));
+          let missing = Choice::new(uri, i18n::manager_cert_not_present());
+          choices.push(if cfg!(windows) {
+            missing
+          } else {
+            missing.sub(form::missing_cert_sub(draft))
+          });
         }
         choices
       }
@@ -356,7 +365,6 @@ enum Toggle {
   AsGateway,
   StoreCert,
   StorePin,
-  Remember,
   DisableIpv6,
   NoDtls,
   Hip,
@@ -371,7 +379,6 @@ impl Toggle {
       Toggle::AsGateway => d.as_gateway,
       Toggle::StoreCert => form::store_cert(d),
       Toggle::StorePin => form::store_pin(d),
-      Toggle::Remember => d.remember_sign_in,
       Toggle::DisableIpv6 => d.disable_ipv6,
       Toggle::NoDtls => d.no_dtls,
       Toggle::Hip => d.hip,
@@ -386,7 +393,6 @@ impl Toggle {
       Toggle::AsGateway => d.as_gateway = on,
       Toggle::StoreCert => d.ask_cert = !on,
       Toggle::StorePin => d.ask_pin = !on,
-      Toggle::Remember => d.remember_sign_in = on,
       Toggle::DisableIpv6 => d.disable_ipv6 = on,
       Toggle::NoDtls => d.no_dtls = on,
       Toggle::Hip => d.hip = on,
@@ -657,8 +663,7 @@ impl Editor {
             .cloned();
           if let (Some(d), Some(cert)) = (editor.draft.as_mut(), cert) {
             first = d.cert_id.is_empty();
-            d.cert_id = cert.id;
-            d.cert_manufacturer = cert.manufacturer;
+            form::choose_cert(d, &cert);
           }
         });
         if first {
