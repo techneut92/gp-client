@@ -75,6 +75,14 @@ struct Clip {
   sides: Vec<String>,
 }
 
+/// A text that is not whole, without a mask that cuts it.
+#[derive(Debug, Clone, Deserialize)]
+struct Fault {
+  locale: String,
+  what: String,
+  rect: [f32; 4],
+}
+
 #[derive(Debug, Deserialize)]
 struct Entry {
   file: String,
@@ -88,6 +96,7 @@ struct Entry {
   png: String,
   error: Option<String>,
   overflow: Vec<Clip>,
+  faults: Vec<Fault>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -330,18 +339,17 @@ fn judge<'a>(entry: &'a Entry, out: &Path) -> Row<'a> {
 }
 
 fn finish(mut row: Row<'_>) -> Row<'_> {
-  if !row.clipped.is_empty() {
-    let texts: Vec<String> = row
-      .clipped
-      .iter()
-      .map(|c| {
-        format!(
-          "{}: {:?} at {:?} cut {:?} by {:?}",
-          c.locale, c.text, c.rect, c.sides, c.mask
-        )
-      })
-      .collect();
-    let message = format!("clipped text: {}", texts.join("; "));
+  let clipped = row.clipped.iter().map(|c| {
+    format!(
+      "{}: {:?} at {:?} cut {:?} by {:?}",
+      c.locale, c.text, c.rect, c.sides, c.mask
+    )
+  });
+  let faults = row.entry.faults.iter();
+  let faults = faults.map(|fault| format!("{}: {} at {:?}", fault.locale, fault.what, fault.rect));
+  let texts: Vec<String> = clipped.chain(faults).collect();
+  if !texts.is_empty() {
+    let message = format!("texts that do not fit: {}", texts.join("; "));
     row.verdict = match row.verdict {
       Verdict::Fail(e) => Verdict::Fail(format!("{e}; {message}")),
       _ => Verdict::Fail(message),
@@ -439,6 +447,15 @@ fn report(rows: &[Row<'_>], out: &Path) -> std::io::Result<()> {
         clip.mask
       );
     }
+    for fault in &e.faults {
+      let _ = writeln!(
+        html,
+        "<p class=\"fail\">{}: {} at {:?}</p>",
+        escape(&fault.locale),
+        escape(&fault.what),
+        fault.rect
+      );
+    }
   }
   html.push_str("</body></html>\n");
   std::fs::write(out.join("report.html"), html)
@@ -472,7 +489,7 @@ fn capture_command() -> Command {
 }
 
 #[test]
-fn every_case_matches_its_golden_and_no_translation_is_clipped() {
+fn every_case_matches_its_golden_and_every_translation_fits() {
   let out = capture_dir();
   let status = capture_command()
     .arg("--out")
@@ -514,7 +531,7 @@ fn every_case_matches_its_golden_and_no_translation_is_clipped() {
 }
 
 #[test]
-fn the_overflow_pass_finds_clipped_text() {
+fn the_overflow_pass_finds_texts_that_do_not_fit() {
   let output = capture_command()
     .arg("--self-test")
     .output()
@@ -710,6 +727,7 @@ fn a_case_fails_without_a_golden_unless_it_is_pending_and_with_a_wrong_one_eithe
     png: format!("main/{name}.png"),
     error: None,
     overflow: Vec::new(),
+    faults: Vec::new(),
   };
   let out = tempfile::tempdir().unwrap();
   let judged = |entry: &Entry| judge(entry, out.path()).verdict;

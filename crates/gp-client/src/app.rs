@@ -80,9 +80,14 @@ fn drain(mut commands: UnboundedReceiver<UiCmd>, cx: &mut App) {
 /// The toolkit, widget keys, fonts and window registry, before the first window opens; the capture runs
 /// it too.
 pub(crate) fn init(cx: &mut App) {
+  theme::fonts::register(cx);
+  setup(cx);
+}
+
+/// `init` for a text system that has the fonts already.
+pub(crate) fn setup(cx: &mut App) {
   gpui_kit::init(cx);
   widgets::init(cx);
-  theme::fonts::register(cx);
   windows::init(cx);
 }
 

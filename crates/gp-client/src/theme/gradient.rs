@@ -1,9 +1,10 @@
 //! Linear gradients (theme-i18n 2.8) and the exact radial body background (theme-i18n 3.1).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui_kit::{App, Background, Global, RenderImage, Rgba, linear_color_stop, linear_gradient};
+use gpui_kit::{Background, RenderImage, Rgba, linear_color_stop, linear_gradient};
 use image::{Frame, RgbaImage};
 
 use super::tokens::*;
@@ -96,18 +97,16 @@ pub fn render_body(width: u32, height: u32) -> RenderImage {
   RenderImage::new([Frame::new(image)])
 }
 
-#[derive(Default)]
-struct BodyCache(HashMap<(u32, u32), Arc<RenderImage>>);
-
-impl Global for BodyCache {}
+thread_local! {
+  static BODIES: RefCell<HashMap<(u32, u32), Arc<RenderImage>>> = RefCell::default();
+}
 
 /// One image per device size; the three windows and any scale factor each render it once.
-pub fn body_background(width: u32, height: u32, cx: &mut App) -> Arc<RenderImage> {
-  cx.default_global::<BodyCache>()
-    .0
-    .entry((width, height))
-    .or_insert_with(|| Arc::new(render_body(width, height)))
-    .clone()
+pub fn body_background(width: u32, height: u32) -> Arc<RenderImage> {
+  BODIES.with_borrow_mut(|bodies| {
+    let body = bodies.entry((width, height));
+    body.or_insert_with(|| Arc::new(render_body(width, height))).clone()
+  })
 }
 
 #[cfg(test)]

@@ -38,11 +38,11 @@ impl SurfaceView {
 }
 
 impl Render for SurfaceView {
-  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+  fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
     let size = self.surface.size();
     let scale = window.scale_factor();
     let device = |logical: gpui_kit::Pixels| (f32::from(logical) * scale).round() as u32;
-    let background = gradient::body_background(device(size.width), device(size.height), cx);
+    let background = gradient::body_background(device(size.width), device(size.height));
     theme::text_root(div())
       .relative()
       .flex()

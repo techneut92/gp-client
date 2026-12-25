@@ -68,12 +68,16 @@ app = "backend-missing"
 
 [[case.clip]]
 rect = [-8, 39, 361, 579]
-reason = "the backend screen scrolls; in nl and fy the install commands continue below the fold"
+reason = "the backend screen scrolls; in some languages the install commands continue below the fold"
 
 [[case]]
 name = "backend-too-old"
 window = "main"
 app = "backend-too-old"
+
+[[case.clip]]
+rect = [-8, 39, 361, 579]
+reason = "the backend screen scrolls; in some languages the install commands continue below the fold"
 
 [[case]]
 name = "backend-too-new"
@@ -103,6 +107,10 @@ window = "main"
 app = "vault"
 stage = ["open:identity"]
 phase_ms = 300
+
+[[case.clip]]
+rect = [31, 334, 283, 185]
+reason = "the list of identities scrolls, and goes on below its edge"
 
 [[case]]
 name = "idle-card"
@@ -199,7 +207,7 @@ reason = "the list scrolls: three gateways and the name of the fourth fit"
 
 [[case.clip]]
 rect = [19, 280, 307, 162]
-reason = "the same list, below a title of two lines in nl and fy"
+reason = "the same list, below a title of two lines in some languages"
 
 [[case]]
 name = "gateway-password"
