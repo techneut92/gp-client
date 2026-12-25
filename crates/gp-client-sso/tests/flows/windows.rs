@@ -15,7 +15,7 @@ fn version_names_webview2() {
   assert_eq!(ended.code, Some(0));
   let line = ended.stdout.trim();
   let version = line
-    .strip_prefix(&format!("gp-client-sso {} (WebView2 ", env!("CARGO_PKG_VERSION")))
+    .strip_prefix(&format!("gp-client-sso {} (WebView2 ", gp_sso::APP_VERSION))
     .and_then(|rest| rest.strip_suffix(')'))
     .unwrap();
   assert_eq!(version.split('.').count(), 4, "{line}");

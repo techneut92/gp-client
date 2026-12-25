@@ -329,6 +329,11 @@ pub fn version_cmp(a: &str, b: &str) -> Option<Ordering> {
   Some(parse_version(a)?.cmp_precedence(&parse_version(b)?))
 }
 
+/// Whether an app that runs as `running` is offered `release`: a release candidate also gets the release it became.
+pub(crate) fn replaces(release: &str, running: &str) -> bool {
+  version_cmp(release, running) == Some(Ordering::Greater)
+}
+
 /// A release server on loopback for tests (design 7.2).
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod stub {
@@ -512,6 +517,7 @@ mod tests {
     for (version, usable) in [
       ("1.7.0", true),
       ("1.9.3", true),
+      ("1.9.0-rc.1", true),
       ("1.7.0-rc.1", false),
       ("1.6.9", false),
       ("2.0.0", false),
@@ -641,11 +647,47 @@ mod tests {
     assert_eq!(paths.lock().unwrap()[0], "/repos/o/ok/releases?per_page=10&page=1");
   }
 
+  /// What an app that runs as `running` is offered when GitHub lists `tags`. None of them is flagged as a
+  /// pre-release, so that only the tag can say it.
+  async fn offered(running: &str, tags: &[&str]) -> Option<String> {
+    let page = stub::listing(&APP, tags);
+    let server = serve(move |_| Reply::Json(200, page.clone())).await;
+    let updates = Updates::new(lookup(server.url(), Duration::from_secs(10)));
+    let release = updates.latest(&APP, false, Instant::now()).await.ok()?;
+    replaces(&release.version, running).then_some(release.version)
+  }
+
+  #[tokio::test]
+  async fn a_release_candidate_gets_its_release_and_nobody_gets_a_release_candidate() {
+    for (running, tags, expected) in [
+      ("2.2.0-rc.1", &["v2.2.0-rc.2", "v2.2.0-rc.1", "v2.1.0"][..], None),
+      ("2.2.0-rc.1", &["v2.3.0-rc.1", "v2.2.0-rc.1"], None),
+      (
+        "2.2.0-rc.1",
+        &["v2.2.0", "v2.2.0-rc.2", "v2.2.0-rc.1", "v2.1.0"],
+        Some("2.2.0"),
+      ),
+      ("2.2.0-rc.10", &["v2.2.0", "v2.2.0-rc.10"], Some("2.2.0")),
+      ("2.2.0-rc.1", &["v2.2.1", "v2.2.0"], Some("2.2.1")),
+      ("2.2.0", &["v2.3.0-rc.1", "v2.2.0", "v2.2.0-rc.1"], None),
+      ("2.1.0", &["v2.2.0-rc.1", "v2.1.0"], None),
+    ] {
+      assert_eq!(
+        offered(running, tags).await.as_deref(),
+        expected,
+        "{running} with {tags:?}"
+      );
+    }
+  }
+
   /// A newest release outside 1.x, or an older line released last, does not hide the newest usable
   /// backend.
   #[tokio::test]
   async fn the_backend_lookup_finds_the_newest_usable_release() {
-    let page = stub::listing(&BACKEND, &["v2.0.0", "v1.6.10", "v1.9.3", "v1.10.0-rc.1", "v1.7.0"]);
+    let page = stub::listing(
+      &BACKEND,
+      &["v2.0.0", "v1.6.10", "v1.9.3", "v1.10.0-rc.1", "v1.9.4-rc.1", "v1.7.0"],
+    );
     let server = serve(move |_| Reply::Json(200, page.clone())).await;
     let updates = Updates::new(lookup(server.url(), Duration::from_secs(10)));
     assert_eq!(

@@ -41,7 +41,7 @@ fn main() {
   match (args.next(), args.next()) {
     (None, _) => {}
     (Some(flag), None) if flag == "--version" => {
-      println!("gp-client-sso {} ({})", env!("CARGO_PKG_VERSION"), window::toolkits());
+      println!("gp-client-sso {} ({})", gp_sso::APP_VERSION, window::toolkits());
       return;
     }
     _ => end::finish(end::internal(

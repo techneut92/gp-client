@@ -100,6 +100,10 @@ versions **independently** of the backend (which the GUI updates from
 - **The example in the VPNC script field** is the path of the script that comes
   with the backend, `/usr/libexec/gpclient/vpnc-script`
   ([#51](https://github.com/techneut92/gp-client/issues/51)).
+- **A release candidate says that it is one.** `--version`, the settings, the
+  diagnostics and the log name it `X.Y.Z-rc.N`, and it is offered `X.Y.Z` as an
+  update when that is released. That of 2.0.0 said that it was 2.0.0, so it was not.
+  As before, no version is offered a release candidate.
 
 ### Removed
 - **The choice of a tunnel engine.** Which engine runs is up to the backend. An

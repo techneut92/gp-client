@@ -861,6 +861,21 @@ mod tests {
     );
     assert_eq!(running_as(&app), format!("{} (dnf)", i18n::settings_running_package()));
 
+    let mut candidate = snapshot(APP_VERSION, "1.9.0");
+    if let Some(backend) = &mut candidate.system.backend {
+      backend.version = "1.9.0-rc.1 (abcdef123)".into();
+    }
+    assert_eq!(backend_text(&candidate), "v1.9.0-rc.1");
+    assert_eq!(
+      backend_cell(&candidate),
+      Cell::Available {
+        from: "v1.9.0-rc.1".into(),
+        to: "1.9.0".into()
+      }
+    );
+    candidate.updates.backend = Some(Ok(release("1.8.0")));
+    assert_eq!(backend_cell(&candidate), Cell::Current);
+
     let mut unknown = AppSnapshot::default();
     assert_eq!(
       (backend_text(&unknown), running_as(&unknown)),

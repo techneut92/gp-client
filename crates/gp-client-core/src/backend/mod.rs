@@ -205,6 +205,14 @@ mod tests {
   }
 
   #[test]
+  fn a_release_candidate_of_the_backend_counts_by_its_range() {
+    let read = GateRead::answered(Some((5, 6)), Some("1.9.0-rc.1 (abcdef123)".into()), Vec::new());
+    assert_eq!(read.gate, BackendGate::Ok);
+    let release = read.info.and_then(|info| info.release()).unwrap();
+    assert_eq!(release.to_string(), "1.9.0-rc.1");
+  }
+
+  #[test]
   fn decode_errors_never_quote_the_input() {
     let error = serde_json::from_str::<u64>("\"cookie-ABCDEF\"").unwrap_err();
     let CallError::Failed(failure) = undecodable("TakeIssuedSignIn", &error) else {

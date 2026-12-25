@@ -28,6 +28,7 @@ mod windows;
 use std::process::ExitCode;
 
 use gp_client_core::single_instance::{self, Instance};
+use gp_client_core::system::APP_VERSION;
 use gp_client_core::{Core, CoreOptions};
 
 fn main() -> ExitCode {
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
     Instance::Forwarded { accepted: false } => return ExitCode::FAILURE,
     Instance::Unguarded => None,
   };
+  tracing::info!("{} starts", version());
   let core = match Core::start(options) {
     Ok(core) => core,
     Err(e) => {
@@ -88,11 +90,10 @@ fn version() -> String {
   .into_iter()
   .filter_map(|(name, on)| on.then_some(name))
   .collect();
-  let version = concat!("gp-client ", env!("CARGO_PKG_VERSION"));
   if features.is_empty() {
-    version.to_owned()
+    format!("gp-client {APP_VERSION}")
   } else {
-    format!("{version} ({})", features.join(", "))
+    format!("gp-client {APP_VERSION} ({})", features.join(", "))
   }
 }
 

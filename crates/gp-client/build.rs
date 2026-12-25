@@ -650,12 +650,12 @@ fn resources(manifest: &Path) {
     "cargo:rerun-if-changed={}",
     manifest.join("../../assets/icons/gp-client.ico").display()
   );
-  let version = |part: &str| std::env::var(format!("CARGO_PKG_VERSION{part}")).expect("cargo sets the version");
+  let version = |name: &str| std::env::var(name).expect("cargo sets the version");
   let macros = [
-    format!("APP_MAJOR={}", version("_MAJOR")),
-    format!("APP_MINOR={}", version("_MINOR")),
-    format!("APP_PATCH={}", version("_PATCH")),
-    format!("APP_VERSION=\"{}\"", version("")),
+    format!("APP_MAJOR={}", version("CARGO_PKG_VERSION_MAJOR")),
+    format!("APP_MINOR={}", version("CARGO_PKG_VERSION_MINOR")),
+    format!("APP_PATCH={}", version("CARGO_PKG_VERSION_PATCH")),
+    format!("APP_VERSION=\"{}\"", version("DEP_GP_CLIENT_VERSION")),
   ];
   embed_resource::compile(&file, embed_resource::ParamsMacros(macros))
     .manifest_required()

@@ -167,7 +167,7 @@ fn version_names_the_toolkits() {
   assert_eq!(ended.code, Some(0));
   let line = ended.stdout.trim();
   let rest = line
-    .strip_prefix(&format!("gp-client-sso {} (GTK 4.", env!("CARGO_PKG_VERSION")))
+    .strip_prefix(&format!("gp-client-sso {} (GTK 4.", gp_sso::APP_VERSION))
     .unwrap();
   assert!(rest.contains(", WebKitGTK 2.") && rest.ends_with(')'), "{line}");
 }

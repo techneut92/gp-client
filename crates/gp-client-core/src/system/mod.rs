@@ -19,6 +19,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub use gp_sso::APP_VERSION;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::handle::CoreHandle;
@@ -29,8 +30,6 @@ use script::Exit;
 pub use updates::version_cmp;
 use updates::{Lookup, Updates};
 
-/// This app's version.
-pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The oldest backend 2.0 speaks; install steps name it until a release lookup answers.
 pub const FIRST_BACKEND: &str = "1.7.0";
 /// How long a restart or a self-update waits for the start-up detection.
@@ -301,7 +300,7 @@ impl AppSnapshot {
   /// The GP Client release newer than this app, once a lookup found one.
   pub fn app_update(&self) -> Option<&Release> {
     let release = self.updates.app.as_ref()?.as_ref().ok()?;
-    (version_cmp(&release.version, APP_VERSION) == Some(Ordering::Greater)).then_some(release)
+    updates::replaces(&release.version, APP_VERSION).then_some(release)
   }
 
   /// The backend release to update to: newer than the running service and than what an install
@@ -551,7 +550,7 @@ impl System {
       Ok(release) => release,
       Err(e) => return Err(failed(&format!("release lookup failed: {e:?}"))),
     };
-    if version_cmp(&release.version, APP_VERSION) != Some(Ordering::Greater) {
+    if !updates::replaces(&release.version, APP_VERSION) {
       return Err(failed(&format!("no release newer than {APP_VERSION}")));
     }
     Ok(release.version)
@@ -745,7 +744,7 @@ mod tests {
     version.to_string()
   }
 
-  /// A release candidate of this build's release, which is no update.
+  /// The first release candidate of this build's release, which is no update.
   fn app_candidate() -> String {
     let version = semver::Version::parse(APP_VERSION).unwrap();
     format!("{}.{}.{}-rc.1", version.major, version.minor, version.patch)
@@ -809,7 +808,10 @@ mod tests {
       !backend("1.7.0", ok, Some("1.7.0+build (abcdef123)")),
       "build metadata is no update"
     );
-    assert!(backend("1.7.0", ok, Some("1.7.0-rc.1 (abcdef123)")));
+    let candidate = Some("1.9.0-rc.1 (abcdef123)");
+    assert!(backend("1.9.0", ok, candidate), "the release that it became");
+    assert!(backend("1.9.1", ok, candidate));
+    assert!(!backend("1.8.0", ok, candidate), "nothing before it");
     assert!(
       backend("1.7.0", Some(BackendGate::TooOld), None),
       "a 1.6.x service has no version"
