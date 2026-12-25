@@ -13,9 +13,15 @@ pub mod sso;
 pub mod system;
 pub mod vault;
 
+#[cfg(any(windows, test))]
+#[path = "windows/adapters.rs"]
+mod adapters;
 #[cfg_attr(windows, path = "windows/autostart.rs")]
 mod autostart;
 mod backend;
+#[cfg(any(windows, test))]
+#[path = "windows/card_keys.rs"]
+mod card_keys;
 mod card_pins;
 #[cfg(windows)]
 #[path = "windows/cards.rs"]

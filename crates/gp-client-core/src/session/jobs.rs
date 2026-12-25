@@ -17,6 +17,8 @@ use super::snapshot::{Challenge, CoreEvent, GatewaySignInPrompt, Step};
 use super::{Notice, ProxyRefusal};
 use crate::backend::{Backend, CallError, internal};
 use crate::card_pins::Given;
+#[cfg(windows)]
+use crate::cards::Found;
 use crate::config::SsoGraphics;
 use crate::identity::{AuthMethod, Identity, LastCert};
 use crate::paths;
@@ -37,11 +39,15 @@ const FILE_READ_LIMIT: Duration = Duration::from_secs(10);
 /// How often the PIN prompt looks at the certificates that Windows lists.
 const CARD_POLL: Duration = Duration::from_secs(2);
 
+/// How long a connect waits for the look at the network adapters of others.
+const ADAPTER_LIMIT: Duration = Duration::from_secs(3);
+
 /// What the user hands a running job.
 pub(super) enum Input {
   Pin { pin: Zeroizing<String>, cert_uri: String },
   Paste(String),
   Callback { url: String, reply: oneshot::Sender<bool> },
+  AllowAdapters,
 }
 
 pub(super) enum JobEvent {
@@ -156,6 +162,7 @@ impl JobCtx {
       // A backend without the feature ends the attempt here, before anything is asked for.
       self.call(self.backend.takes_proxy()).await?;
     }
+    self.other_adapters().await?;
     let given;
     (target.client_certificate, given) = self.client_certificate(&identity).await?;
     let pending = identity.sso_forget_pending;
@@ -252,6 +259,49 @@ impl JobCtx {
     }
   }
 
+  /// Asks before the tunnel can remove or stop the network adapter of another program, once for each adapter. It is a
+  /// courtesy: without a look it goes on.
+  async fn other_adapters(&mut self) -> Result<(), DisconnectReason> {
+    let Some(look) = self.core.env.other_adapters.clone() else {
+      return Ok(());
+    };
+    let looked = tokio::time::timeout(ADAPTER_LIMIT, tokio::task::spawn_blocking(move || look()));
+    let found = tokio::select! {
+      biased;
+      () = self.cancel.cancelled() => return Err(DisconnectReason::User),
+      found = looked => found,
+    };
+    let Ok(Ok(mut adapters)) = found else {
+      tracing::warn!("no look at the network adapters of other programs, so nothing is asked");
+      return Ok(());
+    };
+    let allowed = self.core.config().allowed_adapters;
+    adapters.retain(|adapter| !allowed.iter().any(|id| id.eq_ignore_ascii_case(&adapter.id)));
+    if adapters.is_empty() {
+      return Ok(());
+    }
+    let ids = adapters.iter().map(|adapter| adapter.id.clone()).collect();
+    self.local(None, Some(Challenge::OtherAdapters { adapters }));
+    loop {
+      tokio::select! {
+        biased;
+        () = self.cancel.cancelled() => return Err(DisconnectReason::User),
+        input = self.inputs.recv() => match input {
+          None => return Err(DisconnectReason::User),
+          Some(Input::AllowAdapters) => break,
+          Some(Input::Callback { reply, .. }) => {
+            let _ = reply.send(false);
+          }
+          Some(Input::Pin { .. } | Input::Paste(_)) => {}
+        },
+      }
+    }
+    self.local(None, None);
+    let core = Arc::clone(&self.core);
+    let _ = tokio::task::spawn_blocking(move || core.allow_adapters(ids)).await;
+    Ok(())
+  }
+
   /// With the PIN in it when it is that of a smart card.
   async fn client_certificate(
     &mut self,
@@ -296,7 +346,11 @@ impl JobCtx {
           (uri, pin)
         }
       };
-      let request = card_request(&self.core, &uri, &pin).await;
+      let request = tokio::select! {
+        biased;
+        () = self.cancel.cancelled() => return Err(DisconnectReason::User),
+        request = card_request(&self.core, &uri, &pin) => request,
+      };
       if let Some(request) = request.map_err(|failure| DisconnectReason::Failed { failure })? {
         return Ok((request, (uri, pin)));
       }
@@ -330,18 +384,21 @@ impl JobCtx {
           .as_ref()
           .is_some_and(|stored| !certs.iter().any(|c| c.uri() == *stored))
     };
-    let show = |certs: &[CertInfo]| {
-      let missing = missing(certs);
-      let stored = stored.as_deref().filter(|_| !missing);
-      Challenge::Pin {
-        card: card.clone(),
-        module: module.clone(),
-        certs: certs.to_vec(),
-        preselect: preselect(stored, identity.last_cert.as_ref(), certs),
-        missing,
-      }
+    let last = identity.last_cert.as_ref();
+    let show = |certs: &[CertInfo]| Challenge::Pin {
+      card: card.clone(),
+      module: module.clone(),
+      certs: certs.to_vec(),
+      preselect: if cfg!(windows) {
+        let last = last.map(|l| pkcs11::cert_uri(&l.manufacturer, &l.id));
+        let listed: Vec<_> = certs.iter().map(CertInfo::uri).collect();
+        preselect_present([stored.clone(), last], &listed)
+      } else {
+        preselect(stored.as_deref(), last, certs)
+      },
+      missing: missing(certs),
     };
-    // The list of Windows takes no time, and an empty one says what to do.
+    // Windows answers soon, and an empty list says what to do.
     let mut shown = cfg!(unix);
     if shown {
       self.local(None, Some(show(&certs)));
@@ -385,7 +442,7 @@ impl JobCtx {
           Some(Input::Callback { reply, .. }) => {
             let _ = reply.send(false);
           }
-          Some(Input::Paste(_)) => {}
+          Some(Input::Paste(_) | Input::AllowAdapters) => {}
         },
       }
     }
@@ -679,7 +736,7 @@ impl JobCtx {
               let _ = self.core.events.send(CoreEvent::CallbackRejected);
             }
           },
-          Some(Input::Pin { .. }) => {}
+          Some(Input::Pin { .. } | Input::AllowAdapters) => {}
         },
       }
     }
@@ -778,7 +835,8 @@ fn refused_before(kind: FailureKind) -> Failure {
   failure(kind, detail)
 }
 
-/// The certificate `uri` of a smart card as a request carries it; `None` when Windows does not list it.
+/// The certificate `uri` of a smart card as a request carries it; `None` when Windows does not list it. Without its card
+/// it fails as the service does on Linux.
 pub(super) async fn card_request(
   core: &Arc<CoreState>,
   uri: &str,
@@ -787,8 +845,13 @@ pub(super) async fn card_request(
   #[cfg(unix)]
   let _ = core;
   #[cfg(windows)]
-  let Some(card) = find_card(core, uri).await else {
-    return Ok(None);
+  let card = match find_card(core, uri).await {
+    Found::Card(card) => card,
+    Found::NoCard => {
+      let detail = "the smart card with the certificate of this identity is not there";
+      return Err(failure(FailureKind::TokenRemoved, detail));
+    }
+    Found::Unlisted => return Ok(None),
   };
   let pin = (!pin.expose().is_empty()).then(|| pin.clone());
   #[cfg(unix)]
@@ -809,13 +872,16 @@ pub(super) async fn card_request(
 }
 
 #[cfg(windows)]
-async fn find_card(core: &Arc<CoreState>, container: &str) -> Option<crate::cards::CardCertificate> {
+async fn find_card(core: &Arc<CoreState>, container: &str) -> Found {
   let (core, container) = (Arc::clone(core), container.to_owned());
-  tokio::task::spawn_blocking(move || core.env.cards.find(&container))
-    .await
-    .ok()?
-    .inspect_err(|e| tracing::warn!("the certificates of Windows not read: {e}"))
-    .ok()?
+  match tokio::task::spawn_blocking(move || core.env.cards.find(&container)).await {
+    Ok(Ok(found)) => found,
+    Ok(Err(e)) => {
+      tracing::warn!("the certificates of Windows not read: {e}");
+      Found::Unlisted
+    }
+    Err(_) => Found::Unlisted,
+  }
 }
 
 /// The certificate and key files as data, read before any call (design 3.6).
@@ -874,6 +940,17 @@ fn preselect(stored: Option<&str>, last: Option<&LastCert>, certs: &[CertInfo]) 
         .filter(|uri| certs.iter().any(|c| c.uri() == *uri))
     })
     .or_else(|| certs.first().map(CertInfo::uri))
+}
+
+/// The same on Windows, which lists only the certificates whose card is there. `before` are the stored certificate and
+/// the last pick. While the card of the first of them is out nothing is chosen: another card would get its PIN. One of
+/// Linux does not count, since Windows never lists it.
+fn preselect_present(before: [Option<String>; 2], listed: &[String]) -> Option<String> {
+  let before = before.into_iter().flatten().find(|uri| !uri.starts_with("pkcs11:"));
+  match before {
+    Some(before) => Some(before).filter(|uri| listed.contains(uri)),
+    None => listed.first().cloned(),
+  }
 }
 
 fn last_cert(uri: &str, certs: &[CertInfo]) -> LastCert {
@@ -941,6 +1018,33 @@ mod tests {
     };
     assert_eq!(preselect(None, Some(&gone), &certs), Some(certs[0].uri()));
     assert_eq!(preselect(None, None, &[]), None);
+  }
+
+  #[test]
+  fn on_windows_no_other_certificate_takes_the_place_of_one_whose_card_is_out() {
+    let linux = "pkcs11:manufacturer=piv_II;id=%01;type=cert";
+    for (stored, last, listed, chosen) in [
+      ("one", "", ["other", "one"].as_slice(), "one"),
+      ("one", "", &["other"], ""),
+      ("one", "other", &["other"], ""),
+      ("one", "", &[], ""),
+      ("", "one", &["other", "one"], "one"),
+      ("", "one", &["other"], ""),
+      (linux, "", &["other", "one"], "other"),
+      (linux, linux, &["other", "one"], "other"),
+      (linux, "one", &["other", "one"], "one"),
+      (linux, "one", &["other"], ""),
+      ("", "", &["other", "one"], "other"),
+      ("", "", &[], ""),
+    ] {
+      let some = |uri: &str| (!uri.is_empty()).then(|| uri.to_owned());
+      let listed: Vec<_> = listed.iter().map(|&uri| uri.to_owned()).collect();
+      assert_eq!(
+        preselect_present([some(stored), some(last)], &listed),
+        some(chosen),
+        "stored: {stored:?}, last: {last:?}, listed: {listed:?}"
+      );
+    }
   }
 
   #[test]

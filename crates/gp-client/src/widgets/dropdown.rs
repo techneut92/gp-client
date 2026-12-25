@@ -70,7 +70,7 @@ pub enum Look {
   Select,
   /// `.id-trigger` with the avatar, and `.id-item` rows.
   Identity,
-  /// `.pin-card` and `.pin-opt`: opens only with two or more choices, its chevron does not turn.
+  /// `.pin-card` and `.pin-opt`: opens only with a choice that is not selected, its chevron does not turn.
   Certificate,
 }
 
@@ -370,8 +370,9 @@ const CERTIFICATE_MAX_HEIGHT: f32 = 246.0;
 
 impl RenderOnce for Dropdown {
   fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-    let count = self.state.read(cx).choices.len();
-    let disabled = self.disabled || (self.look == Look::Certificate && count < 2);
+    let state = self.state.read(cx);
+    let settled = self.look == Look::Certificate && state.choices.len() <= usize::from(state.selected.is_some());
+    let disabled = self.disabled || settled;
     let mut mounted = false;
     let drawn = window.use_keyed_state(
       ElementId::NamedChild(Arc::new(self.id.clone()), "drawn".into()),
@@ -405,8 +406,7 @@ impl RenderOnce for Dropdown {
         cx,
       )
     };
-    let show_chevron = self.look != Look::Certificate || count > 1;
-    let chevron = show_chevron.then(|| {
+    let chevron = (!settled).then(|| {
       icons::icon(Icon::ChevronDown, 12., 1.8, TEXT_SUBTLE)
         .with_transformation(Transformation::rotate(percentage(chevron_turn)))
     });

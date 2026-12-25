@@ -51,20 +51,26 @@ versions **independently** of the backend (which the GUI updates from
   the window cannot open, the message names WebView2, and the diagnostics give its
   version.
 - **The certificates of a smart card on Windows.** The editor and the question for
-  the PIN list what Windows has of your smart cards, so there is no module to
-  choose. Two certificates with one name show who issued them and until when they
-  are valid, and also the end of their serial number when those are the same.
-  When a certificate is not in Windows, such as that of an identity that was made
-  on Linux, GP Client asks for one and says why, and the identity keeps its own.
-  The service signs in with the card, so the card stays in while you are
+  the PIN list the certificates of the smart cards that are in a reader, so there
+  is no module to choose. Two certificates with one name show who issued them and
+  until when they are valid, and also the end of their serial number when those
+  are the same. When the certificate of an identity is not there, because its card
+  is out or the identity was made on Linux, GP Client says so, and the identity
+  keeps its own. While its card is out, no other certificate is chosen for you, so
+  your PIN does not go to another card. Over remote desktop the list also has
+  certificates whose card is out, since Windows does not show the readers of the PC
+  there. The service signs in with the card, so the card stays in while you are
   connected.
+- **A question before another VPN on Windows can stop working.** When connecting
+  can remove or stop the network adapter of another program, GP Client names it and
+  asks first. It asks once for each adapter, and Cancel leaves everything as it is.
 - **An installer for Windows 11.** One program installs the app and the service,
   in English or Dutch. It downloads the network adapter Wintun from its makers,
   after you accept their licence, and takes the official zip beside it when there
-  is no internet. It warns when another program uses Wintun. An update closes the
-  app and ends a VPN connection. The app opens again at the end, always without
-  the rights of an administrator and not after a silent update, and you connect
-  again yourself. The removal leaves your identities and says where they are.
+  is no internet. An update closes the app and ends a VPN connection. The app opens
+  again at the end, always without the rights of an administrator and not after a
+  silent update, and you connect again yourself. The removal leaves your identities
+  and says where they are.
 - **GP Client updates itself on Windows.** The About tab says when there is a newer
   release. "Update" downloads its installer, compares it with the `SHA256SUMS` of
   the release and opens it, and that updates the app and the service. Windows asks

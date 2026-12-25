@@ -415,7 +415,10 @@ impl MainView {
     let reread = (kind == 2 && self.seen.kind != 2) || (self.seen.pin && !pin);
     let rescan = reread || identity != self.seen.identity;
     let refocus = mfa.is_some() && mfa != self.seen.mfa;
-    if !pin {
+    // The card of the identity went in after all.
+    let chosen = self.local.pin_error == Some(PinError::PickCert)
+      && store.ui.prompt.chosen_cert(conn.challenge.as_ref()).is_some();
+    if !pin || chosen {
       self.local.pin_error = None;
     }
     if kind != 0 && kind != 3 {

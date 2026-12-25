@@ -419,6 +419,7 @@ impl Command {
         ChallengeAnswer::GatewayAuto { .. } => "gateway_auto".into(),
         ChallengeAnswer::GatewayPassword { .. } => "gateway_password".into(),
         ChallengeAnswer::PastedCallback(_) => "pasted_callback".into(),
+        ChallengeAnswer::AllowAdapters => "allow_adapters".into(),
         ChallengeAnswer::Cancel => "cancel".into(),
       }),
       Command::Session(SessionCommand::SetDetailsOpen(open)) => Some(open.to_string()),

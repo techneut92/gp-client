@@ -13,7 +13,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use gp_client_core::identity::{AuthMethod, Identity};
@@ -22,6 +22,7 @@ use gp_client_core::session::snapshot::{ConnSnapshot, CoreEvent, Phase};
 use gp_client_core::session::{ChallengeAnswer, Notice};
 use gp_client_core::sso::SsoStrings;
 use gp_client_core::system::BackendGate;
+use gp_client_core::system::test_support::{self, TestAdapters};
 use gp_client_core::vault::format;
 #[cfg(unix)]
 use gp_client_core::{APP_ID, Core};
@@ -563,18 +564,29 @@ pub fn pipe_name() -> String {
 
 /// What Windows lists in this process, for a test to fill. No test reads the certificates of the user.
 #[cfg(windows)]
-pub fn cards() -> gp_client_core::system::test_support::TestCards {
-  static CARDS: std::sync::LazyLock<gp_client_core::system::test_support::TestCards> =
-    std::sync::LazyLock::new(Default::default);
+pub fn cards() -> test_support::TestCards {
+  static CARDS: std::sync::LazyLock<test_support::TestCards> = std::sync::LazyLock::new(Default::default);
   CARDS.clone()
 }
 
+/// The network adapters of others in this process. Core looks at them when a test asked for them before it started.
+pub fn other_adapters() -> TestAdapters {
+  OTHER_ADAPTERS.get_or_init(TestAdapters::default).clone()
+}
+
+static OTHER_ADAPTERS: OnceLock<TestAdapters> = OnceLock::new();
+
 pub fn start_core(helper: PathBuf) -> CoreHandle {
+  let adapters = OTHER_ADAPTERS.get().cloned();
   #[cfg(unix)]
-  let core = Core::start(CoreOptions {
-    bus: gp_client_core::Bus::Session,
-    helper,
-  });
+  let core = {
+    let bus = gp_client_core::Bus::Session;
+    let options = CoreOptions { bus, helper };
+    match adapters {
+      Some(adapters) => test_support::start_with_adapters(&config_home(), options, adapters),
+      None => Core::start(options),
+    }
+  };
   // For `real_service.rs`: one that Windows runs under the name of its pipe, or one in a console.
   #[cfg(windows)]
   let (name, trust) = match std::env::var("GP_SERVICE_PIPE") {
@@ -583,7 +595,7 @@ pub fn start_core(helper: PathBuf) -> CoreHandle {
     Err(_) => (pipe_name(), gp_client_core::Trust::SameUser),
   };
   #[cfg(windows)]
-  let core = gp_client_core::system::test_support::start_with_links(
+  let core = test_support::start_with_links(
     &dir(),
     CoreOptions {
       bus: gp_client_core::Bus::Pipe { name, trust },
@@ -592,6 +604,7 @@ pub fn start_core(helper: PathBuf) -> CoreHandle {
     &pipe_name(),
     LINK_ARGUMENTS,
     cards(),
+    adapters,
   );
   core.unwrap()
 }

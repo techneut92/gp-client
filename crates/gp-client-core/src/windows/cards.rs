@@ -1,6 +1,6 @@
 //! The certificates whose key is on a smart card, as Windows lists them. Windows copies those of a card into a store
-//! of the user when the card goes in and leaves them there when it is taken out, so a certificate here does not say
-//! that its card is present. Nothing here opens a key, shows a window or goes to the network.
+//! of the user when the card goes in and leaves them there when it is taken out, so the key says whether the card is
+//! there: it is opened, which takes no PIN, and not used. Nothing here shows a window or goes to the network.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -8,6 +8,7 @@ use std::ffi::CStr;
 use std::io::Error;
 use std::ptr::{null, null_mut};
 use std::slice;
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{CRYPT_E_NOT_FOUND, FILETIME, SYSTEMTIME};
 use windows_sys::Win32::Security::Cryptography::{
@@ -16,12 +17,14 @@ use windows_sys::Win32::Security::Cryptography::{
   CERT_SYSTEM_STORE_CURRENT_USER, CRYPT_KEY_PROV_INFO, CTL_USAGE, CertCloseStore, CertCompareCertificateName,
   CertDuplicateCertificateContext, CertEnumCertificatesInStore, CertFreeCertificateContext,
   CertGetCertificateContextProperty, CertGetEnhancedKeyUsage, CertGetIssuerCertificateFromStore, CertGetNameStringW,
-  CertOpenStore, CertVerifyTimeValidity, HCERTSTORE, MS_SCARD_PROV, MS_SMART_CARD_KEY_STORAGE_PROVIDER,
-  X509_ASN_ENCODING,
+  CertOpenStore, CertVerifyTimeValidity, HCERTSTORE, MS_SCARD_PROV, MS_SMART_CARD_KEY_STORAGE_PROVIDER, NCRYPT_HANDLE,
+  NCRYPT_SILENT_FLAG, NCryptFreeObject, NCryptOpenKey, NCryptOpenStorageProvider, X509_ASN_ENCODING,
 };
 use windows_sys::Win32::System::Time::FileTimeToSystemTime;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
 use windows_sys::core::PCWSTR;
 
+use crate::card_keys::Keys;
 use crate::pkcs11::CertInfo;
 use crate::single_instance::wide;
 
@@ -29,6 +32,8 @@ const CLIENT_AUTHENTICATION: &str = "1.3.6.1.5.5.7.3.2";
 const ANY_USE: &str = "2.5.29.37.0";
 /// No real chain is longer. It ends one that goes in a circle.
 const LONGEST_CHAIN: usize = 8;
+/// How long a list waits for the cards. One that signs for a tunnel can wait for a touch, much longer than this.
+const CARD_LIMIT: Duration = Duration::from_secs(3);
 
 /// A certificate with its key on a smart card, as a request names it.
 pub(crate) struct CardCertificate {
@@ -38,18 +43,37 @@ pub(crate) struct CardCertificate {
   pub chain: Vec<Vec<u8>>,
 }
 
+/// What there is of a container.
+pub(crate) enum Found {
+  Card(CardCertificate),
+  /// Windows lists the certificate, and its card is not there.
+  NoCard,
+  Unlisted,
+}
+
 /// Where the certificates come from.
 pub(crate) enum Cards {
-  /// The stores of the user.
-  User,
+  /// The stores of the user, and the smart cards of the computer.
+  User(Keys),
   #[cfg(any(test, feature = "test-support"))]
   Test(test_cards::TestCards),
 }
 
 impl Cards {
-  /// The certificates that can sign in from a smart card, the newest first.
+  pub fn of_the_user() -> Self {
+    Self::User(Keys::new(CARD_LIMIT, remote_session, || {
+      let provider = Provider::open()?;
+      Ok(move |container: &str, spec| provider.try_key(container, spec))
+    }))
+  }
+
+  /// The certificates that can sign in from a smart card that is there, the newest first.
   pub fn list(&self) -> std::io::Result<Vec<CertInfo>> {
-    let found = self.fit()?;
+    let mut found = self.fit()?;
+    let mut gone = self
+      .gone(found.iter().map(|(container, _)| container.clone()).collect())
+      .into_iter();
+    found.retain(|_| !gone.next().unwrap_or_default());
     let mut certs: Vec<CertInfo> = found.iter().map(|(container, cert)| cert.info(container)).collect();
     // Only then, since the number says little to most people.
     let alike = |a: &CertInfo, b: &CertInfo| (&a.name, &a.issuer, &a.expiry) == (&b.name, &b.issuer, &b.expiry);
@@ -63,11 +87,15 @@ impl Cards {
     Ok(certs)
   }
 
-  /// The certificate of `container`; `None` when Windows does not list it.
-  pub fn find(&self, container: &str) -> std::io::Result<Option<CardCertificate>> {
+  /// The certificate of `container`. The service would refuse one without its card as well, but by another name when
+  /// another card is in a reader.
+  pub fn find(&self, container: &str) -> std::io::Result<Found> {
     let Some((container, cert)) = self.fit()?.into_iter().find(|(name, _)| name == container) else {
-      return Ok(None);
+      return Ok(Found::Unlisted);
     };
+    if self.gone(vec![container.clone()]) == [true] {
+      return Ok(Found::NoCard);
+    }
     let chain = match self.open("CA") {
       Ok(authorities) => cert.chain(&authorities),
       Err(e) => {
@@ -75,7 +103,16 @@ impl Cards {
         vec![cert.der().to_vec()]
       }
     };
-    Ok(Some(CardCertificate { container, chain }))
+    Ok(Found::Card(CardCertificate { container, chain }))
+  }
+
+  /// Which of these containers are not there, alone or with their card.
+  fn gone(&self, containers: Vec<String>) -> Vec<bool> {
+    match self {
+      Self::User(keys) => keys.gone(containers),
+      #[cfg(any(test, feature = "test-support"))]
+      Self::Test(cards) => cards.gone(&containers),
+    }
   }
 
   /// One certificate for each container, the newest: a renewed one leaves the old one behind.
@@ -95,7 +132,7 @@ impl Cards {
 
   fn open(&self, name: &str) -> std::io::Result<Store> {
     match self {
-      Self::User => Store::of_user(name),
+      Self::User(_) => Store::of_user(name),
       #[cfg(any(test, feature = "test-support"))]
       Self::Test(cards) => Ok(cards.store()),
     }
@@ -317,6 +354,50 @@ impl Drop for Certificate {
   }
 }
 
+/// Whether the user works on this computer from another one, over remote desktop.
+#[expect(unsafe_code, reason = "GetSystemMetrics")]
+fn remote_session() -> bool {
+  // SAFETY: it only takes a number.
+  unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
+}
+
+/// The provider of Windows for smart cards.
+struct Provider(NCRYPT_HANDLE);
+
+impl Provider {
+  #[expect(unsafe_code, reason = "calls CNG")]
+  fn open() -> Result<Self, i32> {
+    let mut provider = 0;
+    // SAFETY: the name is a constant text that ends in a zero.
+    match unsafe { NCryptOpenStorageProvider(&raw mut provider, MS_SMART_CARD_KEY_STORAGE_PROVIDER, 0) } {
+      0 => Ok(Self(provider)),
+      code => Err(code),
+    }
+  }
+
+  /// Opens a key and closes it. Silent: where Windows would show a window, such as to ask for the card, it fails.
+  #[expect(unsafe_code, reason = "calls CNG")]
+  fn try_key(&self, container: &str, spec: u32) -> i32 {
+    let name = wide(container);
+    let mut key = 0;
+    // SAFETY: the provider is open, and the name ends in a zero and outlives the call.
+    let code = unsafe { NCryptOpenKey(self.0, &raw mut key, name.as_ptr(), spec, NCRYPT_SILENT_FLAG) };
+    if code == 0 {
+      // SAFETY: the key is open, and nobody uses it after this.
+      unsafe { NCryptFreeObject(key) };
+    }
+    code
+  }
+}
+
+impl Drop for Provider {
+  #[expect(unsafe_code, reason = "calls CNG")]
+  fn drop(&mut self) {
+    // SAFETY: it is open and closed once, after its keys.
+    unsafe { NCryptFreeObject(self.0) };
+  }
+}
+
 /// Zeroes for a structure `T` with what it names behind it, `length` bytes in all.
 fn aligned<T>(length: u32) -> Vec<u64> {
   vec![0; (length as usize).max(size_of::<T>()).div_ceil(size_of::<u64>())]
@@ -366,7 +447,11 @@ pub(crate) mod test_cards {
 
   /// What Windows lists for a test. Each clone is the same list.
   #[derive(Clone, Default)]
-  pub struct TestCards(Arc<Mutex<Vec<Placed>>>);
+  pub struct TestCards {
+    placed: Arc<Mutex<Vec<Placed>>>,
+    /// The containers of the cards that are not in a reader.
+    out: Arc<Mutex<HashSet<String>>>,
+  }
 
   impl TestCards {
     /// A certificate in DER whose key is on a card, under the name `container`.
@@ -376,14 +461,33 @@ pub(crate) mod test_cards {
 
     /// `key` is the provider and the container of the key; an authority has none.
     pub fn place(&self, der: &[u8], key: Option<(&str, &str)>) {
-      self.0.lock().unwrap_or_else(PoisonError::into_inner).push(Placed {
+      self.placed.lock().unwrap_or_else(PoisonError::into_inner).push(Placed {
         der: der.to_vec(),
         key: key.map(|(provider, container)| (provider.to_owned(), container.to_owned())),
       });
     }
 
     pub fn clear(&self) {
-      self.0.lock().unwrap_or_else(PoisonError::into_inner).clear();
+      self.placed.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
+    /// Takes the card with `container` out of its reader. Its certificate stays, as Windows leaves it.
+    pub fn take_out(&self, container: &str) {
+      let mut out = self.out.lock().unwrap_or_else(PoisonError::into_inner);
+      out.insert(container.to_owned());
+    }
+
+    pub fn put_in(&self, container: &str) {
+      self
+        .out
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(container);
+    }
+
+    pub(super) fn gone(&self, containers: &[String]) -> Vec<bool> {
+      let out = self.out.lock().unwrap_or_else(PoisonError::into_inner);
+      containers.iter().map(|container| out.contains(container)).collect()
     }
 
     #[expect(unsafe_code, reason = "a certificate store in memory")]
@@ -391,7 +495,7 @@ pub(crate) mod test_cards {
       // SAFETY: a store in memory takes nothing else.
       let store = unsafe { CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, null()) };
       assert!(!store.is_null(), "no store in memory");
-      for Placed { der, key } in self.0.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+      for Placed { der, key } in self.placed.lock().unwrap_or_else(PoisonError::into_inner).iter() {
         let mut added = null_mut();
         // SAFETY: a certificate with its length, and names that live through the calls.
         unsafe {

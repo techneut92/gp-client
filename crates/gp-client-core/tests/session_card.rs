@@ -136,6 +136,17 @@ fn the_question_remembers_the_certificate_that_was_chosen() {
       assert_eq!(asked(&mut s, &["two", "one"]).await, (Some("one".into()), false));
       s.answer(ChallengeAnswer::Cancel);
       s.ended_by_user().await;
+
+      cards().take_out("one");
+      s.core.connect(NAME);
+      let without = asked(&mut s, &["two"]).await;
+      assert_eq!(
+        without,
+        (None, false),
+        "the other card does not get the PIN of this one"
+      );
+      s.answer(ChallengeAnswer::Cancel);
+      s.ended_by_user().await;
       assert!(!log().contains(PIN), "the PIN is in the log");
       s.finish().await;
     },
@@ -150,7 +161,8 @@ fn a_certificate_that_is_gone_is_asked_for_again() {
     let mut s = Session::start_text(&looks_with(&[("one", &alice)])).await;
     s.save(card("one")).await;
     s.core.connect(NAME);
-    assert_eq!(asked(&mut s, &["other"]).await, (Some("other".into()), true));
+    let first = asked(&mut s, &["other"]).await;
+    assert_eq!(first, (None, true), "the other card does not get the PIN of this one");
 
     answer(&s, "one");
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -165,6 +177,81 @@ fn a_certificate_that_is_gone_is_asked_for_again() {
     assert_eq!((stored.cert_id.as_str(), stored.last_cert), ("one", None));
     s.finish().await;
   });
+}
+
+#[test]
+fn a_card_that_is_out_ends_the_attempt_as_on_linux() {
+  isolated("a_card_that_is_out_ends_the_attempt_as_on_linux", None, || async {
+    let alice = certificate("Alice", 2024);
+    cards().insert(&alice, "one");
+    cards().insert(&certificate("Bob", 2025), "other");
+    let mut s = Session::start_text(&looks_with(&[("one", &alice)])).await;
+    s.save(card("one")).await;
+    cards().take_out("one");
+    s.core.connect(NAME);
+    s.ended(
+      "the smart card was removed",
+      |reason| matches!(reason, DisconnectReason::Failed { failure } if failure.kind == FailureKind::TokenRemoved),
+    )
+    .await;
+    assert!(s.seen().iter().all(|c| c.challenge.is_none()), "nothing to ask");
+    let stored = s.stored().await;
+    assert_eq!((stored.cert_id.as_str(), stored.pin.expose()), ("one", PIN));
+
+    cards().put_in("one");
+    s.core.connect(NAME);
+    looked(&mut s).await;
+    s.finish().await;
+  });
+}
+
+#[test]
+fn the_question_waits_for_the_card_of_the_identity() {
+  isolated("the_question_waits_for_the_card_of_the_identity", None, || async {
+    let alice = certificate("Alice", 2024);
+    cards().insert(&alice, "one");
+    cards().take_out("one");
+    let mut s = Session::start_text(&looks_with(&[("one", &alice)])).await;
+    let mut asks = card("one");
+    asks.pin = Secret::default();
+    asks.ask_pin = true;
+    s.save(asks).await;
+    s.core.connect(NAME);
+    assert_eq!(asked(&mut s, &[]).await, (None, true), "its card is out");
+    cards().put_in("one");
+    assert_eq!(asked(&mut s, &["one"]).await, (Some("one".into()), false));
+    answer(&s, "one");
+    looked(&mut s).await;
+    assert_eq!(s.stored().await.cert_id, "one");
+    s.finish().await;
+  });
+}
+
+#[test]
+fn a_card_that_goes_out_during_the_question_leaves_nothing_chosen() {
+  isolated(
+    "a_card_that_goes_out_during_the_question_leaves_nothing_chosen",
+    None,
+    || async {
+      let alice = certificate("Alice", 2025);
+      cards().insert(&alice, "one");
+      cards().insert(&certificate("Bob", 2024), "other");
+      let mut s = Session::start_text(&looks_with(&[("one", &alice)])).await;
+      let mut asks = card("one");
+      asks.pin = Secret::default();
+      asks.ask_pin = true;
+      s.save(asks).await;
+      s.core.connect(NAME);
+      assert_eq!(asked(&mut s, &["one", "other"]).await, (Some("one".into()), false));
+      cards().take_out("one");
+      assert_eq!(asked(&mut s, &["other"]).await, (None, true));
+      cards().put_in("one");
+      assert_eq!(asked(&mut s, &["one", "other"]).await, (Some("one".into()), false));
+      answer(&s, "one");
+      looked(&mut s).await;
+      s.finish().await;
+    },
+  );
 }
 
 #[test]

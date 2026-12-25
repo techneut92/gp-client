@@ -9,10 +9,6 @@ UninstalledAll=%1 was removed.%n%nYour identities and settings are still there. 
 UninstalledMost=%1 was removed, but for a few files or folders that you can delete by hand.%n%nYour identities and settings are still there. To remove them too, delete these folders:%n%n%%APPDATA%%\gp-client%n%%LOCALAPPDATA%%\io.github.techneut92.GPClient%n%nA PIN that GP Client remembered is in the Credential Manager of Windows. The driver of Wintun stays too, since other programs can use it.
 
 [CustomMessages]
-OthersCaption=Another program uses Wintun
-OthersDescription=GP Client can break its connection
-OthersText=GP Client uses the network adapter of Wintun, and something else on this computer does so too:%n%n%1%n%nWhen Wintun starts for GP Client, it removes adapters of an old version and those that are switched off, and it can replace an older driver. Another VPN can stop working by that.%n%nWhen you do not know what this is, cancel the installation.
-OtherDriver=an older driver of Wintun, version %1
 ReadyVersions=GP Client %1, with the service gpservice %2
 ReadyUpdate=A VPN connection through GP Client ends when you click Install.%nConnect again after the update.
 ReadyWintun=Wintun 0.14.1 comes from wintun.net, or from its zip file beside this installer.

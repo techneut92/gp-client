@@ -14,7 +14,7 @@ use gp_client_core::protocol::{DisconnectReason, Extension};
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, ConnSnapshot, CoreEvent, Phase};
 use gp_client_core::system::{BackendGate, InstallKind, InstallOutcome, RestartKind, SelfUpdateOutcome};
 use gp_client_core::vault::VaultError;
-use gp_client_core::{CoreHandle, ImportError};
+use gp_client_core::{CertInfo, CoreHandle, ImportError};
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Global, Pixels, Point, Task};
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{oneshot, watch};
@@ -111,7 +111,8 @@ pub(crate) enum GatewayChoice {
 /// refused password is asked again with the username the user typed (3.7).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct PromptChoices {
-  /// The PIN prompt's certificate, as the URI its answer carries; `None` is `preselect`.
+  /// The PIN prompt's certificate, as the URI its answer carries; `None` is `preselect`. It stays when it is no longer
+  /// listed.
   pub certificate: Option<String>,
   /// `None` is the prompt's `preferred` gateway.
   pub gateway: Option<GatewayChoice>,
@@ -121,6 +122,24 @@ pub(crate) struct PromptChoices {
   pub username: Option<String>,
   /// The prompt is answered: the MFA card waits for the next prompt (5.1).
   pub answered: bool,
+}
+
+impl PromptChoices {
+  /// The certificate that gets the PIN: the one chosen here, else the one the prompt chose. Nothing takes the place of
+  /// one chosen here that is no longer listed.
+  pub(crate) fn chosen_cert(&self, challenge: Option<&Challenge>) -> Option<String> {
+    let Some(Challenge::Pin { certs, preselect, .. }) = challenge else {
+      return None;
+    };
+    let listed = |uri: &String| certs.iter().any(|c| c.uri() == *uri);
+    if self.certificate.is_some() {
+      return self.certificate.clone().filter(listed);
+    }
+    let preselect = preselect.clone()?;
+    Some(preselect)
+      .filter(listed)
+      .or_else(|| certs.first().map(CertInfo::uri))
+  }
 }
 
 /// The setup and lock screens' vault call (ui-main 9).
@@ -359,6 +378,12 @@ impl UiState {
         ..PromptChoices::default()
       };
       self.disclosures.remove(&Disclosure::PinCertificates);
+    } else if let Some(chosen) = self.prompt.chosen_cert(old.challenge.as_ref()) {
+      // On Windows a card can go in or out while the question is open. What is typed is the PIN of the chosen one.
+      self.prompt.certificate = Some(chosen);
+      if self.prompt.chosen_cert(new.challenge.as_ref()).is_none() {
+        self.typed.pin.zeroize();
+      }
     }
     if !(same_prompt && new.challenge.is_some()) && !gateway_sign_in_goes_on(old, new) {
       self.prompt.username = None;
@@ -421,6 +446,7 @@ fn challenge_key(challenge: &Challenge) -> (u8, u64) {
     Challenge::Gateway { prompt_id, .. } => (3, *prompt_id),
     Challenge::GatewaySignIn { prompt_id, .. } => (4, *prompt_id),
     Challenge::BrowserWait { .. } => (5, 0),
+    Challenge::OtherAdapters { .. } => (6, 0),
   }
 }
 
@@ -1188,6 +1214,63 @@ mod tests {
     assert_eq!(editor.identity.as_deref(), Some("b"));
     assert!(!editor.dirty && editor.draft.is_none() && editor.pending.is_none());
     assert!(editor.open(None, at(11)));
+  }
+
+  #[test]
+  fn a_pin_goes_only_with_the_certificate_it_was_typed_for() {
+    let cert = |id: &&str| CertInfo {
+      manufacturer: "piv_II".into(),
+      id: (*id).into(),
+      ..CertInfo::default()
+    };
+    let uri = |id: &str| cert(&id).uri();
+    let asks = |ids: &[&str], preselect: Option<&str>| ConnSnapshot {
+      challenge: Some(Challenge::Pin {
+        card: String::new(),
+        module: String::new(),
+        certs: ids.iter().map(cert).collect(),
+        preselect: preselect.map(uri),
+        missing: false,
+      }),
+      ..snapshot(1, Phase::Preparing)
+    };
+    let chosen = |ui: &UiState, conn: &ConnSnapshot| ui.prompt.chosen_cert(conn.challenge.as_ref());
+    let nothing = asks(&[], None);
+    let one = asks(&["one"], Some("one"));
+    let both = asks(&["one", "other"], Some("one"));
+    let newer_first = asks(&["other", "one"], Some("other"));
+    let other = asks(&["other"], Some("other"));
+    let other_only_listed = asks(&["other"], None);
+
+    let mut ui = UiState::default();
+    assert_eq!(chosen(&ui, &nothing), None);
+    assert_eq!(chosen(&ui, &other_only_listed), None);
+    assert_eq!(chosen(&ui, &asks(&["one", "other"], Some("gone"))), Some(uri("one")));
+    ui.typed.pin.push_str("0000");
+    ui.on_conn(&nothing, &one);
+    assert_eq!(chosen(&ui, &one), Some(uri("one")));
+    assert_eq!(ui.typed.pin.as_str(), "0000", "typed before the card went in");
+    ui.on_conn(&one, &newer_first);
+    assert_eq!(chosen(&ui, &newer_first), Some(uri("one")));
+    assert_eq!(ui.typed.pin.as_str(), "0000", "its card is still there");
+    ui.on_conn(&newer_first, &other);
+    assert_eq!(chosen(&ui, &other), None, "its card is out");
+    assert!(ui.typed.pin.is_empty());
+    ui.on_conn(&other, &both);
+    assert_eq!(chosen(&ui, &both), Some(uri("one")), "its card is back");
+
+    ui.prompt.certificate = Some(uri("other"));
+    ui.typed.pin.push_str("1111");
+    ui.on_conn(&both, &both);
+    assert_eq!(chosen(&ui, &both), Some(uri("other")));
+    assert_eq!(ui.typed.pin.as_str(), "1111");
+    ui.on_conn(&both, &one);
+    assert_eq!(
+      chosen(&ui, &one),
+      None,
+      "nor does the stored one take the place of a pick"
+    );
+    assert!(ui.typed.pin.is_empty());
   }
 
   #[test]

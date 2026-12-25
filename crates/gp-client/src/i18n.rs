@@ -44,8 +44,6 @@ other_on_windows! {
   main_bknew_no_update => main_bknew_no_update_windows,
   main_bknew_sub => main_bknew_sub_windows,
   main_reading_token => main_reading_token_windows,
-  main_token_not_present => main_token_not_present_windows,
-  manager_cert_not_present => manager_cert_not_present_windows,
   manager_certfile_placeholder => manager_certfile_placeholder_windows,
   manager_keyfile_placeholder => manager_keyfile_placeholder_windows,
   manager_rescan_tooltip => manager_rescan_tooltip_windows,

@@ -42,6 +42,14 @@ fn listed(cards: &TestCards) -> Vec<CertInfo> {
   Cards::Test(cards.clone()).list().unwrap()
 }
 
+fn found(cards: &TestCards, container: &str) -> Option<CardCertificate> {
+  match Cards::Test(cards.clone()).find(container).unwrap() {
+    Found::Card(card) => Some(card),
+    Found::NoCard => panic!("the card is there"),
+    Found::Unlisted => None,
+  }
+}
+
 #[test]
 fn only_what_can_sign_in_from_a_card_is_listed() {
   let ca = root("Example CA");
@@ -99,10 +107,31 @@ fn only_what_can_sign_in_from_a_card_is_listed() {
   ] {
     let cards = TestCards::default();
     cards.place(&der(params, &ca), key);
-    let found: Vec<String> = listed(&cards).into_iter().map(|cert| cert.uri()).collect();
-    assert_eq!(found, if shown { vec!["one"] } else { vec![] }, "{what}");
-    assert_eq!(Cards::Test(cards).find("one").unwrap().is_some(), shown, "{what}");
+    let uris: Vec<String> = listed(&cards).into_iter().map(|cert| cert.uri()).collect();
+    assert_eq!(uris, if shown { vec!["one"] } else { vec![] }, "{what}");
+    assert_eq!(found(&cards, "one").is_some(), shown, "{what}");
   }
+}
+
+#[test]
+fn a_certificate_is_listed_while_its_card_is_there() {
+  let ca = root("Example CA");
+  let cards = TestCards::default();
+  for container in ["one", "two"] {
+    let mut params = params("Alice");
+    params.serial_number = Some(SerialNumber::from(1_u64));
+    cards.insert(&der(&params, &ca), container);
+  }
+  cards.take_out("one");
+  let left = listed(&cards);
+  assert_eq!(left.iter().map(|cert| cert.id.as_str()).collect::<Vec<_>>(), ["two"]);
+  assert_eq!(left[0].serial, "", "there is no other to tell it from");
+  let find = |container| Cards::Test(cards.clone()).find(container).unwrap();
+  assert!(matches!(find("one"), Found::NoCard));
+  assert!(matches!(find("two"), Found::Card(_)));
+  cards.put_in("one");
+  assert_eq!(listed(&cards).len(), 2);
+  assert!(matches!(find("one"), Found::Card(_)));
 }
 
 #[test]
@@ -155,7 +184,7 @@ fn a_renewed_certificate_takes_the_place_of_the_old_one() {
     [("one".into(), "renewed".into()), ("two".into(), "other".into())],
     "the newest first"
   );
-  assert_eq!(Cards::Test(cards).find("one").unwrap().unwrap().chain[0], renewed);
+  assert_eq!(found(&cards, "one").unwrap().chain[0], renewed);
 }
 
 #[test]
@@ -189,7 +218,7 @@ fn the_chain_goes_up_to_the_root_without_it() {
     for authority in authorities {
       cards.place(authority, None);
     }
-    Cards::Test(cards).find("one").unwrap().unwrap().chain
+    found(&cards, "one").unwrap().chain
   };
   let full = [leaf.clone(), between.der().to_vec()];
   assert_eq!(chain(&[namesake.der(), top.der(), between.der()]), full);

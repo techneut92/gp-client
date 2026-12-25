@@ -173,8 +173,8 @@ Windows 11; Setup says so when it is missing.
    get [wintun-0.14.1.zip](https://www.wintun.net/builds/wintun-0.14.1.zip) in another way and put it beside the
    installer.
 
-Setup says so when something else on the computer uses Wintun, such as another VPN. Starting Wintun can remove adapters
-of an old version and those that are switched off, and replace an older driver.
+Another VPN can use Wintun too. When connecting can remove or stop its network adapter, GP Client names that adapter and
+asks first. It asks once for each adapter.
 
 **To update**, choose "Update" in the About tab of the settings when there is a newer release, or run the newer installer
 yourself. A VPN connection ends, and you connect again afterwards. An older version does not go over a newer one: remove

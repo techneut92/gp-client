@@ -262,11 +262,13 @@ DLL and of `LICENSE.txt` again while it copies them. The DLL and its licence lie
 - **Stop download** ends it. When the server went silent in the middle, that takes up to a minute.
 - **An update** that finds the right DLL and licence shows no licence page and downloads nothing.
 
-Setup looks in the registry for adapters of Wintun that are not ours and for a driver older than 0.14, names them on a
-page of its own, and lets the user decide. A silent installation stops there.
+Setup, the service and their removal never load the DLL, only a tunnel does. That can remove or stop the network adapter
+of another program that uses Wintun, so the app looks for such adapters before it connects, and asks.
+`crates/gp-client-core/src/windows/adapters.rs` says which ones.
 
 For a new version of Wintun: the four values at the top of `gp-client.iss`, `wintun-LICENSE.txt`, the texts in `en.isl`
-and `nl.isl`, the README, `check-installed.ps1`, and the hash that `gpservice` compares before it loads the DLL.
+and `nl.isl`, the README, `check-installed.ps1`, the version of its driver in `adapters.rs`, and the hash that
+`gpservice` compares before it loads the DLL.
 
 ### What Setup does, in this order
 
@@ -321,7 +323,7 @@ takes a certificate to sign with, which this project does not have.
 rights, has another name and id, installs only below the temporary folder, makes no shortcut and no service, and leaves
 nothing after its removal. `test/service.cmd` stands for the service: it writes down what it was asked in `service.log`
 beside that folder, and fails when a file `fail-install` or `fail-uninstall` lies there. `/WintunUrl=` gives another
-address for the download, and the key `Test\Enum` below its uninstall key stands for the devices of Windows.
+address for the download.
 
 The real installer is for a computer that may get a service and a driver. After it,
 `packaging/windows/check-installed.ps1 -Version <version> -ServiceVersion <version>` looks whether all is as it should be.

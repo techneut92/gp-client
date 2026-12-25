@@ -85,6 +85,7 @@ pub enum Challenge {
     card: String,
     module: String,
     certs: Vec<CertInfo>,
+    /// Nothing is chosen without one. One that is not in the list stands for the first of the list.
     preselect: Option<String>,
     /// The certificate of the identity is not in the list, and that is why this is asked. Only on Windows.
     missing: bool,
@@ -107,6 +108,18 @@ pub enum Challenge {
     paste_error: bool,
     handler: HandlerStatus,
   },
+  /// The tunnel can remove or stop these. Only on Windows.
+  OtherAdapters {
+    adapters: Vec<OtherAdapter>,
+  },
+}
+
+/// A network adapter of another program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherAdapter {
+  /// Its device instance ID.
+  pub id: String,
+  pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

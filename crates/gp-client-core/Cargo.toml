@@ -43,6 +43,8 @@ serde_json = { workspace = true, features = ["raw_value"] }
 windows-native-keyring-store.workspace = true
 windows-registry.workspace = true
 windows-sys = { workspace = true, features = [
+  "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Devices_Properties",
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
@@ -59,13 +61,13 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# system::test_support, for the session tests.
+gp-client-core = { path = ".", features = ["test-support"] }
 gp-mock-service = { path = "../gp-mock-service" }
 tempfile.workspace = true
 tracing-subscriber.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
-# system::test_support::start and Trust::SameUser, for the session tests.
-gp-client-core = { path = ".", features = ["test-support"] }
 # The certificates of a card that is not there.
 rcgen.workspace = true
 
