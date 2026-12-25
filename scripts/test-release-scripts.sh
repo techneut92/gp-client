@@ -1,14 +1,16 @@
 #!/bin/sh
-# Checks scripts/check-version.sh, scripts/check-service-tag.sh and scripts/release-assets-check.sh on a copy
-# of the files they read: which tags and repository states pass, the package versions of an rc and a release,
-# which release of the service is refused, and which asset sets are.
+# Checks scripts/check-version.sh, scripts/check-service-tag.sh, scripts/release-notes.sh and
+# scripts/release-assets-check.sh on a copy of the files they read: which tags and repository states pass, the
+# package versions of an rc and a release, which release of the service is refused, what a release says, and
+# which asset sets are complete. Then that every package file tells the build of an rc that it is one.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fake=$work/root
-for file in scripts/check-version.sh scripts/check-service-tag.sh scripts/release-assets-check.sh Cargo.toml Cargo.lock CHANGELOG.md \
+for file in scripts/check-version.sh scripts/check-service-tag.sh scripts/release-assets-check.sh scripts/release-notes.sh \
+  Cargo.toml Cargo.lock CHANGELOG.md \
   packaging/rpm/gp-client.spec packaging/arch/PKGBUILD packaging/alpine/APKBUILD \
   packaging/flatpak/io.github.techneut92.GPClient.yml packaging/linux/io.github.techneut92.GPClient.metainfo.xml \
   packaging/windows/service-tag.txt; do
@@ -44,6 +46,8 @@ check pass "$fake/scripts/check-version.sh"
 check pass "$fake/scripts/check-version.sh" "v$version-rc.1"
 check fail "$fake/scripts/check-version.sh" v0.0.1
 check fail "$fake/scripts/check-version.sh" "v$version-rc1"
+check fail "$fake/scripts/check-version.sh" "v$version-rc.0"
+check fail "$fake/scripts/check-version.sh" "v$version-rc.01"
 check fail "$fake/scripts/check-version.sh" "v$version-beta.1"
 if [ "$first" = "## [Unreleased]" ]; then
   check fail "$fake/scripts/check-version.sh" "v$version"
@@ -70,7 +74,7 @@ sed -i "s/^pkgver=.*/pkgver=0.0.1/" "$fake/packaging/arch/PKGBUILD"
 check fail "$fake/scripts/check-version.sh"
 cp "$root/packaging/arch/PKGBUILD" "$fake/packaging/arch/PKGBUILD"
 
-versions "v$version-rc.12" "version=$version
+versions "v$version-rc.12" "version=$version-rc.12
 prerelease=rc.12
 deb=$version~rc.12-1
 rpm=$version~rc.12
@@ -114,12 +118,53 @@ service fail 'v1.9.0\nwithout v1.10.0: it needs another gp-protocol\n' v1.10.1 v
 service fail 'v1.9.0\nwithout v1.10.0\n' v1.10.0 v1.9.0
 service fail 'without v1.10.0: no tag\n' v1.10.0
 
-installer=gp-client-$version-x64-setup.exe
+# notes TAG TEXT: what scripts/release-notes.sh prints for TAG, without the first paragraph of an rc.
+notes() {
+  out=$("$fake/scripts/release-notes.sh" "$1")
+  case $1 in
+    *-rc.*)
+      case $out in
+        *"release candidate of GP Client $version"*"says that it is ${1#v}"*"/blob/$1/README.md#install"*) ;;
+        *) echo "release-notes.sh $1 does not say that it is an rc" >&2; failed=1 ;;
+      esac
+      out=$(printf '%s\n' "$out" | tail -n +2)
+      ;;
+  esac
+  out=$(printf '%s\n' "$out" | sed '/^$/d')
+  if [ "$out" != "$2" ]; then
+    printf 'release-notes.sh %s printed\n%s\n' "$1" "$out" >&2
+    failed=1
+  fi
+}
+
+cat >"$fake/CHANGELOG.md" <<'EOF'
+# Changelog
+
+## [Unreleased]
+
+### Added
+- **A wrapped line.** It goes
+  on, up to
+  1.8.0. And - on.
+  - Of its own.
+- Another.
+
+EOF
+printf '## [%s] - %s\n\nIt is\nout.\n\n## [0.0.1] - 2020-01-01\n- Old.\n' "$version" "$date" >>"$fake/CHANGELOG.md"
+notes "v$version-rc.3" '### Added
+- **A wrapped line.** It goes on, up to 1.8.0. And - on.
+  - Of its own.
+- Another.'
+notes "v$version" 'It is out.'
+sed -i '/^## \[Unreleased\]/,/^- Another/d' "$fake/CHANGELOG.md"
+notes "v$version-rc.3" 'It is out.'
+check fail "$fake/scripts/release-notes.sh" v0.0.1
 
 # assets DIR TAG [APK]: a complete asset set of TAG, with Alpine packages when APK is set.
 assets() {
   rm -rf "$1"
   mkdir -p "$1"
+  installer=gp-client-${2#v}-x64-setup.exe
   case $2 in
     *-rc.*) n=${2##*-rc.} deb="$version-rc.$n-1" rpm="$version-rc.$n" arch="${version}rc$n" apk="${version}_rc$n" ;;
     *) deb="$version-1" rpm=$version arch=$version apk=$version ;;
@@ -184,13 +229,13 @@ for tag in "$rc" "v$version"; do
   assets_check fail "$dir" "$tag"
 done
 
-# The app looks for the version alone, also when the tag is one of an rc.
+# The installer of an rc under the name of the release, which the app would take for it.
 assets "$dir" "$rc"
-mv "$dir/$installer" "$dir/gp-client-$version-rc.2-x64-setup.exe"
+mv "$dir/$installer" "$dir/gp-client-$version-x64-setup.exe"
 sums "$dir"
 assets_check fail "$dir" "$rc"
 
-for extra in GP.Client_1.6.1_amd64.AppImage gp-client-flathub.tar.gz notes.txt "$installer.sha256"; do
+for extra in GP.Client_1.6.1_amd64.AppImage gp-client-flathub.tar.gz notes.txt "gp-client-$version-rc.2-x64-setup.exe.sha256"; do
   assets "$dir" "$rc"
   echo extra >"$dir/$extra"
   sums "$dir"
@@ -204,5 +249,67 @@ assets_check fail "$dir" "$rc"
 assets "$dir" "$rc"
 echo late >"$dir/gp-client-${version}_rc2-r0-x86_64.apk"
 assets_check fail "$dir" "$rc"
+
+# says EXPECTED PRINTED WHAT
+says() {
+  if [ "$1" != "$2" ]; then
+    printf '%s says\n%s\nexpected\n%s\n' "$3" "$2" "$1" >&2
+    failed=1
+  fi
+}
+
+# A cargo whose gp-client prints what the real one would, built with the same GP_PRERELEASE.
+mkdir "$work/bin"
+cat >"$work/bin/cargo" <<EOF
+#!/bin/sh
+mkdir -p "\$CARGO_TARGET_DIR/release"
+echo "echo gp-client $version\${GP_PRERELEASE:+-\$GP_PRERELEASE}" >"\$CARGO_TARGET_DIR/release/gp-client"
+chmod +x "\$CARGO_TARGET_DIR/release/gp-client"
+EOF
+chmod +x "$work/bin/cargo"
+
+# package SHELL FILE PKGVER VERSION: the build and the check of FILE, which pass only when gp-client says VERSION.
+package() {
+  # The quotes are for the other shell.
+  # shellcheck disable=SC2016
+  out=$(GP_PRERELEASE=rc.99 PATH="$work/bin:$PATH" "$1" -euc '
+    startdir=$(dirname "$1") srcdir=$2
+    . "$1"
+    pkgver=$3
+    build
+    check
+    "$srcdir/target/release/gp-client"
+  ' "$1" "$root/$2" "$work/src" "$3" 2>&1) || out="failed: $out"
+  says "gp-client $4" "$out" "$2 with $3"
+}
+
+package bash packaging/arch/PKGBUILD "$version" "$version"
+package bash packaging/arch/PKGBUILD "${version}rc12" "$version-rc.12"
+package sh packaging/alpine/APKBUILD "$version" "$version"
+package sh packaging/alpine/APKBUILD "${version}_rc12" "$version-rc.12"
+
+# The manifest of the committed HEAD: both programs get the rc, and no other module.
+flatpak() {
+  "$root/packaging/flatpak/manifest-for-commit.sh" "$root" HEAD "$work/flatpak" "$@"
+  awk '/^  - name: / { name = $3 } /^ *GP_PRERELEASE: / { print name, $2 }' "$work/flatpak/io.github.techneut92.GPClient.yml"
+}
+
+says "" "$(flatpak)" 'the Flatpak manifest of a release'
+says 'gp-client-sso rc.12
+gp-client rc.12' "$(flatpak "$version~rc.12")" 'the Flatpak manifest of an rc'
+check fail "$root/packaging/flatpak/manifest-for-commit.sh" "$root" HEAD "$work/flatpak" "$version~rc.01"
+
+# spec [PRERELEASE]: what the spec sets for the build, and what its check expects gp-client to say.
+spec() {
+  rpmspec -P ${1+--define "prerelease $1"} "$root/packaging/rpm/gp-client.spec" |
+    sed -n -e 's/^export GP_PRERELEASE=\(.*\)$/echo "for \1"/p' -e 's/^test .* = "gp-client \(.*\)"$/echo "is \1"/p' | sh -s
+}
+
+if command -v rpmspec >/dev/null 2>&1; then
+  says "for $(printf '\nis %s' "$version")" "$(spec)" 'the spec'
+  says "for rc.12$(printf '\nis %s' "$version-rc.12")" "$(spec rc.12)" 'the spec of an rc'
+else
+  echo "test-release-scripts.sh: without rpmspec, so without the spec" >&2
+fi
 
 exit "$failed"

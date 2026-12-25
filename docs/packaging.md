@@ -61,10 +61,26 @@ metainfo release `X.Y.Z~rc.N` of type `development`.
 `scripts/check-version.sh --versions TAG` prints these versions for the
 workflow. GitHub turns a `~` in an asset name into a dot, so the deb and rpm
 files of an rc have a `-` there instead, such as
-`gp-client_2.0.0-rc.1-1_amd64.deb`. The binaries print `X.Y.Z` either way.
-The installer for Windows takes its version from `Cargo.toml` and has no rc
-in it: that of an rc is `gp-client-X.Y.Z-x64-setup.exe` too. Who installed one
-is not offered the release `X.Y.Z` that follows, and installs it by hand.
+`gp-client_2.0.0-rc.1-1_amd64.deb`.
+
+The programs of an rc say `X.Y.Z-rc.N`: `--version`, the settings, About, the
+log and the diagnostics, and on Windows the installer, its name and the list
+of installed programs. The app compares by SemVer, so an rc is offered
+`X.Y.Z`, and nothing before it. `Cargo.toml` keeps `X.Y.Z`. The rc comes from
+the environment variable `GP_PRERELEASE`, which `crates/gp-sso/build.rs`
+reads when the programs are built. It takes `rc.N`, N from 1 on, is empty or
+not set for anything else, and stops the build when it has another form. A
+file in the source tree would need a commit that only the tag has, since the
+Flatpak and the source RPM are built from the commit itself. Some builds
+start without the variables around them, so each of these names it itself:
+
+| Build | Where the rc comes from |
+|---|---|
+| deb, rpm | `GP_PRERELEASE` of the job |
+| COPR | `prerelease` in the spec, which `srpm.sh` writes into it |
+| Arch, Alpine | `pkgver`, which the job sets to the version above |
+| Flatpak | the manifest, where `manifest-for-commit.sh` names it for both programs |
+| Windows | `GP_PRERELEASE` of the job, and `-BackendPrerelease` for the service |
 
 The deb and the rpm are built on Ubuntu 24.04 with stable Rust, so they need
 glibc 2.39 and GTK 4.14 or newer. Their package metadata, dependencies
@@ -89,9 +105,12 @@ included, is in `[package.metadata.deb]` and
   entry once it is dated), that is never marked latest: neither GP Client
   1.6.1, which asks for the latest release, nor 2.0, which skips pre-releases,
   offers it as an update. An rc does not go to COPR on its own (see COPR).
-- `scripts/test-release-scripts.sh` tests `check-version.sh`,
-  `check-service-tag.sh` and `release-assets-check.sh`; the lint workflow runs
-  it.
+- `scripts/release-notes.sh TAG` prints the text of the release page. That of
+  an rc starts with what an rc is, that the app offers the release but never
+  the next rc, and a link to the install steps in the README of that tag, so
+  they have to be right for the rc.
+- `scripts/test-release-scripts.sh` tests these scripts, and that the build of
+  each package gets the rc; the lint workflow runs it.
 - `packaging/flatpak/cargo-sources.sh --check` must pass, which the release
   checks run too.
 - `packaging/windows/service-tag.txt` has to name the newest release of the
@@ -103,7 +122,8 @@ included, is in `[package.metadata.deb]` and
   `without vX.Y.Z: <reason>` below the tag, with the newest release in it.
   While the service does not have that release yet, a pull request, a manual
   run and an rc tag take the commit or the rc tag of the line
-  `until then <ref>`.
+  `until then <ref>`. With the tag `vX.Y.Z-rc.N` there the service says that
+  rc, which can be another one than that of the app, and with a commit none.
 - The release checks also run the tests marked `at_release`. No text waits for
   a caller (`i18n/pending-keys.txt` is empty), no item in
   `crates/gp-client/src` expects to be dead code (`expect(dead_code)`), every
@@ -236,8 +256,9 @@ packaging\windows\build.ps1 -Backend ..\GlobalProtect-Service
 `build.ps1` builds the release programs of both, so that none is older than its commit. It stops when a checkout has
 changes that are not committed, when the two were made with another `gp-protocol`, when a program does not print the
 version of its checkout, and `gpservice` the commit too, or when one needs a DLL that is not a part of Windows, such as
-the Visual C++ runtime. The result is `target\installer\gp-client-<version>-x64-setup.exe` with its
-SHA-256 beside it. The workflow uploads the installer only, and `SHA256SUMS` lists it with the other assets.
+the Visual C++ runtime. For a release candidate, set `$env:GP_PRERELEASE` to its `rc.N` and give that of the service with
+`-BackendPrerelease`. The result is `target\installer\gp-client-<version>-x64-setup.exe` with its SHA-256 beside it. The
+workflow uploads the installer only, and `SHA256SUMS` lists it with the other assets.
 
 The programs hold the paths of the folders that they were built in, for the messages of a crash. When those lie in the
 folder of a user they name that user, and `build.ps1` stops. So both checkouts, `CARGO_HOME` and `RUSTUP_HOME` lie
@@ -281,7 +302,8 @@ texts, such as `de.isl`. `/LANG=de` chooses one from the command line.
 
 ### What Setup does, in this order
 
-1. It refuses to go over a newer version.
+1. It refuses to go over a newer version. A release candidate is older than its release, so `X.Y.Z` goes over
+   `X.Y.Z-rc.N`, and not the other way.
 2. It gets Wintun, before anything changes.
 3. An update stops the service, which ends a VPN, and waits until its program can be replaced. When the update ends
    here, the old service starts again. Then Windows closes the app.

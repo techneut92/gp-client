@@ -35,6 +35,9 @@
 #endif
 #define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\" + SetupId + "_is1"
 
+; Version is X.Y.Z, or X.Y.Z-rc.N for a release candidate. The fixed part of a version resource takes the numbers only.
+#define Numbers Pos("-", Version) ? Copy(Version, 1, Pos("-", Version) - 1) : Version
+
 [Setup]
 AppId={#SetupId}
 AppName={#Name}
@@ -68,7 +71,8 @@ SetupIconFile=..\..\assets\icons\gp-client.ico
 WizardSmallImageFile=..\..\assets\icons\256x256\io.github.techneut92.GPClient.png
 WizardSmallImageFileDynamicDark=..\..\assets\icons\256x256\io.github.techneut92.GPClient.png
 UninstallDisplayIcon={app}\gp-client.exe
-VersionInfoVersion={#Version}
+VersionInfoVersion={#Numbers}
+VersionInfoTextVersion={#Version}
 Compression=lzma2/max
 SolidCompression=yes
 ShowLanguageDialog=auto
@@ -224,6 +228,14 @@ begin
     RegQueryStringValue(HKCU, 'Software\{#WebView2}', 'pv', Version)) and (Version <> '') and (Version <> '0.0.0.0');
 end;
 
+// A release candidate comes before its release: the fourth number is its N, and the highest one for a release.
+function ReadVersion(Text: String; var Version: Int64): Boolean;
+begin
+  if StringChange(Text, '-rc.', '.') = 0 then
+    Text := Text + '.65535';
+  Result := StrToVersion(Text, Version);
+end;
+
 function InitializeSetup: Boolean;
 var
   Text: String;
@@ -231,7 +243,7 @@ var
 begin
   Result := True;
   Updating := RegQueryStringValue(HKA, '{#UninstallKey}', 'DisplayVersion', Text);
-  if Updating and StrToVersion(Text, There) and StrToVersion('{#Version}', New) and
+  if Updating and ReadVersion(Text, There) and ReadVersion('{#Version}', New) and
      (ComparePackedVersion(There, New) > 0) then begin
     SuppressibleMsgBox(FmtMessage(CustomMessage('NewerThere'), [Text, '{#Version}']), mbError, MB_OK, IDOK);
     Result := False;

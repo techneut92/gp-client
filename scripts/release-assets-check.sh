@@ -3,10 +3,10 @@
 # bundle exists per architecture, which the update flow downloads, plus an x86_64 copy without the
 # architecture in its name, which GP Client 1.6.1 downloads to update itself. The deb, rpm and Arch
 # packages carry the package versions of TAG (scripts/check-version.sh --versions), and the installer for
-# Windows the version of its programs, X.Y.Z also for an rc. An Alpine package is optional (it ships only
-# when the musl build passed the capture tests), and SHA256SUMS lists every file in DIR exactly once and
-# matches it. Nothing else is released, so no AppImage, Flathub tarball or 1.x asset. Asset names have `-`
-# where a package version has `~`, which GitHub would turn into a dot.
+# Windows the version of its programs. An Alpine package is optional (it ships only when the musl build
+# passed the capture tests), and SHA256SUMS lists every file in DIR exactly once and matches it. Nothing
+# else is released, so no AppImage, Flathub tarball or 1.x asset. Asset names have `-` where a package
+# version has `~`, which GitHub would turn into a dot.
 #
 # Usage: scripts/release-assets-check.sh DIR TAG
 set -eu

@@ -13,12 +13,11 @@ name: Release
 #   Windows          x86_64            packaging/windows/build.ps1, one installer for the app and the service;
 #                                      the service is the release that packaging/windows/service-tag.txt names
 #
-# An rc tag (vX.Y.Z-rc.N) puts the rc in every package version (scripts/check-version.sh --versions)
-# and in the Flatpak's metainfo, as a development release, and publishes a pre-release that is never
-# marked latest, with the [Unreleased] notes. Only the installer for Windows has no rc in its name: it is
-# X.Y.Z, as its programs say. The at_release checks (pending texts, i18n keys and captures) gate a
-# release tag only. After a release tag is published, the COPR job submits the same version through
-# copr.yaml.
+# An rc tag (vX.Y.Z-rc.N) puts the rc in every package version (scripts/check-version.sh --versions),
+# through GP_PRERELEASE in the programs, and in the Flatpak's metainfo, as a development release. It
+# publishes a pre-release that is never marked latest, with the [Unreleased] notes. The at_release checks
+# (pending texts, i18n keys and captures) gate a release tag only. After a release tag is published, the
+# COPR job submits the same version through copr.yaml.
 
 on:
   push:
@@ -160,6 +159,7 @@ jobs:
     env:
       DEB: ${{ needs.version.outputs.deb }}
       RPM: ${{ needs.version.outputs.rpm }}
+      GP_PRERELEASE: ${{ needs.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
 
@@ -466,10 +466,11 @@ jobs:
 
   flatpak-flows:
     name: sign-in helper flows in the Flatpak
-    needs: flatpak
+    needs: [version, flatpak]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
+      GP_PRERELEASE: ${{ needs.version.outputs.prerelease }}
       APP: io.github.techneut92.GPClient
       HELPER: /app/libexec/gp-client/gp-client-sso
     steps:
@@ -560,8 +561,13 @@ jobs:
             ! git ls-remote --exit-code https://github.com/techneut92/GlobalProtect-Service "$ref"; then
             ref=$early
           fi
+          # Its programs say the rc of its own tag, which is not that of the app.
+          case $ref in
+            *-rc.*) prerelease=${ref##*-} ;;
+            *) prerelease= ;;
+          esac
           echo "The service is $ref" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "ref=$ref" >>"$GITHUB_OUTPUT"
+          printf 'ref=%s\nprerelease=%s\n' "$ref" "$prerelease" >>"$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v7
         with:
@@ -606,7 +612,10 @@ jobs:
             GlobalProtect-Service
 
       - name: Build the installer
-        run: gp-client\packaging\windows\build.ps1 -Backend GlobalProtect-Service
+        env:
+          GP_PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          SERVICE_PRERELEASE: ${{ steps.service.outputs.prerelease }}
+        run: gp-client\packaging\windows\build.ps1 -Backend GlobalProtect-Service -BackendPrerelease $env:SERVICE_PRERELEASE
 
       # Without the .sha256 beside it: the publish job lists every asset in SHA256SUMS.
       - uses: actions/upload-artifact@v7
@@ -658,8 +667,6 @@ jobs:
     permissions:
       contents: write
     env:
-      VERSION: ${{ needs.version.outputs.version }}
-      PRERELEASE: ${{ needs.version.outputs.prerelease }}
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
@@ -678,15 +685,8 @@ jobs:
           (cd release-assets && sha256sum -- * >SHA256SUMS)
           scripts/release-assets-check.sh release-assets "$TAG"
 
-      # An rc takes its notes from [Unreleased] while the changelog still has one.
       - name: Release notes from CHANGELOG.md
-        run: |
-          section=$VERSION
-          if [ -n "$PRERELEASE" ] && grep -qx '## \[Unreleased\]' CHANGELOG.md; then
-            section=Unreleased
-          fi
-          awk -v v="$section" '$0 ~ "^## \\[" v "\\]" { p = 1; next } /^## \[/ { if (p) exit } p' CHANGELOG.md >notes.md
-          [ -s notes.md ] || echo "GP Client $TAG" >notes.md
+        run: scripts/release-notes.sh "$TAG" >notes.md
 
       - uses: softprops/action-gh-release@v3
         with:

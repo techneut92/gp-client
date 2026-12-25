@@ -11,6 +11,11 @@ with its SHA-256 beside it. It installs nothing.
 packaging\windows\build.ps1 -Backend ..\GlobalProtect-Service
 
 .EXAMPLE
+$env:GP_PRERELEASE = 'rc.2'; packaging\windows\build.ps1 -Backend ..\GlobalProtect-Service -BackendPrerelease rc.1
+
+A release candidate, with the service as it is at its own tag vX.Y.Z-rc.1.
+
+.EXAMPLE
 packaging\windows\build.ps1 -Backend ..\GlobalProtect-Service -Test "$env:TEMP\gp-installer\app" -Programs C:\programs
 
 The form for tests: it installs any programs into that folder, without rights, service, driver or shortcut.
@@ -19,6 +24,8 @@ The form for tests: it installs any programs into that folder, without rights, s
 param(
   # The checkout of GlobalProtect-Service.
   [Parameter(Mandatory)][string]$Backend,
+  # The rc.N of the tag that this checkout is of, and nothing for a release or a commit.
+  [string]$BackendPrerelease,
   [string]$Output,
   [Parameter(Mandatory, ParameterSetName = 'Test')][string]$Test,
   # A folder with the three programs, which may be debug builds.
@@ -29,11 +36,12 @@ $app = (Resolve-Path "$PSScriptRoot\..\..").Path
 $Backend = (Resolve-Path $Backend).Path
 if (-not $Output) { $Output = "$app\target\installer" }
 
-function Get-WorkspaceVersion([string]$Folder) {
+# What the programs of the checkout say when they are built with this GP_PRERELEASE.
+function Get-Version([string]$Folder, [string]$Prerelease) {
   $text = [IO.File]::ReadAllText("$Folder\Cargo.toml")
   $found = [regex]::Match($text, '(?ms)^\[workspace\.package\]\r?$[^\[]*?^version = "(\d+\.\d+\.\d+)"')
   if (-not $found.Success) { throw "$Folder\Cargo.toml names no version of the form X.Y.Z" }
-  $found.Groups[1].Value
+  $found.Groups[1].Value + $(if ($Prerelease) { "-$Prerelease" })
 }
 
 # The version of the messages between the two, with where it comes from.
@@ -52,12 +60,17 @@ function Get-Commit([string]$Folder) {
 }
 
 # Also when the programs are there: only cargo knows whether they are older than the commit, and does nothing when not.
-function Build-Programs([string]$Folder, [string[]]$Arguments) {
+function Build-Programs([string]$Folder, [string]$Prerelease, [string[]]$Arguments) {
   Push-Location $Folder
+  $before = $env:GP_PRERELEASE
+  $env:GP_PRERELEASE = $Prerelease
   try {
     cargo @Arguments --locked --release --target-dir "$Folder\target"
     if ($LASTEXITCODE) { throw "cargo did not build the programs of $Folder" }
-  } finally { Pop-Location }
+  } finally {
+    $env:GP_PRERELEASE = $before
+    Pop-Location
+  }
 }
 
 # The DLLs that Windows loads for a program, at its start and at the first use, read from its import tables.
@@ -106,8 +119,8 @@ $iscc = 'HKCU:', 'HKLM:' | ForEach-Object {
 } | Select-Object -First 1 | Join-Path -ChildPath ISCC.exe
 if (-not $iscc -or -not (Test-Path $iscc)) { throw 'Inno Setup 7 is not on this computer: winget install JRSoftware.InnoSetup.7' }
 
-$version = Get-WorkspaceVersion $app
-$serviceVersion = Get-WorkspaceVersion $Backend
+$version = Get-Version $app $env:GP_PRERELEASE
+$serviceVersion = Get-Version $Backend $BackendPrerelease
 if ((Get-Protocol $app) -ne (Get-Protocol $Backend)) {
   throw "The two were made for different messages.`nApp: $(Get-Protocol $app)`nService: $(Get-Protocol $Backend)"
 }
@@ -120,8 +133,8 @@ if ($Test) {
   $client = $sso = "$app\target\release"
   $service = "$Backend\target\release"
   "App: $(Get-Commit $app)`nService: $(Get-Commit $Backend)"
-  Build-Programs $app 'build', '-p', 'gp-client', '-p', 'gp-client-sso'
-  Build-Programs $Backend '--config', 'packaging/windows/cargo.toml', 'build', '-p', 'gpservice'
+  Build-Programs $app $env:GP_PRERELEASE 'build', '-p', 'gp-client', '-p', 'gp-client-sso'
+  Build-Programs $Backend $BackendPrerelease '--config', 'packaging/windows/cargo.toml', 'build', '-p', 'gpservice'
   $commit = git -C $Backend rev-parse --short=9 HEAD
   $browser = 'WebView2 .+'
   $name = "gp-client-$version-x64-setup"
@@ -131,6 +144,10 @@ if ($Test) {
 Test-Program "$client\gp-client.exe" "gp-client $([regex]::Escape($version))"
 Test-Program "$sso\gp-client-sso.exe" "gp-client-sso $([regex]::Escape($version)) \($browser\)"
 Test-Program "$service\gpservice.exe" "gpservice $([regex]::Escape($serviceVersion)) \($commit\)"
+foreach ($program in "$client\gp-client.exe", "$sso\gp-client-sso.exe") {
+  $shown = (Get-Item $program).VersionInfo.ProductVersion
+  if ($shown -ne $version) { throw "Windows shows $program as version '$shown', which is not $version" }
+}
 
 $stage = "$Output\files"
 if (Test-Path $stage) { Remove-Item $stage -Recurse }

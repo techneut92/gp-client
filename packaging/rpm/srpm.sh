@@ -1,8 +1,8 @@
 #!/bin/sh
 # Builds the source RPM of the committed HEAD from gp-client.spec and a git archive tarball. For an rc
 # tag (vX.Y.Z-rc.N) the spec in the SRPM gets `%global prerelease rc.N`: the package is X.Y.Z~rc.N,
-# which sorts before X.Y.Z, and the SRPM rebuilds as that version anywhere, COPR included. A tag whose
-# version is not the spec's fails. Uncommitted changes are not in the tarball.
+# which sorts before X.Y.Z, its programs say X.Y.Z-rc.N, and the SRPM rebuilds as that anywhere, COPR
+# included. A tag whose version is not the spec's fails. Uncommitted changes are not in the tarball.
 #
 # Usage: packaging/rpm/srpm.sh [TAG] [OUT_DIR]   (OUT_DIR defaults to target/rpm)
 set -eu
@@ -14,7 +14,7 @@ out=${2:-$root/target/rpm}
 
 prerelease=
 if [ -n "$tag" ]; then
-  if ! printf '%s\n' "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?'; then
+  if ! printf '%s\n' "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?'; then
     echo "srpm.sh: $tag is not vX.Y.Z or vX.Y.Z-rc.N" >&2
     exit 2
   fi
