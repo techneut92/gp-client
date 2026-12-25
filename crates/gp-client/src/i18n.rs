@@ -14,6 +14,7 @@ use gp_client_core::vault::VaultError;
 use gp_sso::contract::SsoStrings;
 use gp_sso::proxy::{ProxyError, ProxyKind};
 use gpui_kit::SharedString;
+use icu_normalizer::DecomposingNormalizerBorrowed;
 
 /// A key no code calls fails the build as dead code, unless `i18n/pending-keys.txt` lists it (1.12).
 mod generated {
@@ -164,6 +165,15 @@ const fn names(locale: Locale) -> (&'static str, &'static str) {
     Locale::Nl => ("Nederlands", "Dutch"),
     Locale::Fy => ("Frysk", "Frisian"),
   }
+}
+
+/// `text` for a search that looks at neither case nor accents.
+pub(crate) fn folded(text: &str) -> String {
+  DecomposingNormalizerBorrowed::new_nfd()
+    .normalize_iter(text.chars())
+    .filter(|c| !matches!(c, '\u{300}'..='\u{36f}'))
+    .flat_map(char::to_lowercase)
+    .collect()
 }
 
 /// The language list of every picker, in the order of 1.6.1's `localeOptions()`.
@@ -1100,6 +1110,14 @@ mod tests {
     assert_eq!(choice(Some("xx")), LocaleChoice::System);
     assert_eq!(choice(None), LocaleChoice::System);
     assert_eq!(resolve(Some("nl")), Locale::Nl);
+  }
+
+  #[test]
+  fn a_folded_text_has_neither_accents_nor_capitals() {
+    assert_eq!(folded("Português"), "portugues");
+    assert_eq!(folded("espan\u{303}ol"), "espanol");
+    assert_eq!(folded("Bokmål Ŵŷ"), "bokmal wy");
+    assert_eq!(folded("SØK ß"), "søk ß");
   }
 
   #[test]

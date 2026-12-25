@@ -22,6 +22,7 @@ use super::field::{self, Field, FieldState};
 use super::icons::{self, Icon};
 use super::scroll::ScrollArea;
 use super::{Mark as _, focus_ring, halo, keyboard_focused, menu};
+use crate::i18n;
 use crate::theme::tokens::*;
 use crate::theme::{control_line_height, exact, gradient, motion, px, shadow, text_px};
 
@@ -55,11 +56,11 @@ impl Choice {
     self
   }
 
+  /// The search looks at neither case nor accents.
   fn matches(&self, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
-    query.is_empty()
-      || self.label.to_lowercase().contains(&query)
-      || self.sub.as_ref().is_some_and(|sub| sub.to_lowercase().contains(&query))
+    let query = i18n::folded(query.trim());
+    let found = |text: &SharedString| i18n::folded(text).contains(&query);
+    found(&self.label) || self.sub.as_ref().is_some_and(found)
   }
 }
 
@@ -514,8 +515,9 @@ impl Dropdown {
     } else {
       menu::MAX_HEIGHT
     };
+    let max_h = px(max_h).min(menu::room(trigger, window.viewport_size().height));
     // What the padding, the borders and the search field leave of the menu.
-    let mut list_max = px(max_h - 2.0 * menu::PADDING) - exact(2.0);
+    let mut list_max = max_h - px(2.0 * menu::PADDING) - exact(2.0);
     if search.is_some() {
       list_max -= field::search_height() + px(menu::PADDING);
     }
@@ -875,11 +877,12 @@ mod tests {
   }
 
   #[test]
-  fn search_matches_label_or_sub_line_ignoring_case() {
-    let frisian = Choice::new("fy", "Frysk").sub("Frisian");
-    assert!(frisian.matches(""));
-    assert!(frisian.matches("FRY"));
-    assert!(frisian.matches("frisian "));
-    assert!(!frisian.matches("dutch"));
+  fn search_matches_label_or_sub_line_ignoring_case_and_accents() {
+    let spanish = Choice::new("es", "Español").sub("Spanish");
+    for query in ["", "ESPA", "españ", "espanol", "spanish "] {
+      assert!(spanish.matches(query), "{query:?}");
+    }
+    assert!(!spanish.matches("dutch"));
+    assert!(Choice::new("sv", "Svenska").matches("svén"));
   }
 }
