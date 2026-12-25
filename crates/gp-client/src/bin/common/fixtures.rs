@@ -443,6 +443,20 @@ fn main_conn(name: &str) -> Result<ConnSnapshot> {
 }
 
 pub(crate) fn app(name: &str) -> Result<AppSnapshot> {
+  let mut app = any_app(name)?;
+  // The install commands name the machine's architecture; the goldens show x86_64.
+  for step in app
+    .system
+    .install_options
+    .iter_mut()
+    .flat_map(|option| &mut option.steps)
+  {
+    step.command = step.command.replace(std::env::consts::ARCH, "x86_64");
+  }
+  Ok(app)
+}
+
+fn any_app(name: &str) -> Result<AppSnapshot> {
   let mut app = AppSnapshot {
     keyring_available: true,
     tray_online: true,
@@ -616,15 +630,6 @@ fn main_app(name: &str) -> Result<AppSnapshot> {
       });
     }
     _ => bail!("no AppSnapshot fixture {name:?}"),
-  }
-  // The install commands name the machine's architecture; the goldens show x86_64.
-  for step in app
-    .system
-    .install_options
-    .iter_mut()
-    .flat_map(|option| &mut option.steps)
-  {
-    step.command = step.command.replace(std::env::consts::ARCH, "x86_64");
   }
   Ok(app)
 }
