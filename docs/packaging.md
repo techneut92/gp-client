@@ -107,8 +107,10 @@ included, is in `[package.metadata.deb]` and
   offers it as an update. An rc does not go to COPR on its own (see COPR).
 - `scripts/release-notes.sh TAG` prints the text of the release page. That of
   an rc starts with what an rc is, that the app offers the release but never
-  the next rc, and a link to the install steps in the README of that tag, so
-  they have to be right for the rc.
+  the next rc, and the commands that install the Flatpak and the rpm of that
+  page, since those in the README take the newest release. For the other files
+  it links to the README of that tag, so the steps there have to be right for
+  the rc.
 - `scripts/test-release-scripts.sh` tests these scripts, and that the build of
   each package gets the rc; the lint workflow runs it.
 - `packaging/flatpak/cargo-sources.sh --check` must pass, which the release

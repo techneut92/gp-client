@@ -118,7 +118,7 @@ service fail 'v1.9.0\nwithout v1.10.0: it needs another gp-protocol\n' v1.10.1 v
 service fail 'v1.9.0\nwithout v1.10.0\n' v1.10.0 v1.9.0
 service fail 'without v1.10.0: no tag\n' v1.10.0
 
-# notes TAG TEXT: what scripts/release-notes.sh prints for TAG, without the first paragraph of an rc.
+# notes TAG TEXT: what scripts/release-notes.sh prints for TAG, without what an rc has above the changelog.
 notes() {
   out=$("$fake/scripts/release-notes.sh" "$1")
   case $1 in
@@ -127,7 +127,7 @@ notes() {
         *"release candidate of GP Client $version"*"says that it is ${1#v}"*"/blob/$1/README.md#install"*) ;;
         *) echo "release-notes.sh $1 does not say that it is an rc" >&2; failed=1 ;;
       esac
-      out=$(printf '%s\n' "$out" | tail -n +2)
+      out=$(printf '%s\n' "$out" | sed '1,/README\.md#install/d')
       ;;
   esac
   out=$(printf '%s\n' "$out" | sed '/^$/d')
@@ -257,6 +257,28 @@ says() {
     failed=1
   fi
 }
+
+# The commands on the page of an rc, run with programs that take the files of its assets and print what they install.
+assets "$dir" "$rc"
+mkdir "$work/commands" "$work/downloads"
+cat >"$work/commands/curl" <<EOF
+#!/bin/sh
+cp "$dir/\${2#https://github.com/techneut92/gp-client/releases/download/$rc/}" .
+EOF
+cat >"$work/commands/flatpak" <<'EOF'
+#!/bin/sh
+for file; do :; done
+cat "$file"
+EOF
+cp "$work/commands/flatpak" "$work/commands/sudo"
+"$fake/scripts/release-notes.sh" "$rc" | sed -n '/^```bash$/,/^```$/ { /^```/d; p; }' >"$work/commands/page"
+for machine in x86_64 aarch64; do
+  printf '#!/bin/sh\necho %s\n' "$machine" >"$work/commands/uname"
+  chmod +x "$work"/commands/*
+  out=$(cd "$work/downloads" && PATH="$work/commands:$PATH" sh -eu "$work/commands/page" 2>&1) || out="failed: $out"
+  says "io.github.techneut92.GPClient-$machine.flatpak
+gp-client-$version-rc.2-1.$machine.rpm" "$out" "the page of an rc on $machine"
+done
 
 # A cargo whose gp-client prints what the real one would, built with the same GP_PRERELEASE.
 mkdir "$work/bin"
