@@ -34,8 +34,9 @@ use crate::uri::{self, label};
 use crate::user_agent;
 
 const PAGE_SCRIPT: &str = "document.documentElement.outerHTML";
-/// How long the data of a site may take to go before the sign-in loads.
-const FORGET_BOUND: Duration = Duration::from_secs(5);
+/// How long each step may take that removes the data of sites. A sign-in with that data still there would not be a new
+/// one, so it fails, and a slow computer needs more than a few seconds.
+const FORGET_BOUND: Duration = Duration::from_secs(30);
 /// A hidden page keeps its timers at full speed. Chromium runs them once a second there, and the window would show for a
 /// sign-in that needs nobody.
 const HIDDEN_PAGES: &str = "--disable-background-timer-throttling";
