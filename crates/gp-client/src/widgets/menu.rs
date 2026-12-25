@@ -28,7 +28,7 @@ const SEARCH_CONTEXT: &str = "GpMenu > Input";
 pub const OFFSET: f32 = 6.0;
 /// Distance kept from the window edge when a menu flips or clamps.
 pub const WINDOW_MARGIN: f32 = 8.0;
-/// On Linux the five ways to sign in fit without scrolling, as in the full design.
+/// On Linux the five ways to sign in fit without scrolling.
 pub const MAX_HEIGHT: f32 = match DESIGN {
   Design::Linux => 276.0,
   Design::Windows => 260.0,

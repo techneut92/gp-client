@@ -289,7 +289,7 @@ impl Button {
     self
   }
 
-  /// A link in a line of text, as high as that line, so that both texts have the same baseline.
+  /// A link in a line of text.
   pub fn in_line(mut self) -> Self {
     self.in_line = true;
     self.pad(6., 0.)
@@ -345,14 +345,13 @@ impl RenderOnce for Button {
     let ring = !inactive && keyboard_focused(&focus, window);
     let border = if look.border.is_some() { 1.0 } else { 0.0 };
     // A field has more than its share of the height, for its text. The button beside it takes the height of
-    // their row, and on Linux the line of the field too: its own put the text a pixel higher.
+    // their row.
     let stretches = matches!(self.kind, Kind::Soft | Kind::Icon | Kind::Detect);
-    let line: DefiniteLength = if self.in_line {
-      relative(LINE_HEIGHT_TEXT)
-    } else if stretches && DESIGN == Design::Linux {
-      field::line_height().into()
-    } else {
-      control_line_height(look.size).into()
+    // On Linux the line of the text beside it: its own put the text of the button a pixel higher.
+    let line: DefiniteLength = match DESIGN {
+      Design::Linux if self.in_line => relative(LINE_HEIGHT_TEXT),
+      Design::Linux if stretches => field::line_height().into(),
+      _ => control_line_height(look.size).into(),
     };
     let selector = format!("button-{}", self.id);
     let text = look.text;
