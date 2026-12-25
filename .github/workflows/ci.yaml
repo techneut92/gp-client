@@ -20,6 +20,7 @@ env:
 jobs:
   tests:
     name: cargo test
+    # The oldest GTK the sign-in helper supports, 4.14.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

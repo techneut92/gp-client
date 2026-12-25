@@ -374,8 +374,8 @@ It only reads. Run it as a normal user and as an administrator.
 
 `.github/workflows/copr.yaml` builds the source RPM with
 `packaging/rpm/srpm.sh`, rebuilds it with the distribution's Rust in
-`fedora:44` and `fedora:rawhide`, installs and smoke-tests it, and on a tag
-submits it to COPR. Without the `COPR_CONFIG` secret (the token block of
+`fedora:44`, `fedora:45` and `fedora:rawhide`, installs and smoke-tests it,
+and on a tag submits it to COPR. Without the `COPR_CONFIG` secret (the token block of
 `~/.config/copr`) the submission is a dry run.
 
 A tag reaches COPR only after the release gates. release.yaml calls
@@ -392,7 +392,7 @@ packaging/rpm/srpm.sh vX.Y.Z-rc.N    # the same as X.Y.Z~rc.N
 ```
 
 The spec builds with Fedora's own Rust (`BuildRequires: rust >= 1.100`), so
-the chroots must ship at least that: Fedora 44 and rawhide do. The COPR
+the chroots must ship at least that: Fedora 44, 45 and rawhide do. The COPR
 project builds 2.0 for Fedora only: no Enterprise Linux release ships Rust
 1.100 and WebKitGTK 6 yet, so its EL chroots are switched off in the project
 settings before 2.0 is submitted.
