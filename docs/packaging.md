@@ -111,8 +111,13 @@ included, is in `[package.metadata.deb]` and
   page, since those in the README take the newest release. For the other files
   it links to the README of that tag, so the steps there have to be right for
   the rc.
-- `scripts/test-release-scripts.sh` tests these scripts, and that the build of
-  each package gets the rc; the lint workflow runs it.
+- `scripts/test-release-scripts.sh` tests these scripts, that the Arch, Alpine
+  and Flatpak builds and the spec get the rc, and that `srpm.sh` writes it into
+  the spec; the lint workflow runs it. It does not see the deb and the rpm of
+  the release and the installer for Windows. When one of those loses its rc,
+  only the run on an rc tag shows it: the smoke checks there stop a deb or an
+  rpm that says another version, and the upload finds no installer with the rc
+  in its name.
 - `packaging/flatpak/cargo-sources.sh --check` must pass, which the release
   checks run too.
 - `packaging/windows/service-tag.txt` has to name the newest release of the

@@ -2,7 +2,8 @@
 # Checks scripts/check-version.sh, scripts/check-service-tag.sh, scripts/release-notes.sh and
 # scripts/release-assets-check.sh on a copy of the files they read: which tags and repository states pass, the
 # package versions of an rc and a release, which release of the service is refused, what a release says, and
-# which asset sets are complete. Then that every package file tells the build of an rc that it is one.
+# which asset sets are complete. Then that the Arch, Alpine and Flatpak builds and the spec get the rc, and that
+# srpm.sh writes it into the spec. The deb, the rpm and the installer of the release are checked where they are built.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -330,8 +331,9 @@ spec() {
 if command -v rpmspec >/dev/null 2>&1; then
   says "for $(printf '\nis %s' "$version")" "$(spec)" 'the spec'
   says "for rc.12$(printf '\nis %s' "$version-rc.12")" "$(spec rc.12)" 'the spec of an rc'
+  check pass "$root/packaging/rpm/srpm.sh" "v$version-rc.12" "$work/srpm"
 else
-  echo "test-release-scripts.sh: without rpmspec, so without the spec" >&2
+  echo "test-release-scripts.sh: without rpmspec, so without the spec and srpm.sh" >&2
 fi
 
 exit "$failed"
