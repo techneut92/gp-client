@@ -17,7 +17,6 @@ name = "gallery"
 window = "gallery"
 page = "rest"
 phase_ms = 1000
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [675, 466, 295, 162]
@@ -28,7 +27,6 @@ name = "gallery-select"
 window = "gallery"
 page = "select"
 phase_ms = 1000
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [675, 466, 295, 162]
@@ -39,7 +37,6 @@ name = "gallery-identity"
 window = "gallery"
 page = "identity"
 phase_ms = 1000
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [675, 466, 295, 162]
@@ -50,7 +47,6 @@ name = "gallery-certificate"
 window = "gallery"
 page = "certificate"
 phase_ms = 1000
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [675, 466, 295, 162]
@@ -61,7 +57,6 @@ name = "gallery-flipped"
 window = "gallery"
 page = "flipped"
 phase_ms = 1000
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [675, 466, 295, 162]
@@ -72,7 +67,6 @@ name = "gallery-context-menu"
 window = "gallery"
 page = "context-menu"
 phase_ms = 1000
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [675, 466, 295, 162]
@@ -83,7 +77,6 @@ name = "gallery-focus"
 window = "gallery"
 page = "focus"
 phase_ms = 1000
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [675, 466, 295, 162]
