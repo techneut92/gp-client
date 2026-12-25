@@ -29,6 +29,8 @@ pub const OFFSET: f32 = 6.0;
 /// Distance kept from the window edge when a menu flips or clamps.
 pub const WINDOW_MARGIN: f32 = 8.0;
 pub const MAX_HEIGHT: f32 = 260.0;
+/// Below this a menu rather covers its trigger than shrinks further.
+const MIN_HEIGHT: f32 = 130.0;
 pub const RADIUS: f32 = 12.0;
 pub const PADDING: f32 = 5.0;
 
@@ -87,6 +89,13 @@ pub fn surface() -> Div {
 
 /// The hover fill of a menu row; a keyboard highlight uses it too.
 pub const ROW_HOVER: gpui_kit::Rgba = WHITE_A05;
+
+/// The height that a menu [`below`] `trigger` can have in a window of `height` without covering it: that of
+/// the side with the most room.
+pub fn room(trigger: Bounds<Pixels>, height: Pixels) -> Pixels {
+  let most = trigger.top().max(height - trigger.bottom());
+  (most - px(OFFSET) - px(WINDOW_MARGIN)).max(px(MIN_HEIGHT))
+}
 
 /// `content` below `trigger`, left-aligned, flipped above it when it does not fit below and clamped
 /// into the window.

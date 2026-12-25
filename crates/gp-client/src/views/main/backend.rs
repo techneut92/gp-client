@@ -129,7 +129,7 @@ impl MainView {
                   .text_size(text_px(11.))
                   .font_weight(W600)
                   .text_color(FAINT)
-                  .child(i18n::main_system_type().to_uppercase()),
+                  .child(i18n::capitals(i18n::main_system_type())),
               )
               .child(
                 div()
@@ -523,7 +523,7 @@ fn version_card(label: &'static str, version: String, hot: bool) -> Div {
       div()
         .text_size(text_px(10.5))
         .text_color(label_color)
-        .child(label.to_uppercase()),
+        .child(i18n::capitals(label)),
     )
     .child(
       div()

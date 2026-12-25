@@ -27,7 +27,7 @@ pub(crate) struct Texts {
 
 static TEXTS: RwLock<Option<Texts>> = RwLock::new(None);
 
-/// The helper's language (`en`, `nl` or `fy`) and visible texts, filled by the app from its catalog at
+/// The helper's language (a code such as `en`) and visible texts, filled by the app from its catalog at
 /// start and again on every language change. A sign-in that starts before this fails with `internal`.
 pub fn set_strings(lang: impl Into<String>, strings: SsoStrings) {
   *TEXTS.write().unwrap_or_else(PoisonError::into_inner) = Some(Texts {

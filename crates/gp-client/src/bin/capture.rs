@@ -1,8 +1,10 @@
 //! Headless captures of the windows for the golden tests (design 7.5). Every case in
 //! `tests/golden/cases/*.toml` is drawn by the app's own modules on GPUI's headless platform, with the
 //! real text system and the wgpu renderer, into `target/capture/<window>/<case>.png`. The overflow pass
-//! then draws every case in each language and records the text a clip hides. `tests/golden.rs` runs this
-//! binary, compares the captures and writes the report.
+//! then draws every case in each language and records the text and the icons that a clip cuts, those that
+//! lie over each other, the texts that are larger than their button or box, and the texts of the app that
+//! end in dots since they do not fit. `tests/golden.rs` runs this binary, compares the captures and writes
+//! the report.
 //!
 //! A case file holds `[[case]]` tables:
 //!
@@ -109,8 +111,6 @@ use crate::widgets::gallery::{self, Gallery, GalleryPage};
 use crate::windows::Surface;
 
 const LOCALE: &str = "en";
-/// The languages of the overflow pass (theme-i18n 7.5).
-const OVERFLOW_LOCALES: [&str; 3] = ["en", "nl", "fy"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -364,7 +364,7 @@ fn load(dir: &Path) -> Result<Vec<Loaded>> {
   Ok(cases)
 }
 
-/// Clipped text the overflow pass found, as `golden.rs` reads it.
+/// What the overflow pass found, as `golden.rs` reads it.
 mod overflow {
   use std::borrow::Cow;
   use std::cell::RefCell;
@@ -374,8 +374,8 @@ mod overflow {
 
   use anyhow::Result;
   use gpui_kit::{
-    AtlasKey, AtlasTextureId, AtlasTile, Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, Hsla,
-    LineLayout, MissingGlyphSink, Pixels, PlatformAtlas, PlatformHeadlessRenderer, PlatformTextSystem,
+    AtlasKey, AtlasTextureId, AtlasTile, Bounds, DevicePixels, DrawOrder, Font, FontId, FontMetrics, FontRun, GlyphId,
+    Hsla, LineLayout, MissingGlyphSink, Pixels, PlatformAtlas, PlatformHeadlessRenderer, PlatformTextSystem,
     RenderGlyphParams, SUBPIXEL_VARIANTS_X, ScaledPixels, Scene, Size, TextRenderingMode, TileId, point, size,
   };
   use image::RgbaImage;
@@ -387,6 +387,8 @@ mod overflow {
   /// A glyph may cross its mask by this much (device pixels) before it counts as cut: raster boxes are
   /// whole pixels and layout rounds.
   const TOLERANCE: f32 = 1.0;
+  /// The letters of one line may touch by this much (device pixels), as kerned ones do.
+  const TOUCH: f32 = 2.0;
 
   #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
   #[serde(rename_all = "lowercase")]
@@ -397,7 +399,21 @@ mod overflow {
     Bottom,
   }
 
-  /// A run of glyphs on one baseline that one mask cuts or hides, in logical pixels.
+  /// A text that is not whole, without a mask that cuts it, in logical pixels.
+  #[derive(Debug, Clone, Serialize)]
+  pub(crate) struct Fault {
+    pub locale: String,
+    pub what: String,
+    pub rect: [f32; 4],
+  }
+
+  #[derive(Debug, Default)]
+  pub(crate) struct Found {
+    pub clips: Vec<Clip>,
+    pub faults: Vec<Fault>,
+  }
+
+  /// A run of glyphs on one baseline, or an icon, that one mask cuts or hides, in logical pixels.
   #[derive(Debug, Clone, Serialize)]
   pub(crate) struct Clip {
     pub locale: String,
@@ -470,12 +486,10 @@ mod overflow {
     }
 
     fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-      let ink = self.inner.glyph_raster_bounds(params)?;
-      self
-        .ink
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(params.clone(), ink);
+      let mut known = self.ink.lock().unwrap_or_else(PoisonError::into_inner);
+      if !known.contains_key(params) {
+        known.insert(params.clone(), self.inner.glyph_raster_bounds(params)?);
+      }
       Ok(Bounds {
         origin: point(DevicePixels(-REACH), DevicePixels(-REACH)),
         size: size(DevicePixels(2 * REACH), DevicePixels(2 * REACH)),
@@ -533,8 +547,12 @@ mod overflow {
       if let Some(tile) = tiles.by_key.get(&key) {
         return Ok(Some(*tile));
       }
-      let Some((size, _)) = build()? else {
-        return Ok(None);
+      let size = match &key {
+        AtlasKey::Svg(icon) => icon.size,
+        _ => match build()? {
+          Some((size, _)) => size,
+          None => return Ok(None),
+        },
       };
       tiles.next += 1;
       let tile = AtlasTile {
@@ -579,18 +597,30 @@ mod overflow {
     }
   }
 
-  /// Draws nothing: on a capture it records the clipped text of the scene instead.
+  /// Draws nothing: on a capture it records what is wrong with the texts of the scene instead.
   pub(crate) struct Renderer {
     pub atlas: Arc<Atlas>,
     pub text: Arc<Text>,
-    pub found: Rc<RefCell<Vec<Clip>>>,
+    pub found: Rc<RefCell<Found>>,
     pub locale: String,
+    /// The texts of the app in this language.
+    pub texts: Vec<String>,
   }
 
-  /// One painted glyph: its extent on its line, in device pixels, and the mask sides it crosses.
+  /// A glyph or an icon of the scene, in device pixels.
+  struct Sprite {
+    order: DrawOrder,
+    key: AtlasKey,
+    bounds: Bounds<f32>,
+    mask: Bounds<f32>,
+  }
+
+  /// One painted glyph: its extent on its line, in device pixels, its ink and the mask sides it crosses.
   struct Placed {
+    order: DrawOrder,
     left: f32,
     right: f32,
+    ink: Option<Bounds<f32>>,
     sides: Vec<Side>,
     ch: char,
   }
@@ -604,32 +634,117 @@ mod overflow {
     glyphs: Vec<Placed>,
   }
 
-  impl Renderer {
-    fn glyphs(&self, scene: &Scene) -> Vec<(RenderGlyphParams, Bounds<f32>, Bounds<f32>)> {
-      let tiles = self.atlas.0.lock().unwrap_or_else(PoisonError::into_inner);
-      let plain = |b: Bounds<ScaledPixels>| Bounds {
-        origin: point(b.origin.x.0, b.origin.y.0),
-        size: size(b.size.width.0, b.size.height.0),
+  impl Run {
+    fn text(&self) -> String {
+      let text: String = self.glyphs.iter().map(|glyph| glyph.ch).collect();
+      text.trim().to_owned()
+    }
+  }
+
+  /// What shows of a glyph or an icon: `line` counts the lines and the icons.
+  struct Ink {
+    order: DrawOrder,
+    line: usize,
+    bounds: Bounds<f32>,
+  }
+
+  fn plain(b: Bounds<ScaledPixels>) -> Bounds<f32> {
+    Bounds {
+      origin: point(b.origin.x.0, b.origin.y.0),
+      size: size(b.size.width.0, b.size.height.0),
+    }
+  }
+
+  /// The sides of `mask` that `ink` crosses.
+  fn crossed(ink: Bounds<f32>, mask: Bounds<f32>) -> Vec<Side> {
+    let mut sides = Vec::new();
+    if ink.left() < mask.left() - TOLERANCE {
+      sides.push(Side::Left);
+    }
+    if ink.top() < mask.top() - TOLERANCE {
+      sides.push(Side::Top);
+    }
+    if ink.right() > mask.right() + TOLERANCE {
+      sides.push(Side::Right);
+    }
+    if ink.bottom() > mask.bottom() + TOLERANCE {
+      sides.push(Side::Bottom);
+    }
+    sides
+  }
+
+  /// A box of the scene, in device pixels, with the part of it that shows.
+  struct Area {
+    order: DrawOrder,
+    bounds: Bounds<f32>,
+    shown: Bounds<f32>,
+    opaque: bool,
+    /// Without a background it is a border, which is drawn after the content of its box.
+    border: bool,
+    rounded: bool,
+  }
+
+  /// The boxes of the scene, which holds a box in strips with a mask each.
+  fn areas(scene: &Scene) -> Vec<Area> {
+    let mut areas: Vec<Area> = Vec::new();
+    for quad in &scene.quads {
+      let area = Area {
+        order: quad.order,
+        bounds: plain(quad.bounds),
+        shown: plain(quad.bounds.intersect(&quad.content_mask.bounds)),
+        opaque: match quad.background.as_solid() {
+          Some(color) => color.a > 0.9,
+          None => !quad.background.is_transparent(),
+        },
+        border: quad.background.is_transparent(),
+        rounded: quad.corner_radii.top_left.0 > 0.0,
       };
+      let same = |known: &&mut Area| (known.bounds, known.border) == (area.bounds, area.border);
+      match areas.iter_mut().find(same) {
+        Some(known) => {
+          known.shown = known.shown.union(&area.shown);
+          known.opaque |= area.opaque;
+          known.rounded |= area.rounded;
+        }
+        None => areas.push(area),
+      }
+    }
+    areas
+  }
+
+  /// Whether something opaque hides all of `ink` that was drawn up to `from`, below what `to` draws.
+  fn covered(areas: &[Area], ink: Bounds<f32>, from: DrawOrder, to: DrawOrder) -> bool {
+    areas
+      .iter()
+      .any(|area| area.opaque && from < area.order && area.order <= to && crossed(ink, area.shown).is_empty())
+  }
+
+  impl Renderer {
+    fn sprites(&self, scene: &Scene) -> Vec<Sprite> {
+      let tiles = self.atlas.0.lock().unwrap_or_else(PoisonError::into_inner);
       let monochrome = scene
         .monochrome_sprites
         .iter()
-        .map(|s| (s.tile.tile_id, s.bounds, s.content_mask.bounds));
+        .map(|s| (s.order, s.tile.tile_id, s.bounds, s.content_mask.bounds));
       let subpixel = scene
         .subpixel_sprites
         .iter()
-        .map(|s| (s.tile.tile_id, s.bounds, s.content_mask.bounds));
+        .map(|s| (s.order, s.tile.tile_id, s.bounds, s.content_mask.bounds));
       monochrome
         .chain(subpixel)
-        .filter_map(|(tile, bounds, mask)| match tiles.keys.get(&tile.0) {
-          Some(AtlasKey::Glyph(params)) => Some((params.clone(), plain(bounds), plain(mask))),
-          _ => None,
+        .filter_map(|(order, tile, bounds, mask)| {
+          Some(Sprite {
+            order,
+            key: tiles.keys.get(&tile.0)?.clone(),
+            bounds: plain(bounds),
+            mask: plain(mask),
+          })
         })
         .collect()
     }
 
-    /// Where the glyph of `params` sits and which sides of `mask` its ink or its advance crosses.
-    fn place(&self, params: &RenderGlyphParams, sprite: Bounds<f32>, mask: Bounds<f32>) -> Option<Placed> {
+    /// Where the glyph of `params` sits and which sides of the mask its ink or its advance crosses.
+    fn place(&self, params: &RenderGlyphParams, sprite: &Sprite) -> Option<Placed> {
       let ink = *self
         .text
         .ink
@@ -639,28 +754,27 @@ mod overflow {
       let metrics = self.text.inner.font_metrics(params.font_id);
       let scale = f32::from(params.font_size) * params.scale_factor / metrics.units_per_em as f32;
       let advance = self.text.inner.advance(params.font_id, params.glyph_id).ok()?.width * scale;
-      let (origin_x, origin_y) = (sprite.origin.x + REACH as f32, sprite.origin.y + REACH as f32);
-      let x = origin_x + f32::from(params.subpixel_variant.x) / f32::from(SUBPIXEL_VARIANTS_X);
+      let origin = sprite.bounds.origin.map(|side| side + REACH as f32);
+      let x = origin.x + f32::from(params.subpixel_variant.x) / f32::from(SUBPIXEL_VARIANTS_X);
       let (mut left, mut right) = (x, x + advance);
-      let mut sides = Vec::new();
-      if ink.size.width.0 > 0 && ink.size.height.0 > 0 {
-        let ink_left = origin_x + ink.origin.x.0 as f32;
-        let ink_top = origin_y + ink.origin.y.0 as f32;
-        if ink_top < mask.origin.y - TOLERANCE {
-          sides.push(Side::Top);
-        }
-        if ink_top + ink.size.height.0 as f32 > mask.origin.y + mask.size.height + TOLERANCE {
-          sides.push(Side::Bottom);
-        }
-        left = left.min(ink_left);
-        right = right.max(ink_left + ink.size.width.0 as f32);
+      let ink = (ink.size.width.0 > 0 && ink.size.height.0 > 0).then(|| Bounds {
+        origin: origin + ink.origin.map(|side| side.0 as f32),
+        size: ink.size.map(|side| side.0 as f32),
+      });
+      // A space has no ink, so it cannot be cut at its top or bottom.
+      let mut reach = Bounds {
+        origin: point(left, sprite.mask.top()),
+        size: size(advance, 0.0),
+      };
+      if let Some(ink) = ink {
+        left = left.min(ink.left());
+        right = right.max(ink.right());
+        reach = Bounds {
+          origin: point(left, ink.top()),
+          size: size(right - left, ink.size.height),
+        };
       }
-      if left < mask.origin.x - TOLERANCE {
-        sides.push(Side::Left);
-      }
-      if right > mask.origin.x + mask.size.width + TOLERANCE {
-        sides.push(Side::Right);
-      }
+      let sides = crossed(reach, sprite.mask);
       let ch = self
         .text
         .chars
@@ -669,17 +783,39 @@ mod overflow {
         .get(&(params.font_id, params.glyph_id))
         .copied()
         .unwrap_or('?');
-      Some(Placed { left, right, sides, ch })
+      Some(Placed {
+        order: sprite.order,
+        left,
+        right,
+        ink,
+        sides,
+        ch,
+      })
     }
 
-    fn clips(&self, scene: &Scene) -> Vec<Clip> {
+    fn find(&self, scene: &Scene) -> Found {
       let mut runs: BTreeMap<([i32; 4], i32), Run> = BTreeMap::new();
-      for (params, sprite, mask) in self.glyphs(scene) {
-        let Some(placed) = self.place(&params, sprite, mask) else {
+      let mut icons = Vec::new();
+      let mut scale = 1.0;
+      for sprite in self.sprites(scene) {
+        let params = match &sprite.key {
+          AtlasKey::Glyph(params) => params,
+          AtlasKey::Svg(icon) => {
+            let name = icon.path.to_string();
+            // The rings of the state are art, which its circle cuts.
+            if name.starts_with("gp/icon/") {
+              icons.push((name, sprite));
+            }
+            continue;
+          }
+          _ => continue,
+        };
+        scale = params.scale_factor;
+        let Some(placed) = self.place(params, &sprite) else {
           continue;
         };
-        let baseline = sprite.origin.y + REACH as f32;
-        let mask = [mask.origin.x, mask.origin.y, mask.size.width, mask.size.height];
+        let baseline = sprite.bounds.origin.y + REACH as f32;
+        let mask = array(sprite.mask);
         let key = (mask.map(quarter), quarter(baseline));
         runs
           .entry(key)
@@ -693,7 +829,139 @@ mod overflow {
           .glyphs
           .push(placed);
       }
-      runs.into_values().filter_map(|run| self.clip(run)).collect()
+      let runs: Vec<Run> = runs.into_values().collect();
+      let areas = areas(scene);
+      let mut faults = self.overlaps(&areas, &runs, &icons, scale);
+      faults.extend(runs.iter().flat_map(|run| self.larger(&areas, run)));
+      faults.extend(runs.iter().filter_map(|run| self.elided(run)));
+      let mut clips: Vec<Clip> = runs.into_iter().filter_map(|run| self.clip(run)).collect();
+      clips.extend(icons.iter().filter_map(|(name, icon)| {
+        let sides = crossed(icon.bounds, icon.mask);
+        (!sides.is_empty()).then(|| Clip {
+          locale: self.locale.clone(),
+          text: name.clone(),
+          rect: array(icon.bounds).map(|side| logical(side, scale)),
+          mask: array(icon.mask).map(|side| logical(side, scale)),
+          sides,
+        })
+      }));
+      Found { clips, faults }
+    }
+
+    /// The texts that lie over another text or an icon, unless something opaque lies between them, such as
+    /// the background of a menu.
+    fn overlaps(&self, areas: &[Area], runs: &[Run], icons: &[(String, Sprite)], scale: f32) -> Vec<Fault> {
+      let mut inks = Vec::new();
+      for (line, run) in runs.iter().enumerate() {
+        let mask = bounds(run.mask);
+        inks.extend(run.glyphs.iter().filter_map(|glyph| {
+          Some(Ink {
+            order: glyph.order,
+            line,
+            bounds: glyph.ink?.intersect(&mask),
+          })
+        }));
+      }
+      let glyphs = inks.len();
+      inks.extend(icons.iter().enumerate().map(|(i, (_, icon))| Ink {
+        order: icon.order,
+        line: runs.len() + i,
+        bounds: icon.bounds.intersect(&icon.mask),
+      }));
+      let name = |line: usize| match runs.get(line) {
+        Some(run) => run.text(),
+        None => icons[line - runs.len()].0.clone(),
+      };
+      let mut order: Vec<usize> = (0..inks.len()).collect();
+      order.sort_by(|a, b| inks[*a].bounds.top().total_cmp(&inks[*b].bounds.top()));
+      let mut found: BTreeMap<(usize, usize), Bounds<f32>> = BTreeMap::new();
+      for (at, &a) in order.iter().enumerate() {
+        let below = order[at + 1..]
+          .iter()
+          .take_while(|b| inks[**b].bounds.top() < inks[a].bounds.bottom() - TOUCH);
+        for &b in below {
+          let (first, second) = if inks[a].order < inks[b].order {
+            (&inks[a], &inks[b])
+          } else {
+            (&inks[b], &inks[a])
+          };
+          let both = first.bounds.intersect(&second.bounds);
+          if a.min(b) >= glyphs || both.size.width <= TOUCH || both.size.height <= TOUCH {
+            continue;
+          }
+          if !covered(areas, both, first.order, second.order) {
+            let lines = (first.line, second.line);
+            found
+              .entry(lines)
+              .and_modify(|all| *all = all.union(&both))
+              .or_insert(both);
+          }
+        }
+      }
+      found
+        .into_iter()
+        .map(|((under, over), rect)| Fault {
+          locale: self.locale.clone(),
+          what: if under == over {
+            format!("the texts of {:?} lie over each other", name(under))
+          } else {
+            format!("{:?} lies under {:?}", name(under), name(over))
+          },
+          rect: array(rect).map(|side| logical(side, scale)),
+        })
+        .collect()
+    }
+
+    /// The texts of the run that cross the edge of the rounded box that they lie on, such as a button.
+    fn larger(&self, areas: &[Area], run: &Run) -> Vec<Fault> {
+      let mut glyphs: Vec<&Placed> = run.glyphs.iter().collect();
+      glyphs.sort_by(|a, b| a.left.total_cmp(&b.left));
+      let texts = glyphs.chunk_by(|a, b| b.left - a.right < TOUCH);
+      let found = texts.filter_map(|text| {
+        let ink = text.iter().filter_map(|glyph| glyph.ink).reduce(|a, b| a.union(&b))?;
+        let shown = ink.intersect(&bounds(run.mask));
+        let order = text.first()?.order;
+        let crosses = areas.iter().any(|area| {
+          let both = shown.intersect(&area.shown);
+          (area.order <= order || area.border)
+            && area.rounded
+            && both.size.width > TOUCH
+            && both.size.height > TOUCH
+            && !crossed(shown, area.bounds).is_empty()
+            && !covered(areas, both, area.order.min(order), area.order.max(order))
+        });
+        crosses.then(|| Fault {
+          locale: self.locale.clone(),
+          what: format!(
+            "{:?} is larger than its box",
+            text.iter().map(|glyph| glyph.ch).collect::<String>()
+          ),
+          rect: array(shown).map(|side| logical(side, run.scale)),
+        })
+      });
+      found.collect()
+    }
+
+    /// The run when it is a text of the app whose end made way for dots. Names, such as that of a
+    /// certificate, may end so.
+    fn elided(&self, run: &Run) -> Option<Fault> {
+      let text = run.text();
+      let start = text.strip_suffix('\u{2026}')?.trim_end();
+      let shortened = |whole: &String| match whole.split_once('{') {
+        Some((head, _)) => head.trim().chars().count() > 2 && start.starts_with(head) && !whole.ends_with('\u{2026}'),
+        None => whole.contains(start),
+      };
+      let ends_so = |whole: &String| whole.ends_with(&text);
+      if start.is_empty() || !self.texts.iter().any(shortened) || self.texts.iter().any(ends_so) {
+        return None;
+      }
+      let (left, right) = (run.glyphs.first()?.left, run.glyphs.last()?.right);
+      let rect = [left, run.baseline - run.height, right - left, run.height * 1.25];
+      Some(Fault {
+        locale: self.locale.clone(),
+        what: format!("{text:?} is not whole"),
+        rect: rect.map(|side| logical(side, run.scale)),
+      })
     }
 
     /// The run as a [`Clip`] in logical pixels when a mask cuts any of its glyphs.
@@ -705,12 +973,11 @@ mod overflow {
       sides.sort();
       sides.dedup();
       run.glyphs.sort_by(|a, b| a.left.total_cmp(&b.left));
-      let text: String = run.glyphs.iter().map(|g| g.ch).collect();
-      let logical = |v: f32| (v / run.scale * 4.0).round() / 4.0;
+      let logical = |side: f32| logical(side, run.scale);
       let top = run.baseline - run.height;
       Some(Clip {
         locale: self.locale.clone(),
-        text: text.trim().to_owned(),
+        text: run.text(),
         rect: [left, top, right - left, run.height * 1.25].map(logical),
         mask: run.mask.map(logical),
         sides,
@@ -722,9 +989,24 @@ mod overflow {
     (v * 4.0).round() as i32
   }
 
+  fn logical(side: f32, scale: f32) -> f32 {
+    (side / scale * 4.0).round() / 4.0
+  }
+
+  fn array(b: Bounds<f32>) -> [f32; 4] {
+    [b.origin.x, b.origin.y, b.size.width, b.size.height]
+  }
+
+  fn bounds([x, y, width, height]: [f32; 4]) -> Bounds<f32> {
+    Bounds {
+      origin: point(x, y),
+      size: size(width, height),
+    }
+  }
+
   impl PlatformHeadlessRenderer for Renderer {
     fn render_scene_to_image(&mut self, scene: &Scene, _size: Size<DevicePixels>) -> Result<RgbaImage> {
-      *self.found.borrow_mut() = self.clips(scene);
+      *self.found.borrow_mut() = self.find(scene);
       Ok(RgbaImage::new(1, 1))
     }
 
@@ -738,7 +1020,7 @@ mod overflow {
   }
 }
 
-use overflow::Clip;
+use overflow::{Clip, Fault, Found};
 
 /// Keeps core's side of the store's channels open while a case is drawn.
 struct Feeds {
@@ -755,7 +1037,7 @@ fn open(
   locale: &str,
   scale: f32,
 ) -> Result<(AnyWindowHandle, Option<Feeds>)> {
-  cx.update(app::init);
+  cx.update(app::setup);
   let Some(surface) = case.window.surface() else {
     return open_gallery(cx, case, locale, scale).map(|window| (window, None));
   };
@@ -933,39 +1215,47 @@ fn capture(text: &Arc<dyn PlatformTextSystem>, case: &Case, scale: f32, png: &Pa
   image.save(png).with_context(|| format!("writing {}", png.display()))
 }
 
+fn catalog(locale: &str) -> Result<Vec<String>> {
+  let path = format!("{}/../../i18n/messages/{locale}.json", env!("CARGO_MANIFEST_DIR"));
+  let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
+  let texts: HashMap<String, String> = serde_json::from_str(&text).with_context(|| format!("parsing {path}"))?;
+  Ok(texts.into_values().collect())
+}
+
 fn probe_with(
-  text: &Arc<dyn PlatformTextSystem>,
+  text: &Arc<overflow::Text>,
   locale: &str,
   draw: impl FnOnce(&mut HeadlessAppContext) -> Result<AnyWindowHandle>,
-) -> Result<Vec<Clip>> {
-  let probe = Arc::new(overflow::Text::new(text.clone()));
-  let found = Rc::new(RefCell::new(Vec::new()));
+) -> Result<Found> {
+  let found = Rc::new(RefCell::new(Found::default()));
+  let texts = catalog(locale)?;
   let factory = {
-    let (probe, found, locale) = (probe.clone(), found.clone(), locale.to_owned());
+    let (text, found, locale, texts) = (text.clone(), found.clone(), locale.to_owned(), texts);
     move || -> Result<Option<Box<dyn PlatformHeadlessRenderer>>> {
       Ok(Some(Box::new(overflow::Renderer {
         atlas: Arc::default(),
-        text: probe.clone(),
+        text: text.clone(),
         found: found.clone(),
         locale: locale.clone(),
+        texts: texts.clone(),
       })))
     }
   };
-  let mut cx = HeadlessAppContext::with_platform(probe, Arc::new(app::Assets), factory);
+  let mut cx = HeadlessAppContext::with_platform(text.clone(), Arc::new(app::Assets), factory);
   let window = draw(&mut cx)?;
   cx.capture_screenshot(window)?;
   Ok(found.take())
 }
 
-fn probe(text: &Arc<dyn PlatformTextSystem>, case: &Case, locale: &str) -> Result<Vec<Clip>> {
+fn probe(text: &Arc<overflow::Text>, case: &Case, locale: &str) -> Result<Found> {
   let mut feeds = None;
-  let clips = probe_with(text, locale, |cx| {
+  let found = probe_with(text, locale, |cx| {
     let (window, kept) = open(cx, case, locale, 1.0)?;
     feeds = kept;
     Ok(window)
   })?;
   drop(feeds);
-  Ok(clips)
+  Ok(found)
 }
 
 /// What one case produced, as `golden.rs` reads it from `manifest.json`.
@@ -977,6 +1267,7 @@ struct Entry<'a> {
   png: String,
   error: Option<String>,
   overflow: Vec<Clip>,
+  faults: Vec<Fault>,
 }
 
 #[derive(Serialize)]
@@ -984,12 +1275,15 @@ struct Manifest<'a> {
   cases: Vec<Entry<'a>>,
 }
 
-/// A label wider than its box, a label that fits, and a paragraph taller than its box: the pass must
-/// find the first and the last and nothing else.
+/// A label wider than its box, a label that fits, a paragraph taller than its box, two texts that lie over
+/// each other, two with a background between them, a text of the app that ends in dots, a name that does, a
+/// text that is wider than its button, one that is wider than its outlined button and one that fits: the
+/// pass must find the first, the third, the fourth, the sixth, the eighth and the ninth, and nothing else.
 struct Sample;
 
 impl Render for Sample {
   fn render(&mut self, _: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
+    use gpui_kit::prelude::FluentBuilder as _;
     use gpui_kit::{ParentElement as _, div};
     let label = |top: f32, width: f32| {
       div()
@@ -1019,12 +1313,66 @@ impl Render for Sample {
           .overflow_hidden()
           .child("Opnij kontrolearje en dan wer ferbine mei de tsjinner"),
       )
+      .children(
+        [
+          (20., i18n::main_manage_identities_title()),
+          (40., "A long name of someone"),
+        ]
+        .map(|(top, text)| {
+          div()
+            .absolute()
+            .left(exact(380.))
+            .top(exact(top))
+            .w(exact(70.))
+            .truncate()
+            .child(text)
+        }),
+      )
+      .children(
+        [
+          (100., "Disconnect", true),
+          (130., "Reconnect", false),
+          (160., "Stop", true),
+        ]
+        .map(|(top, text, filled)| {
+          div()
+            .absolute()
+            .left(exact(380.))
+            .top(exact(top))
+            .w(exact(50.))
+            .h(exact(24.))
+            .flex()
+            .justify_center()
+            .rounded(exact(6.))
+            .map(|button| match filled {
+              true => button.bg(theme::tokens::WHITE),
+              false => button.border_1().border_color(theme::tokens::WHITE),
+            })
+            .child(div().flex_none().whitespace_nowrap().child(text))
+        }),
+      )
+      .children([(20., false), (60., true)].map(|(top, covered)| {
+        div()
+          .absolute()
+          .left(exact(300.))
+          .top(exact(top + 100.))
+          .whitespace_nowrap()
+          .child("Portal")
+          .child(
+            div()
+              .absolute()
+              .left(exact(10.))
+              .top_0()
+              .when(covered, |label| label.bg(theme::tokens::WHITE))
+              .child("Gateway"),
+          )
+      }))
   }
 }
 
-fn self_test(text: &Arc<dyn PlatformTextSystem>) -> Result<Vec<Clip>> {
-  let clips = probe_with(text, LOCALE, |cx| {
-    cx.update(app::init);
+fn self_test(text: &Arc<overflow::Text>) -> Result<Vec<Clip>> {
+  let Found { clips, faults } = probe_with(text, LOCALE, |cx| {
+    cx.update(app::setup);
     let window = cx.open_window(size(exact(460.), exact(200.)), |_, cx| cx.new(|_| Sample))?;
     let window: AnyWindowHandle = window.into();
     cx.simulate_window_scale_factor_change(window, 1.0);
@@ -1051,6 +1399,19 @@ fn self_test(text: &Arc<dyn PlatformTextSystem>) -> Result<Vec<Clip>> {
   ensure!(
     clips.len() == narrow.len() + paragraph.len(),
     "unexpected clips: {clips:?}"
+  );
+  let faults: Vec<&str> = faults.iter().map(|fault| &*fault.what).collect();
+  ensure!(
+    matches!(
+      faults[..],
+      [
+        "the texts of \"PortalGateway\" lie over each other",
+        "\"Disconnect\" is larger than its box",
+        "\"Reconnect\" is larger than its box",
+        dots
+      ] if dots.ends_with("is not whole")
+    ),
+    "the faults: {faults:?}"
   );
   Ok(clips)
 }
@@ -1108,8 +1469,10 @@ fn run() -> Result<bool> {
   views::pinned::NOW_MS.get_or_init(|| fixtures::NOW * 1000);
   views::pinned::VERSION.get_or_init(|| fixtures::VERSION);
   let text = gpui_kit::platform::current_platform(true).text_system();
+  text.add_fonts(theme::fonts::sources())?;
+  let probed = Arc::new(overflow::Text::new(text.clone()));
   if args.self_test {
-    for clip in self_test(&text)? {
+    for clip in self_test(&probed)? {
       println!(
         "capture: found {:?} cut on {:?} by {:?}",
         clip.text, clip.sides, clip.mask
@@ -1127,11 +1490,14 @@ fn run() -> Result<bool> {
     }
     let png = format!("{}/{}.png", case.window.dir(), case.name);
     let mut error = capture(&text, case, args.scale, &args.out.join(&png)).err();
-    let mut overflow = Vec::new();
+    let (mut overflow, mut faults) = (Vec::new(), Vec::new());
     if args.overflow && error.is_none() {
-      for locale in OVERFLOW_LOCALES {
-        match probe(&text, case, locale) {
-          Ok(clips) => overflow.extend(clips),
+      for locale in i18n::Locale::ALL.map(i18n::Locale::code) {
+        match probe(&probed, case, locale) {
+          Ok(found) => {
+            overflow.extend(found.clips);
+            faults.extend(found.faults);
+          }
           Err(e) => {
             error = Some(e.context(format!("the {locale} overflow pass")));
             break;
@@ -1153,6 +1519,7 @@ fn run() -> Result<bool> {
       png,
       error,
       overflow,
+      faults,
     });
   }
   let manifest = serde_json::to_string_pretty(&Manifest { cases: entries })?;

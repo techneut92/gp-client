@@ -10,7 +10,6 @@
 name = "editor-new"
 window = "editor"
 ui = "editor-new"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -20,7 +19,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-new-name"
 window = "editor"
 ui = "editor-new-name"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -30,7 +28,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-new-save-empty"
 window = "editor"
 ui = "editor-new-save-empty"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -40,7 +37,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-auto"
 window = "editor"
 ui = "editor-auto"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -50,7 +46,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-card"
 window = "editor"
 ui = "editor-card"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -60,7 +55,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-card-ask-both"
 window = "editor"
 ui = "editor-card-ask-both"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -70,7 +64,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-cert-file"
 window = "editor"
 ui = "editor-cert-file"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -80,7 +73,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-saml"
 window = "editor"
 ui = "editor-saml"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -90,7 +82,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-new-password"
 window = "editor"
 ui = "editor-new-password"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -100,7 +91,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-new-detect-saml"
 window = "editor"
 ui = "editor-new-detect-saml"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -110,7 +100,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-new-detect-saml-browser"
 window = "editor"
 ui = "editor-new-detect-saml-browser"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -120,7 +109,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-new-auth"
 window = "editor"
 ui = "editor-new-auth"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -130,7 +118,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-saml-auth"
 window = "editor"
 ui = "editor-saml-auth"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -140,7 +127,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-new-connection"
 window = "editor"
 ui = "editor-new-connection"
-pending_review = "the smaller design, and another example of a VPNC script"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -150,7 +136,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-new-connection-end"
 window = "editor"
 ui = "editor-new-connection-end"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -160,7 +145,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-new-dns"
 window = "editor"
 ui = "editor-new-dns"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -172,7 +156,6 @@ window = "editor"
 ui = "editor-new-auth"
 stage = ["open:editor-method"]
 phase_ms = 300
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -184,7 +167,6 @@ window = "editor"
 ui = "editor-new-auth"
 stage = ["open:editor-sso"]
 phase_ms = 300
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -196,7 +178,6 @@ window = "editor"
 ui = "editor-new-connection"
 stage = ["open:editor-os"]
 phase_ms = 300
-pending_review = "the smaller design, and another example of a VPNC script"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -206,7 +187,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-new-detect-saml-auth"
 window = "editor"
 ui = "editor-new-detect-saml-auth"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -216,7 +196,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-auth-auto"
 window = "editor"
 ui = "editor-auth-auto"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -226,7 +205,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-auth-portal-empty"
 window = "editor"
 ui = "editor-auth-portal-empty"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -237,7 +215,6 @@ name = "editor-auth-detecting"
 window = "editor"
 ui = "editor-auth-detecting"
 phase_ms = 1000
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -247,7 +224,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-auth-probe-failed"
 window = "editor"
 ui = "editor-auth-probe-failed"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -258,7 +234,6 @@ name = "editor-auth-cert-required"
 window = "editor"
 ui = "editor-auth-cert-required"
 phase_ms = 1000
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -268,7 +243,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-auth-card"
 window = "editor"
 ui = "editor-auth-card"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -278,7 +252,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-auth-card-end"
 window = "editor"
 ui = "editor-auth-card-end"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -288,7 +261,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-auth-card-expired"
 window = "editor"
 ui = "editor-auth-card-expired"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -298,7 +270,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-auth-card-missing"
 window = "editor"
 ui = "editor-auth-card-missing"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -308,7 +279,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-auth-card-ask-both"
 window = "editor"
 ui = "editor-auth-card-ask-both"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -318,7 +288,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-auth-cert-file"
 window = "editor"
 ui = "editor-auth-cert-file"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -328,7 +297,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-auth-saml"
 window = "editor"
 ui = "editor-auth-saml"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -338,7 +306,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-auth-password"
 window = "editor"
 ui = "editor-auth-password"
-pending_review = 'the smaller design, and no switch "Remember sign-in"'
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -348,7 +315,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-connection"
 window = "editor"
 ui = "editor-connection"
-pending_review = "the smaller design, and another example of a VPNC script"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -358,7 +324,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-connection-invalid"
 window = "editor"
 ui = "editor-connection-invalid"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -368,7 +333,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-duplicate-name"
 window = "editor"
 ui = "editor-duplicate-name"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -378,7 +342,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-unsaved"
 window = "editor"
 ui = "editor-unsaved"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -388,7 +351,6 @@ reason = "the pane scrolls: its top and bottom cut text, its sides do not"
 name = "editor-vault-error"
 window = "editor"
 ui = "editor-vault-error"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -399,7 +361,6 @@ name = "editor-saving"
 window = "editor"
 ui = "editor-saving"
 phase_ms = 1000
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -412,7 +373,6 @@ name = "editor-engine"
 window = "editor"
 app = "tunnel-engine"
 ui = "editor-engine"
-pending_review = "the smaller design, and no choice of an engine"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -423,7 +383,6 @@ name = "editor-engine-minutes"
 window = "editor"
 app = "tunnel-engine"
 ui = "editor-engine-minutes"
-pending_review = "the smaller design, and no choice of an engine"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -434,7 +393,6 @@ name = "editor-engine-invalid"
 window = "editor"
 app = "tunnel-engine"
 ui = "editor-engine-invalid"
-pending_review = "the smaller design, and no choice of an engine"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -447,7 +405,6 @@ name = "editor-proxy"
 window = "editor"
 app = "proxy"
 ui = "editor-proxy"
-pending_review = "the smaller design, and no choice of an engine"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -458,7 +415,6 @@ name = "editor-proxy-login"
 window = "editor"
 app = "proxy"
 ui = "editor-proxy-login"
-pending_review = "the smaller design, and no choice of an engine"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]
@@ -469,7 +425,6 @@ name = "editor-proxy-refused"
 window = "editor"
 app = "proxy"
 ui = "editor-proxy-refused"
-pending_review = "the smaller design, and no choice of an engine"
 
 [[case.clip]]
 rect = [131, 39, 411, 510]

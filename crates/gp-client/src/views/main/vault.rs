@@ -382,7 +382,7 @@ fn vault_label(text: &'static str) -> Div {
     .text_size(text_px(11.))
     .font_weight(W600)
     .text_color(FAINT)
-    .child(text.to_uppercase())
+    .child(i18n::capitals(text))
 }
 
 /// `.reset-warn`: the title in red, the consequence, then confirm and cancel.

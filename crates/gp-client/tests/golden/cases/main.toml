@@ -9,33 +9,28 @@
 name = "setup"
 window = "main"
 app = "setup-no-keyring"
-pending_review = "the smaller design"
 
 [[case]]
 name = "setup-keyring"
 window = "main"
 app = "setup"
-pending_review = "a new case, also the picture of the vault in docs/screenshots"
 
 [[case]]
 name = "lock"
 window = "main"
 app = "locked"
-pending_review = "the smaller design"
 
 [[case]]
 name = "lock-wrong-pin"
 window = "main"
 app = "locked"
 ui = "wrong-pin"
-pending_review = "the smaller design"
 
 [[case]]
 name = "lock-reset"
 window = "main"
 app = "locked"
 stage = ["click:button-forgot-pin"]
-pending_review = "the smaller design"
 
 [[case]]
 name = "lock-language"
@@ -43,7 +38,6 @@ window = "main"
 app = "locked"
 stage = ["open:language"]
 phase_ms = 300
-pending_review = "the smaller design"
 
 [[case]]
 name = "setup-mismatch"
@@ -56,47 +50,44 @@ stage = [
   "type:1111",
   "click:button-create-vault",
 ]
-pending_review = "the smaller design"
 
 [[case]]
 name = "lock-unreadable"
 window = "main"
 app = "unreadable"
-pending_review = "the smaller design"
 
 [[case]]
 name = "import"
 window = "main"
 app = "import"
-pending_review = "the smaller design"
 
 [[case]]
 name = "backend-missing"
 window = "main"
 app = "backend-missing"
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [-8, 39, 361, 579]
-reason = "the backend screen scrolls; in nl and fy the install commands continue below the fold"
+reason = "the backend screen scrolls; in some languages the install commands continue below the fold"
 
 [[case]]
 name = "backend-too-old"
 window = "main"
 app = "backend-too-old"
-pending_review = "the smaller design"
+
+[[case.clip]]
+rect = [-8, 39, 361, 579]
+reason = "the backend screen scrolls; in some languages the install commands continue below the fold"
 
 [[case]]
 name = "backend-too-new"
 window = "main"
 app = "backend-too-new"
-pending_review = "the smaller design"
 
 [[case]]
 name = "boot"
 window = "main"
 app = "boot"
-pending_review = "the smaller design"
 
 # Unlocked and idle.
 
@@ -104,13 +95,11 @@ pending_review = "the smaller design"
 name = "idle"
 window = "main"
 app = "vault"
-pending_review = "the smaller design"
 
 [[case]]
 name = "empty"
 window = "main"
 app = "empty"
-pending_review = "the smaller design"
 
 [[case]]
 name = "picker"
@@ -118,53 +107,49 @@ window = "main"
 app = "vault"
 stage = ["open:identity"]
 phase_ms = 300
-pending_review = "the smaller design"
+
+[[case.clip]]
+rect = [31, 334, 283, 185]
+reason = "the list of identities scrolls, and goes on below its edge"
 
 [[case]]
 name = "idle-card"
 window = "main"
 app = "vault-card"
-pending_review = "the smaller design"
 
 [[case]]
 name = "vpnc-rejected"
 window = "main"
 app = "vpnc-rejected"
-pending_review = "the smaller design"
 
 [[case]]
 name = "update-banner"
 window = "main"
 app = "update"
-pending_review = "the smaller design"
 
 [[case]]
 name = "card-removed"
 window = "main"
 conn = "card-removed"
 app = "vault"
-pending_review = "the smaller design"
 
 [[case]]
 name = "session-ended"
 window = "main"
 conn = "session-ended"
 app = "vault"
-pending_review = "the smaller design"
 
 [[case]]
 name = "failed"
 window = "main"
 conn = "auth-failed"
 app = "vault"
-pending_review = "the smaller design"
 
 [[case]]
 name = "dropped"
 window = "main"
 conn = "dropped"
 app = "vault"
-pending_review = "the smaller design"
 
 # Connecting and the challenge cards.
 
@@ -173,14 +158,12 @@ name = "connecting"
 window = "main"
 conn = "connecting"
 app = "vault"
-pending_review = "the smaller design"
 
 [[case]]
 name = "trying-gateway"
 window = "main"
 conn = "trying-gateway"
 app = "vault"
-pending_review = "the smaller design"
 
 [[case]]
 name = "pin"
@@ -188,7 +171,6 @@ window = "main"
 conn = "pin"
 app = "vault"
 phase_ms = 300
-pending_review = "the smaller design"
 
 [[case]]
 name = "pin-empty"
@@ -197,7 +179,6 @@ conn = "pin"
 app = "vault"
 stage = ["click:pin-field", "key:enter"]
 phase_ms = 300
-pending_review = "the smaller design"
 
 [[case]]
 name = "pin-certs"
@@ -205,7 +186,6 @@ window = "main"
 conn = "pin-certs"
 app = "vault"
 phase_ms = 300
-pending_review = "the smaller design"
 
 [[case]]
 name = "mfa"
@@ -213,7 +193,6 @@ window = "main"
 conn = "mfa"
 app = "vault"
 phase_ms = 300
-pending_review = "the smaller design"
 
 [[case]]
 name = "gateway"
@@ -221,7 +200,6 @@ window = "main"
 conn = "gateway"
 app = "vault"
 phase_ms = 300
-pending_review = "the smaller design"
 
 [[case.clip]]
 rect = [19, 265, 307, 162]
@@ -229,7 +207,7 @@ reason = "the list scrolls: three gateways and the name of the fourth fit"
 
 [[case.clip]]
 rect = [19, 280, 307, 162]
-reason = "the same list, below a title of two lines in nl and fy"
+reason = "the same list, below a title of two lines in some languages"
 
 [[case]]
 name = "gateway-password"
@@ -237,7 +215,6 @@ window = "main"
 conn = "gateway-password"
 app = "vault"
 phase_ms = 300
-pending_review = "the smaller design"
 
 [[case]]
 name = "gateway-saml"
@@ -245,7 +222,6 @@ window = "main"
 conn = "gateway-saml"
 app = "vault"
 phase_ms = 300
-pending_review = "the smaller design"
 
 [[case]]
 name = "browser"
@@ -253,7 +229,6 @@ window = "main"
 conn = "browser"
 app = "vault"
 phase_ms = 300
-pending_review = "the smaller design"
 
 [[case]]
 name = "browser-problem"
@@ -261,7 +236,6 @@ window = "main"
 conn = "browser-problem"
 app = "vault"
 phase_ms = 300
-pending_review = "the smaller design"
 
 # Windows only: the tunnel can remove or stop the network adapter of another program.
 
@@ -269,16 +243,14 @@ pending_review = "the smaller design"
 name = "adapters"
 window = "main"
 conn = "adapters"
-app = "reshoot"
+app = "vault"
 phase_ms = 300
-pending_review = true
 
 [[case]]
 name = "disconnecting"
 window = "main"
 conn = "disconnecting"
 app = "vault"
-pending_review = "the smaller design"
 
 # Connected.
 
@@ -287,21 +259,18 @@ name = "connected"
 window = "main"
 conn = "connected"
 app = "vault"
-pending_review = "the smaller design"
 
 [[case]]
 name = "reconnecting"
 window = "main"
 conn = "reconnecting"
 app = "vault"
-pending_review = "the smaller design"
 
 [[case]]
 name = "extend"
 window = "main"
 conn = "extend"
 app = "vault"
-pending_review = "the smaller design"
 
 [[case]]
 name = "extended"
@@ -309,7 +278,6 @@ window = "main"
 conn = "extend"
 app = "vault"
 ui = "extended"
-pending_review = "the smaller design"
 
 [[case]]
 name = "details"
@@ -317,7 +285,6 @@ window = "main"
 conn = "details"
 app = "vault"
 ui = "details"
-pending_review = "the smaller design"
 
 # An identity with a proxy that does not connect past it: the backend does not take a proxy, or the stored
 # proxy cannot be used.
@@ -327,14 +294,12 @@ name = "proxy-backend"
 window = "main"
 conn = "proxy-backend"
 app = "vault"
-pending_review = "the smaller design"
 
 [[case]]
 name = "proxy-stored"
 window = "main"
 conn = "proxy-stored"
 app = "vault"
-pending_review = "the smaller design"
 
 # A gateway the tunnel engine cannot serve: the attempt that failed on it, and the connection that skipped it
 # with its notice and its details.
@@ -344,14 +309,12 @@ name = "engine-unsupported"
 window = "main"
 conn = "unsupported"
 app = "vault"
-pending_review = "the smaller design, and another text for the gateway"
 
 [[case]]
 name = "engine-skipped"
 window = "main"
 conn = "engine"
 app = "vault"
-pending_review = "the smaller design, and another text for the gateway"
 
 [[case]]
 name = "details-engine"
@@ -359,7 +322,6 @@ window = "main"
 conn = "engine"
 app = "vault"
 ui = "details"
-pending_review = "the smaller design, and another text for the gateway"
 
 [[case]]
 name = "details-engine-end"
@@ -368,7 +330,6 @@ conn = "engine"
 app = "vault"
 ui = "details"
 stage = ["scroll:details-view-list"]
-pending_review = "the smaller design, and another text for the gateway"
 
 [[case.clip]]
 rect = [5, 275, 335, 256]

@@ -75,7 +75,14 @@ ShowLanguageDialog=auto
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl,en.isl"
+Name: "da"; MessagesFile: "compiler:Languages\Danish.isl,da.isl"
+Name: "de"; MessagesFile: "compiler:Languages\German.isl,de.isl"
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl,es.isl"
+Name: "fi"; MessagesFile: "compiler:Languages\Finnish.isl,fi.isl"
+Name: "nb"; MessagesFile: "compiler:Languages\Norwegian.isl,nb.isl"
 Name: "nl"; MessagesFile: "compiler:Languages\Dutch.isl,nl.isl"
+Name: "pt"; MessagesFile: "compiler:Languages\Portuguese.isl,pt.isl"
+Name: "sv"; MessagesFile: "compiler:Languages\Swedish.isl,sv.isl"
 
 [InstallDelete]
 ; The list of an older version can name what is no longer in it.

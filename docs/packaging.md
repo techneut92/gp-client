@@ -269,9 +269,15 @@ Setup, the service and their removal never load the DLL, only a tunnel does. Tha
 of another program that uses Wintun, so the app looks for such adapters before it connects, and asks.
 `crates/gp-client-core/src/windows/adapters.rs` says which ones.
 
-For a new version of Wintun: the four values at the top of `gp-client.iss`, `wintun-LICENSE.txt`, the texts in `en.isl`
-and `nl.isl`, the README, `check-installed.ps1`, the version of its driver in `adapters.rs`, and the hash that
+For a new version of Wintun: the four values at the top of `gp-client.iss`, `wintun-LICENSE.txt`, the texts in every
+`.isl` file, the README, `check-installed.ps1`, the version of its driver in `adapters.rs`, and the hash that
 `gpservice` compares before it loads the DLL.
+
+### The language of Setup
+
+Setup takes the language of Windows, and asks for one when it does not have it. It has the languages of the app that Inno
+Setup has texts for. `[Languages]` in `gp-client.iss` names for each the file of Inno Setup and the one with our own
+texts, such as `de.isl`. `/LANG=de` chooses one from the command line.
 
 ### What Setup does, in this order
 

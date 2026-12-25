@@ -31,7 +31,7 @@ pub fn choice_of(value: &str) -> LocaleChoice {
   }
 }
 
-/// The options in 1.6.1's order, labelled in the current language.
+/// The system's language and then each by its own name, labelled in the current language.
 pub fn choices() -> Vec<Choice> {
   i18n::language_options()
     .into_iter()
@@ -112,13 +112,13 @@ mod tests {
   }
 
   #[test]
-  fn the_options_keep_their_endonyms_in_every_language() {
-    for locale in [i18n::Locale::En, i18n::Locale::Nl, i18n::Locale::Fy] {
-      let choices = i18n::with_locale(locale, choices);
-      let labels: Vec<_> = choices.iter().skip(1).map(|c| c.label.to_string()).collect();
-      assert_eq!(labels, ["English", "Nederlands", "Frysk"]);
-      assert_eq!(choices[0].value, "system");
-      assert_eq!(choices[3].sub.as_deref(), Some("Frisian"));
+  fn the_options_have_a_language_each_with_its_english_name() {
+    let choices = choices();
+    assert_eq!(choices[0].value, SYSTEM);
+    assert_eq!(choices[0].sub, None);
+    for choice in &choices[1..] {
+      assert!(i18n::Locale::from_code(&choice.value).is_some(), "{choice:?}");
+      assert!(choice.sub.is_some(), "{choice:?}");
     }
   }
 }

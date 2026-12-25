@@ -41,6 +41,7 @@ gpui-pre.workspace = true
 gpui-pre-platform.workspace = true
 image.workspace = true
 sys-locale.workspace = true
+icu_normalizer.workspace = true
 png.workspace = true
 tokio.workspace = true
 futures.workspace = true

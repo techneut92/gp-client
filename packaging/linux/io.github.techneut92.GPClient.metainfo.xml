@@ -5,8 +5,20 @@
   <project_license>GPL-3.0-or-later AND OFL-1.1</project_license>
   <name>GP Client</name>
   <summary>Connect to GlobalProtect VPN with a smart card, SSO or password</summary>
-  <summary xml:lang="nl">Verbind met GlobalProtect-VPN met een smartcard, SSO of wachtwoord</summary>
+  <summary xml:lang="cy">Cysylltu â VPN GlobalProtect gyda cherdyn clyfar, SSO neu gyfrinair</summary>
+  <summary xml:lang="da">Forbind til GlobalProtect-VPN med chipkort, SSO eller adgangskode</summary>
+  <summary xml:lang="de">Mit GlobalProtect-VPN verbinden: per Smartcard, SSO oder Passwort</summary>
+  <summary xml:lang="es">Conectarse a una VPN GlobalProtect con tarjeta inteligente, SSO o contraseña</summary>
+  <summary xml:lang="fi">Yhdistä GlobalProtect-VPN:ään älykortilla, SSO:lla tai salasanalla</summary>
   <summary xml:lang="fy">Ferbyn mei GlobalProtect-VPN mei in smartcard, SSO of wachtwurd</summary>
+  <summary xml:lang="ga">Ceangail le VPN GlobalProtect: le cárta cliste, SSO nó pasfhocal</summary>
+  <summary xml:lang="gd">Ceangail ri VPN GlobalProtect le cairt thapaidh, SSO no facal-faire</summary>
+  <summary xml:lang="nb">Koble til GlobalProtect-VPN med smartkort, SSO eller passord</summary>
+  <summary xml:lang="nl">Verbind met GlobalProtect-VPN met een smartcard, SSO of wachtwoord</summary>
+  <summary xml:lang="nn">Kople til GlobalProtect-VPN med smartkort, SSO eller passord</summary>
+  <summary xml:lang="pt">Ligar a uma VPN GlobalProtect com smart card, SSO ou palavra-passe</summary>
+  <summary xml:lang="sco">Connect tae GlobalProtect VPN wi a smart caird, SSO or passwird</summary>
+  <summary xml:lang="sv">Anslut till GlobalProtect-VPN med smartkort, SSO eller lösenord</summary>
 
   <description>
     <p>
@@ -14,43 +26,224 @@
       PKCS#11 certificate (such as a YubiKey PIV), SAML single sign-on, or a
       username and password.
     </p>
-    <p xml:lang="nl">
-      Een grafische client voor GlobalProtect-VPN. Log in met een smartcard /
-      PKCS#11-certificaat (zoals een YubiKey PIV), SAML single sign-on, of een
-      gebruikersnaam en wachtwoord.
+    <p xml:lang="cy">
+      Cleient graffigol ar gyfer VPN GlobalProtect. Mewngofnodwch gyda cherdyn
+      clyfar / tystysgrif PKCS#11 (fel YubiKey PIV), mewngofnodi unigol SAML,
+      neu enw defnyddiwr a chyfrinair.
+    </p>
+    <p xml:lang="da">
+      En grafisk klient til GlobalProtect-VPN. Log ind med et chipkort /
+      PKCS#11-certifikat (f.eks. en YubiKey PIV), SAML single sign-on eller
+      brugernavn og adgangskode.
+    </p>
+    <p xml:lang="de">
+      Ein grafischer Client für GlobalProtect-VPN. Melden Sie sich mit einer
+      Smartcard / einem PKCS#11-Zertifikat (etwa einem YubiKey PIV), per SAML
+      Single Sign-On oder mit Benutzername und Passwort an.
+    </p>
+    <p xml:lang="es">
+      Un cliente gráfico para VPN GlobalProtect. Inicia sesión con una tarjeta
+      inteligente / certificado PKCS#11 (como una YubiKey PIV), con inicio de
+      sesión único SAML o con nombre de usuario y contraseña.
+    </p>
+    <p xml:lang="fi">
+      Graafinen asiakasohjelma GlobalProtect-VPN:lle. Kirjaudu älykortilla /
+      PKCS#11-varmenteella (kuten YubiKey PIV), SAML-kertakirjautumisella tai
+      käyttäjätunnuksella ja salasanalla.
     </p>
     <p xml:lang="fy">
       In grafyske client foar GlobalProtect-VPN. Meld jo oan mei in smartcard /
       PKCS#11-sertifikaat (lykas in YubiKey PIV), SAML single sign-on, of in
       brûkersnamme en wachtwurd.
     </p>
+    <p xml:lang="ga">
+      Cliant grafach do VPN GlobalProtect. Sínigh isteach le cárta cliste /
+      teastas PKCS#11 (ar nós YubiKey PIV), le síniú isteach aonair SAML, nó le
+      hainm úsáideora agus pasfhocal.
+    </p>
+    <p xml:lang="gd">
+      Cliant grafaigeach airson VPN GlobalProtect. Clàraich a-steach le cairt
+      thapaidh / teisteanas PKCS#11 (mar eisimpleir YubiKey PIV), le single
+      sign-on SAML, no le ainm-cleachdaiche is facal-faire.
+    </p>
+    <p xml:lang="nb">
+      En grafisk klient for GlobalProtect-VPN. Logg på med et smartkort /
+      PKCS#11-sertifikat (for eksempel en YubiKey PIV), med enkel pålogging
+      (SSO) via SAML eller med brukernavn og passord.
+    </p>
+    <p xml:lang="nl">
+      Een grafische client voor GlobalProtect-VPN. Log in met een smartcard /
+      PKCS#11-certificaat (zoals een YubiKey PIV), SAML single sign-on, of een
+      gebruikersnaam en wachtwoord.
+    </p>
+    <p xml:lang="nn">
+      Ein grafisk klient for GlobalProtect-VPN. Logg inn med eit smartkort /
+      PKCS#11-sertifikat (til dømes ein YubiKey PIV), SAML single sign-on eller
+      brukarnamn og passord.
+    </p>
+    <p xml:lang="pt">
+      Um cliente gráfico para a VPN GlobalProtect. Inicie sessão com um smart
+      card / certificado PKCS#11 (como uma YubiKey PIV), através do início de
+      sessão único SAML, ou com nome de utilizador e palavra-passe.
+    </p>
+    <p xml:lang="sco">
+      A graphical client for GlobalProtect VPN. Sign in wi a smart caird /
+      PKCS#11 certificate (sic as a YubiKey PIV), SAML single sign-on, or a
+      uisername an passwird.
+    </p>
+    <p xml:lang="sv">
+      En grafisk klient för GlobalProtect-VPN. Logga in med ett smartkort /
+      PKCS#11-certifikat (till exempel en YubiKey PIV), via enkel inloggning
+      med SAML eller med användarnamn och lösenord.
+    </p>
     <p>
       Save multiple connections in an encrypted vault, unlock it from your
       keyring, and manage the VPN from a system-tray icon with desktop
       notifications.
     </p>
-    <p xml:lang="nl">
-      Bewaar meerdere verbindingen in een versleutelde kluis, ontgrendel die met
-      je sleutelring, en beheer de VPN vanuit een systeemvakpictogram met
-      bureaubladmeldingen.
+    <p xml:lang="cy">
+      Cadwch sawl cysylltiad mewn cromgell wedi'i hamgryptio, datglowch hi
+      gyda'ch cylch allweddi, a rheolwch y VPN o eicon yn hambwrdd y system
+      gyda hysbysiadau bwrdd gwaith.
+    </p>
+    <p xml:lang="da">
+      Gem flere forbindelser i en krypteret boks, lås den op med din nøglering,
+      og styr VPN-forbindelsen fra et ikon i systembakken med
+      skrivebordsnotifikationer.
+    </p>
+    <p xml:lang="de">
+      Speichern Sie mehrere Verbindungen in einem verschlüsselten Tresor,
+      entsperren Sie ihn mit Ihrem Schlüsselbund und verwalten Sie das VPN über
+      ein Symbol im Infobereich mit Desktop-Benachrichtigungen.
+    </p>
+    <p xml:lang="es">
+      Guarda varias conexiones en una caja fuerte cifrada, desbloquéala con tu
+      depósito de claves y gestiona la VPN desde un icono en la bandeja del
+      sistema, con notificaciones de escritorio.
+    </p>
+    <p xml:lang="fi">
+      Tallenna useita yhteyksiä salattuun holviin, avaa sen lukitus avainnipun
+      avulla ja hallitse VPN-yhteyttä ilmoitusalueen kuvakkeella ja
+      työpöytäilmoitusten avulla.
     </p>
     <p xml:lang="fy">
-      Bewarje meardere ferbiningen yn in fersifere klûs, ûntskoattelje dy mei jo
-      kaairing, en behear de VPN fanút in systeemfakikoan mei buroblêdmeldingen.
+      Bewarje meardere ferbiningen yn in fersifere klûs, ûntskoattelje dy mei
+      jo kaairing, en behear de VPN fanút in systeemfakikoan mei
+      buroblêdmeldingen.
+    </p>
+    <p xml:lang="ga">
+      Sábháil roinnt ceangal i dtaisceadán criptithe, díghlasáil é le d'fháinne
+      eochracha, agus bainistigh an VPN ó dheilbhín i dtráidire an chórais, le
+      fógraí deisce.
+    </p>
+    <p xml:lang="gd">
+      Sàbhail iomadh ceangal ann an ciste-thasgaidh chrioptaichte, thoir a’
+      ghlas dhith leis an dul-iuchrach agad, agus stiùirich an VPN o
+      ìomhaigheag ann an treidhe an t-siostaim, le brathan air an deasg.
+    </p>
+    <p xml:lang="nb">
+      Lagre flere tilkoblinger i et kryptert hvelv, lås det opp med
+      nøkkelringen din, og styr VPN-et fra et ikon i systemstatusfeltet, med
+      varsler på skrivebordet.
+    </p>
+    <p xml:lang="nl">
+      Bewaar meerdere verbindingen in een versleutelde kluis, ontgrendel die
+      met je sleutelring, en beheer de VPN vanuit een systeemvakpictogram met
+      bureaubladmeldingen.
+    </p>
+    <p xml:lang="nn">
+      Lagre fleire tilkoplingar i ein kryptert kvelv, lås han opp med
+      nøkkelringen din, og styr VPN-et frå eit ikon i systemstatusfeltet med
+      skrivebordsvarsel.
+    </p>
+    <p xml:lang="pt">
+      Guarde várias ligações num cofre encriptado, desbloqueie-o a partir do
+      chaveiro e faça a gestão da VPN a partir de um ícone na área de
+      notificação, com notificações no ambiente de trabalho.
+    </p>
+    <p xml:lang="sco">
+      Save mair nor ae connection in an encryptit vault, unlock it fae yer
+      keyring, an manage the VPN fae a system tray icon wi desktop
+      notifications.
+    </p>
+    <p xml:lang="sv">
+      Spara flera anslutningar i ett krypterat valv, lås upp det med din
+      nyckelring och hantera VPN från en ikon i systemfältet med
+      skrivbordsaviseringar.
     </p>
     <p>
       The privileged backend (gpservice) is installed separately as a host
       package and reached over D-Bus; the in-app screen guides that install.
+    </p>
+    <p xml:lang="cy">
+      Caiff y backend breintiedig (gpservice) ei osod ar wahân fel pecyn ar y
+      system westeiwr, ac mae'r ap yn cyfathrebu ag ef dros D-Bus. Mae'r sgrin
+      yn yr ap yn eich arwain drwy'r gosod.
+    </p>
+    <p xml:lang="da">
+      Den privilegerede backend (gpservice) installeres separat som en
+      værtspakke og kontaktes via D-Bus. Appen guider dig gennem
+      installationen.
+    </p>
+    <p xml:lang="de">
+      Das Backend mit Systemrechten (gpservice) wird separat als Paket auf dem
+      Hostsystem installiert und über D-Bus angesprochen. Die App führt Sie
+      durch diese Installation.
+    </p>
+    <p xml:lang="es">
+      El backend con privilegios (gpservice) se instala por separado como
+      paquete del sistema anfitrión y se accede a él mediante D-Bus; una
+      pantalla de la app te guía en esa instalación.
+    </p>
+    <p xml:lang="fi">
+      Järjestelmäoikeuksin toimiva taustapalvelu (gpservice) asennetaan
+      erikseen isäntäjärjestelmän pakettina, ja sitä käytetään D-Busin kautta.
+      Sovellus opastaa asennuksessa.
+    </p>
+    <p xml:lang="fy">
+      De privilegearre backend (gpservice) wurdt apart ynstallearre as
+      hostpakket en fia D-Bus berikt; it skerm yn de app begeliedt dy
+      ynstallaasje.
+    </p>
+    <p xml:lang="ga">
+      Suiteáiltear an cúlchóras pribhléideach (gpservice) ar leithligh mar
+      phacáiste ar an óstchóras, agus déantar teagmháil leis trí D-Bus.
+      Treoraíonn an scáileán san aip thú tríd an tsuiteáil sin.
+    </p>
+    <p xml:lang="gd">
+      Thèid am backend le pribhleidean (gpservice) a stàladh fa leth mar
+      phacaid òstair, agus thèid conaltradh leis tro D-Bus. Treòraichidh an
+      sgrìn san aplacaid thu tron stàladh sin.
+    </p>
+    <p xml:lang="nb">
+      Backenden med systemrettigheter (gpservice) installeres separat som en
+      pakke på vertssystemet og nås via D-Bus. Appen veileder deg gjennom
+      installasjonen.
     </p>
     <p xml:lang="nl">
       De geprivilegieerde backend (gpservice) wordt apart geïnstalleerd als
       hostpakket en via D-Bus benaderd; het scherm in de app begeleidt die
       installatie.
     </p>
-    <p xml:lang="fy">
-      De privilegearre backend (gpservice) wurdt apart ynstallearre as
-      hostpakket en fia D-Bus berikt; it skerm yn de app begeliedt dy
-      ynstallaasje.
+    <p xml:lang="nn">
+      Backenden med systemrettar (gpservice) blir installert for seg som ein
+      pakke på vertssystemet, og appen snakkar med han via D-Bus. Eit
+      skjermbilete i appen hjelper deg gjennom installasjonen.
+    </p>
+    <p xml:lang="pt">
+      O backend com privilégios (gpservice) é instalado à parte, como pacote do
+      sistema anfitrião, e acedido por D-Bus; o ecrã na aplicação orienta essa
+      instalação.
+    </p>
+    <p xml:lang="sco">
+      The privileged backend (gpservice) is installed apairt, as a host
+      package, an reached ower D-Bus. The screen in the app guides ye throu
+      that install.
+    </p>
+    <p xml:lang="sv">
+      Den privilegierade backenden (gpservice) installeras separat som ett
+      paket på värdsystemet och nås via D-Bus. Appen guidar dig genom
+      installationen.
     </p>
   </description>
 
@@ -59,32 +252,92 @@
   <screenshots>
     <screenshot type="default">
       <caption>Connect to a GlobalProtect gateway</caption>
-      <caption xml:lang="nl">Verbind met een GlobalProtect-gateway</caption>
+      <caption xml:lang="cy">Cysylltu ag adwy GlobalProtect</caption>
+      <caption xml:lang="da">Forbind til en GlobalProtect-gateway</caption>
+      <caption xml:lang="de">Mit einem GlobalProtect-Gateway verbinden</caption>
+      <caption xml:lang="es">Conectarse a una puerta de enlace de GlobalProtect</caption>
+      <caption xml:lang="fi">Yhdistä GlobalProtect-yhdyskäytävään</caption>
       <caption xml:lang="fy">Ferbyn mei in GlobalProtect-gateway</caption>
+      <caption xml:lang="ga">Ceangail le geata GlobalProtect</caption>
+      <caption xml:lang="gd">Ceangail ri bealach GlobalProtect</caption>
+      <caption xml:lang="nb">Koble til en GlobalProtect-gateway</caption>
+      <caption xml:lang="nl">Verbind met een GlobalProtect-gateway</caption>
+      <caption xml:lang="nn">Kople til ein GlobalProtect-gateway</caption>
+      <caption xml:lang="pt">Ligar a um gateway GlobalProtect</caption>
+      <caption xml:lang="sco">Connect tae a GlobalProtect gateway</caption>
+      <caption xml:lang="sv">Anslut till en GlobalProtect-gateway</caption>
       <image>https://raw.githubusercontent.com/techneut92/gp-client/main/docs/screenshots/main_disconnected.png</image>
     </screenshot>
     <screenshot>
       <caption>Manage saved connections in an encrypted vault</caption>
-      <caption xml:lang="nl">Beheer opgeslagen verbindingen in een versleutelde kluis</caption>
+      <caption xml:lang="cy">Rheoli cysylltiadau wedi'u cadw mewn cromgell wedi'i hamgryptio</caption>
+      <caption xml:lang="da">Administrer gemte forbindelser i en krypteret boks</caption>
+      <caption xml:lang="de">Gespeicherte Verbindungen in einem verschlüsselten Tresor verwalten</caption>
+      <caption xml:lang="es">Gestionar las conexiones guardadas en una caja fuerte cifrada</caption>
+      <caption xml:lang="fi">Hallitse tallennettuja yhteyksiä salatussa holvissa</caption>
       <caption xml:lang="fy">Behear bewarre ferbiningen yn in fersifere klûs</caption>
+      <caption xml:lang="ga">Bainistigh ceangail shábháilte i dtaisceadán criptithe</caption>
+      <caption xml:lang="gd">Stiùirich na ceanglaichean a shàbhail thu ann an ciste-thasgaidh chrioptaichte</caption>
+      <caption xml:lang="nb">Administrer lagrede tilkoblinger i et kryptert hvelv</caption>
+      <caption xml:lang="nl">Beheer opgeslagen verbindingen in een versleutelde kluis</caption>
+      <caption xml:lang="nn">Administrer lagra tilkoplingar i ein kryptert kvelv</caption>
+      <caption xml:lang="pt">Gerir ligações guardadas num cofre encriptado</caption>
+      <caption xml:lang="sco">Manage saved connections in an encryptit vault</caption>
+      <caption xml:lang="sv">Hantera sparade anslutningar i ett krypterat valv</caption>
       <image>https://raw.githubusercontent.com/techneut92/gp-client/main/docs/screenshots/settings_identities.png</image>
     </screenshot>
     <screenshot>
       <caption>Edit an identity: certificate, authentication and connection settings</caption>
-      <caption xml:lang="nl">Een identiteit bewerken: certificaat, authenticatie en verbindingsinstellingen</caption>
+      <caption xml:lang="cy">Golygu hunaniaeth: tystysgrif, dilysu a gosodiadau cysylltu</caption>
+      <caption xml:lang="da">Rediger en identitet: certifikat, godkendelse og forbindelsesindstillinger</caption>
+      <caption xml:lang="de">Eine Identität bearbeiten: Zertifikat, Anmeldung und Verbindungseinstellungen</caption>
+      <caption xml:lang="es">Editar una identidad: certificado, autenticación y configuración de conexión</caption>
+      <caption xml:lang="fi">Muokkaa identiteettiä: varmenne, todennus ja yhteysasetukset</caption>
       <caption xml:lang="fy">In identiteit bewurkje: sertifikaat, autentikaasje en ferbiningsynstellingen</caption>
+      <caption xml:lang="ga">Cuir aitheantas in eagar: teastas, fíordheimhniú agus socruithe ceangail</caption>
+      <caption xml:lang="gd">Deasaich dearbh-aithne: teisteanas, dearbhadh agus roghainnean a’ cheangail</caption>
+      <caption xml:lang="nb">Rediger en identitet: sertifikat, pålogging og tilkoblingsinnstillinger</caption>
+      <caption xml:lang="nl">Een identiteit bewerken: certificaat, authenticatie en verbindingsinstellingen</caption>
+      <caption xml:lang="nn">Rediger ein identitet: sertifikat, innlogging og tilkoplingsinnstillingar</caption>
+      <caption xml:lang="pt">Editar uma identidade: certificado, autenticação e definições de ligação</caption>
+      <caption xml:lang="sco">Edit an identity: certificate, authentication an connection settins</caption>
+      <caption xml:lang="sv">Redigera en identitet: certifikat, inloggning och anslutningsinställningar</caption>
       <image>https://raw.githubusercontent.com/techneut92/gp-client/main/docs/screenshots/identities_new_edit.png</image>
     </screenshot>
     <screenshot>
       <caption>Create an encrypted vault with a master PIN</caption>
-      <caption xml:lang="nl">Maak een versleutelde kluis met een hoofdpincode</caption>
+      <caption xml:lang="cy">Creu cromgell wedi'i hamgryptio gyda phrif PIN</caption>
+      <caption xml:lang="da">Opret en krypteret boks med en masterpinkode</caption>
+      <caption xml:lang="de">Einen verschlüsselten Tresor mit einer Master-PIN erstellen</caption>
+      <caption xml:lang="es">Crear una caja fuerte cifrada con un PIN maestro</caption>
+      <caption xml:lang="fi">Luo salattu holvi pää-PIN-koodilla</caption>
       <caption xml:lang="fy">Meitsje in fersifere klûs mei in haadpinkoade</caption>
+      <caption xml:lang="ga">Cruthaigh taisceadán criptithe le príomh-PIN</caption>
+      <caption xml:lang="gd">Cruthaich ciste-thasgaidh chrioptaichte le prìomh PIN</caption>
+      <caption xml:lang="nb">Opprett et kryptert hvelv med en hoved-PIN</caption>
+      <caption xml:lang="nl">Maak een versleutelde kluis met een hoofdpincode</caption>
+      <caption xml:lang="nn">Lag ein kryptert kvelv med ein hovud-PIN-kode</caption>
+      <caption xml:lang="pt">Criar um cofre encriptado com um PIN mestre</caption>
+      <caption xml:lang="sco">Mak an encryptit vault wi a maister PIN</caption>
+      <caption xml:lang="sv">Skapa ett krypterat valv med en huvud-PIN</caption>
       <image>https://raw.githubusercontent.com/techneut92/gp-client/main/docs/screenshots/vault_new.png</image>
     </screenshot>
     <screenshot>
       <caption>Settings and About</caption>
-      <caption xml:lang="nl">Instellingen en Over</caption>
+      <caption xml:lang="cy">Gosodiadau ac Ynghylch</caption>
+      <caption xml:lang="da">Indstillinger og Om</caption>
+      <caption xml:lang="de">Einstellungen und Info</caption>
+      <caption xml:lang="es">Configuración y Acerca de</caption>
+      <caption xml:lang="fi">Asetukset ja Tietoja</caption>
       <caption xml:lang="fy">Ynstellingen en Oer</caption>
+      <caption xml:lang="ga">Socruithe agus Eolas</caption>
+      <caption xml:lang="gd">Roghainnean agus Mu dhèidhinn</caption>
+      <caption xml:lang="nb">Innstillinger og Om</caption>
+      <caption xml:lang="nl">Instellingen en Over</caption>
+      <caption xml:lang="nn">Innstillingar og Om</caption>
+      <caption xml:lang="pt">Definições e Acerca de</caption>
+      <caption xml:lang="sco">Settins an Aboot</caption>
+      <caption xml:lang="sv">Inställningar och Om</caption>
       <image>https://raw.githubusercontent.com/techneut92/gp-client/main/docs/screenshots/settings_about.png</image>
     </screenshot>
   </screenshots>

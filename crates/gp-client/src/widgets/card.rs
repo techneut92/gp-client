@@ -10,6 +10,7 @@ use gpui_kit::{
 
 use super::button::CopyButton;
 use super::icons::{self, Icon};
+use crate::i18n;
 use crate::theme::tokens::*;
 use crate::theme::{fonts, motion, px, text_px};
 
@@ -32,7 +33,7 @@ pub fn label(text: impl Into<SharedString>) -> Div {
     .text_size(text_px(11.))
     .font_weight(W600)
     .text_color(FAINT)
-    .child(text.to_uppercase())
+    .child(i18n::capitals(&text))
 }
 
 /// One `.drow`: a key on the left, a value on the right in its own colour if it has one.
@@ -134,7 +135,7 @@ pub fn tile(key: impl Into<SharedString>, value: impl Into<SharedString>, value_
       div()
         .text_size(text_px(10.5))
         .text_color(FAINT)
-        .child(key.to_uppercase()),
+        .child(i18n::capitals(&key)),
     )
     .child(
       div()

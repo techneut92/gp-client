@@ -66,7 +66,8 @@ tunnel itself runs in the separate `gpservice` backend of
 - **Backend install and updates** from inside the app, for dnf, rpm-ostree,
   apt, pacman, zypper and apk systems, and update checks for GP Client itself.
   On Windows one installer brings and updates both.
-- **English, Dutch and Frisian.**
+- **Fifteen languages**, from English, German and Spanish to Frisian and Welsh;
+  see [Translations](#translations).
 
 ## How it fits together
 
@@ -293,18 +294,27 @@ address is not valid, the connect ends with a message that says so.
 
 ## Translations
 
-GP Client speaks English, Dutch (Nederlands) and Frisian (Frysk). It follows
-the system language until you choose one under Settings, General.
+GP Client speaks English, Danish (Dansk), Dutch (Nederlands), Finnish (Suomi),
+Frisian (Frysk), German (Deutsch), Irish (Gaeilge), Norwegian Bokmål (Norsk
+bokmål), Norwegian Nynorsk (Norsk nynorsk), Portuguese (Português), Scots,
+Scottish Gaelic (Gàidhlig), Spanish (Español), Swedish (Svenska) and Welsh
+(Cymraeg). It follows the system language until you choose one under Settings,
+General.
 
 The texts are in [`i18n/messages`](i18n/messages), one JSON file per language,
 sorted by key, and are compiled into the app. The build fails when a language
 lacks a key or a placeholder, and warns about a text that is still the
 English one. A text that stays English on purpose, such as a product name, is
-listed with its reason in
+listed with its languages and the reason in
 [`i18n/same-as-english.txt`](i18n/same-as-english.txt).
 [`i18n/project.inlang`](i18n/project.inlang) opens the catalogs in
-[inlang](https://inlang.com/)'s editors. Corrections and new languages are
-welcome as an issue or a pull request.
+[inlang](https://inlang.com/)'s editors.
+
+To correct a translation, change the text in the file of its language, such as
+`i18n/messages/de.json`, and keep the key and the names in braces. Then
+`cargo test -p gp-client --features capture` draws every screen in every
+language and says which text does not fit. Open a pull request, or an issue when
+you only want to say what is wrong. New languages are welcome too.
 
 ## Building
 
