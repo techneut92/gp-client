@@ -78,7 +78,15 @@ struct Shown {
   at: Instant,
 }
 
-type Started = Mutex<Vec<(u32, Arc<OwnedHandle>)>>;
+/// A process with the job that holds it and what it starts.
+struct Process {
+  id: u32,
+  /// Windows gives `id` to no other process while this is open.
+  _process: OwnedHandle,
+  job: Arc<OwnedHandle>,
+}
+
+type Started = Mutex<Vec<Process>>;
 
 /// The windows of all tests share one keyboard, so only one of them has it at a time.
 pub fn keyboard() -> MutexGuard<'static, ()> {
@@ -89,7 +97,6 @@ pub fn keyboard() -> MutexGuard<'static, ()> {
 /// The processes of one test, their windows and their folders.
 pub struct Desktop {
   root: Option<tempfile::TempDir>,
-  /// Each process with the job that holds it and what it starts.
   started: Arc<Started>,
   shown: Arc<Mutex<Vec<Shown>>>,
   ended: Arc<AtomicBool>,
@@ -243,7 +250,7 @@ impl Drop for Desktop {
   fn drop(&mut self) {
     self.ended.store(true, Ordering::Relaxed);
     let _ = self.watcher.take().unwrap().join();
-    for (_, job) in self.started.lock().unwrap().iter() {
+    for Process { job, .. } in self.started.lock().unwrap().iter() {
       kill_job(job);
     }
     let root = self.root.take().unwrap().keep();
@@ -282,7 +289,7 @@ fn windows_of(started: &Started) -> Vec<(HWND, u32)> {
   // SAFETY: `collect` gets the vector only during this call.
   unsafe { EnumWindows(Some(collect), target).unwrap() };
   let started = started.lock().unwrap();
-  found.retain(|(_, process)| started.iter().any(|(id, _)| id == process));
+  found.retain(|(_, process)| started.iter().any(|started| started.id == *process));
   found
 }
 
@@ -475,8 +482,11 @@ pub fn spawn(command: &mut Command, desktop: Option<&Desktop>) -> Child {
   drop((input, output, errors));
   drop(one);
   if let Some(desktop) = desktop {
-    let started = (started.dwProcessId, Arc::clone(&job));
-    desktop.started.lock().unwrap().push(started);
+    desktop.started.lock().unwrap().push(Process {
+      id: started.dwProcessId,
+      _process: process.try_clone().unwrap(),
+      job: Arc::clone(&job),
+    });
   }
   Child {
     process,
