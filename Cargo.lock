@@ -2796,9 +2796,9 @@ dependencies = [
 
 [[package]]
 name = "gp-protocol"
-version = "1.8.0"
+version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31ea8ff25cbe1a0a8e48818fd0f251d541881d20f7947d727a6ee2932cf77aea"
+checksum = "6b0a4edd737b373b800eec1703938ee758108479bfd5fc7db0dbc686445c6c20"
 dependencies = [
  "base64 0.23.1",
  "jiff 1.1.1",

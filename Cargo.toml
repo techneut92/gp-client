@@ -20,7 +20,7 @@ repository = "https://github.com/techneut92/gp-client"
 [workspace.dependencies]
 gp-client-core = { path = "crates/gp-client-core", version = "2" }
 gp-sso = { path = "crates/gp-sso", version = "2" }
-gp-protocol = "=1.8.0"
+gp-protocol = "=1.9.0"
 
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "x11", "assets"] }
 gpui-pre = "=0.3.16"
