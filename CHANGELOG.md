@@ -87,12 +87,13 @@ versions **independently** of the backend (which the GUI updates from
   While no release has an installer for Windows, your version counts as the newest.
 
 ### Changed
-- **A smaller and more readable design.** The windows, the distances and the icons
-  are three quarters of their size in 2.1.0. Texts shrink less, so the smallest ones
-  stay readable, and the greys of the texts are lighter: each of them now has the
-  contrast that WCAG asks for. The editor, the settings and their side menu are a
-  little larger in proportion, for the texts. In the list of identities a sign-in
-  with a username and password is called "Password", which fits.
+- **A smaller and more readable design.** On Linux the windows, the distances and
+  the icons are seven eighths of their size in 2.1.0, and on Windows three quarters.
+  Texts shrink less, so the smallest ones stay readable, and the greys of the texts
+  are lighter: each of them now has the contrast that WCAG asks for. The editor, the
+  settings and their side menu are a little larger in proportion, for the texts. In
+  the list of identities a sign-in with a username and password is called "Password",
+  which fits.
 - **One message for a gateway that the tunnel engine cannot serve.** It gives
   the reason and no longer advises the openconnect engine. The line above the
   button now shows what the backend advises to do next

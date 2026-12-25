@@ -10,7 +10,7 @@ use gpui_kit::{
 use super::dropdown::{Choice, Dropdown, DropdownState};
 use super::icons::{self, Icon};
 use crate::i18n;
-use crate::theme::tokens::{COMPACT, FAINT};
+use crate::theme::tokens::FAINT;
 use crate::theme::{px, text_px};
 
 const SYSTEM: &str = "system";
@@ -64,9 +64,8 @@ pub struct LanguagePicker {
   state: Entity<DropdownState>,
 }
 
-/// The least width of the dropdown and of its menu. The compact design needs more of it for the text in
-/// the search field.
-const WIDTH: f32 = if COMPACT { 180.0 } else { 170.0 };
+/// The least width of the dropdown and of its menu, for the text in the search field.
+const WIDTH: f32 = 180.0;
 
 impl LanguagePicker {
   pub fn new(state: &Entity<DropdownState>) -> Self {

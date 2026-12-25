@@ -11,7 +11,7 @@
 //! ```toml
 //! [[case]]
 //! name = "idle"               # unique per window: target/capture/<window>/<name>.png
-//! window = "main"             # main (345x618), editor (534x600), settings (498x600) or gallery
+//! window = "main"             # main, editor, settings or gallery
 //! page = "rest"               # gallery only: a `widgets::gallery::GalleryPage` by name; default "rest"
 //! conn = "idle"               # a ConnSnapshot of `fixtures::conn`; default "idle"
 //! app = "unlocked"            # an AppSnapshot of `fixtures::app`; default "unlocked"
@@ -19,6 +19,7 @@
 //! locale = "en"               # the capture's language; default "en", shown as "System default"
 //! stage = ["open:identity"]   # what a user does after the first frame, in order; default none
 //! phase_ms = 650              # simulated time before the capture, for animations; default 0
+//! scrolls = ["editor-content"] # the `ScrollArea`s that may cut text at their top and bottom; default none
 //! pending_review = "why"      # the capture waits for the owner's review, with or without a golden
 //!
 //! [case.thresholds]           # overrides `GOLDEN_LIMITS` of golden.rs; a value left out keeps its default
@@ -30,14 +31,11 @@
 //! [[case.mask]]               # left out of the compare
 //! rect = [x, y, width, height]
 //! reason = "why"
-//!
-//! [[case.clip]]               # the overflow pass accepts text cut at this rectangle's edges
-//! rect = [x, y, width, height]
-//! reason = "the pane scrolls"
 //! ```
 //!
 //! The golden of a case is `tests/golden/v2/<file>/<name>.png`, a copy of its capture at scale 1.
-//! `--scale 2` draws the captures larger, to look at them or for the screenshots in `docs/`.
+//! `--scale 2` draws the captures larger, to look at them or for the screenshots in `docs/`. The goldens
+//! are of the design of Linux. With the feature `windows-design` the program draws that of Windows.
 //!
 //! Rectangles are logical pixels from the window's top left, as drawn. A fixture that does not exist yet
 //! is added to `common/fixtures.rs`, next to the others.
@@ -186,13 +184,6 @@ struct Mask {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Allow {
-  rect: [f32; 4],
-  reason: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Case {
   name: String,
   window: Window,
@@ -217,7 +208,7 @@ struct Case {
   #[serde(default)]
   mask: Vec<Mask>,
   #[serde(default)]
-  clip: Vec<Allow>,
+  scrolls: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -323,13 +314,6 @@ fn check(case: &Case) -> Result<()> {
     ensure!(
       !mask.reason.trim().is_empty(),
       "{}: every mask needs a reason",
-      case.name
-    );
-  }
-  for allow in &case.clip {
-    ensure!(
-      !allow.reason.trim().is_empty(),
-      "{}: every clip needs a reason",
       case.name
     );
   }
@@ -1271,7 +1255,15 @@ fn probe_with(
   Ok(found.take())
 }
 
-fn probe(text: &Arc<overflow::Text>, case: &Case, locale: &str) -> Result<Found> {
+/// A [`ScrollArea`](widgets::scroll::ScrollArea) of the case, where it lies in one language.
+#[derive(Serialize)]
+struct Scroll {
+  locale: String,
+  rect: [f32; 4],
+}
+
+fn probe(text: &Arc<overflow::Text>, case: &Case, locale: &str) -> Result<(Found, Vec<Scroll>)> {
+  widgets::marks::MARKS.with_borrow_mut(HashMap::clear);
   let mut feeds = None;
   let found = probe_with(text, locale, |cx| {
     let (window, kept) = open(cx, case, locale, 1.0)?;
@@ -1279,7 +1271,16 @@ fn probe(text: &Arc<overflow::Text>, case: &Case, locale: &str) -> Result<Found>
     Ok(window)
   })?;
   drop(feeds);
-  Ok(found)
+  let scrolls = case.scrolls.iter().map(|name| {
+    let bounds = widgets::marks::MARKS.with_borrow(|marks| marks.get(name).copied());
+    let bounds = bounds.with_context(|| format!("{}: no scroll area {name:?}", case.name))?;
+    let sides = [bounds.left(), bounds.top(), bounds.size.width, bounds.size.height];
+    Ok(Scroll {
+      locale: locale.to_owned(),
+      rect: sides.map(f32::from),
+    })
+  });
+  Ok((found, scrolls.collect::<Result<_>>()?))
 }
 
 /// What one case produced, as `golden.rs` reads it from `manifest.json`.
@@ -1288,6 +1289,7 @@ struct Entry<'a> {
   file: &'a str,
   #[serde(flatten)]
   case: &'a Case,
+  scrolled: Vec<Scroll>,
   png: String,
   error: Option<String>,
   overflow: Vec<Clip>,
@@ -1527,13 +1529,14 @@ fn run() -> Result<bool> {
     }
     let png = format!("{}/{}.png", case.window.dir(), case.name);
     let mut error = capture(&text, case, args.scale, &args.out.join(&png)).err();
-    let (mut overflow, mut faults) = (Vec::new(), Vec::new());
+    let (mut overflow, mut faults, mut scrolled) = (Vec::new(), Vec::new(), Vec::new());
     if args.overflow && error.is_none() {
       for locale in i18n::Locale::ALL.map(i18n::Locale::code) {
         match probe(&probed, case, locale) {
-          Ok(found) => {
+          Ok((found, scrolls)) => {
             overflow.extend(found.clips);
             faults.extend(found.faults);
+            scrolled.extend(scrolls);
           }
           Err(e) => {
             error = Some(e.context(format!("the {locale} overflow pass")));
@@ -1553,6 +1556,7 @@ fn run() -> Result<bool> {
     entries.push(Entry {
       file,
       case,
+      scrolled,
       png,
       error,
       overflow,

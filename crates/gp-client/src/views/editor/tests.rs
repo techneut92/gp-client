@@ -20,7 +20,6 @@ use crate::store::headless::{Core, english, real_text, start};
 use crate::store::{EditorState, Store};
 #[cfg(windows)]
 use crate::theme::motion::T_IDN_SLIDE;
-use crate::theme::tokens::COMPACT;
 use crate::theme::{exact, px};
 use crate::widgets::header::HEIGHT;
 use crate::windows::{self, Surface};
@@ -1181,19 +1180,16 @@ fn the_title_and_the_line_below_it_keep_apart_inside_the_header() {
   let mut cx = real_text();
   let mut h = open(None, Some("editor-new-connection-end"), &mut cx);
   let [title, sub] = ["editor-title", "editor-sub"].map(|id| h.vcx.debug_bounds(id).expect("drawn"));
-  let apart = if COMPACT { exact(3.) } else { px(1.) };
-  assert_eq!(sub.top() - title.bottom(), apart);
+  assert_eq!(sub.top() - title.bottom(), exact(3.));
   let (above, below) = (title.top(), px(HEIGHT) - sub.bottom());
   assert!(above > exact(3.) && below > exact(3.), "{title:?} {sub:?}");
 }
 
-/// The full design gives both a size of their own, which agree at 100 %.
 #[test]
 fn a_button_is_as_high_as_the_field_beside_it() {
   let mut h = open(None, Some("editor-auth-card"), &mut real_text());
-  let scales: &[f32] = if COMPACT { &[1., 1.25, 1.5, 1.75, 2.] } else { &[1.] };
-  for scale in scales {
-    h.vcx.simulate_scale_factor_change(*scale);
+  for scale in [1., 1.25, 1.5, 1.75, 2.] {
+    h.vcx.simulate_scale_factor_change(scale);
     draw(&mut h.vcx);
     for pair in [
       ["dropdown-editor-method", "button-editor-detect"],

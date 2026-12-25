@@ -331,6 +331,11 @@ pub fn search_height() -> Pixels {
   exact((text_size(chrome.size) * LINE_HEIGHT_CONTROL).round() + 2.0) + px(2.0 * chrome.pad_y)
 }
 
+/// The line of text of a field that has a button beside it.
+pub fn line_height() -> Pixels {
+  exact(text_size(Look::Mono.chrome().size) * LINE_HEIGHT_CONTROL)
+}
+
 /// Limits a field to `max` characters (the setup PINs and the PIN challenge take 63, C9).
 pub fn max_chars(max: usize) -> impl Fn(&str, &mut App) -> bool + 'static {
   move |value, _| value.chars().count() <= max

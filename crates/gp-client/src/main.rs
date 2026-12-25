@@ -86,6 +86,7 @@ fn version() -> String {
     ("capture", cfg!(feature = "capture")),
     ("demo", cfg!(feature = "demo")),
     ("soak", cfg!(feature = "soak")),
+    ("windows-design", cfg!(feature = "windows-design")),
   ]
   .into_iter()
   .filter_map(|(name, on)| on.then_some(name))

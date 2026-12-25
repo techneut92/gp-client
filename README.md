@@ -20,7 +20,7 @@ tunnel itself runs in the separate `gpservice` backend of
 > compatible client and is not affiliated with or endorsed by Palo Alto Networks.
 
 <p align="center">
-  <img width="345" src="docs/screenshots/main_disconnected.png" alt="GP Client, ready to connect">
+  <img width="406" src="docs/screenshots/main_disconnected.png" alt="GP Client, ready to connect">
 </p>
 
 ## Contents
@@ -313,8 +313,9 @@ listed with its languages and the reason in
 To correct a translation, change the text in the file of its language, such as
 `i18n/messages/de.json`, and keep the key and the names in braces. Then
 `cargo test -p gp-client --features capture` draws every screen in every
-language and says which text does not fit. Open a pull request, or an issue when
-you only want to say what is wrong. New languages are welcome too.
+language and says which text does not fit. The design of Windows is smaller, and
+`--features windows-design` checks the texts in it. Open a pull request, or an
+issue when you only want to say what is wrong. New languages are welcome too.
 
 ## Building
 
@@ -359,8 +360,10 @@ Xvfb instances and a mock backend.
 `cargo test -p gp-client --features capture --locked` draws every window
 without a display and compares it with its picture in
 `crates/gp-client/tests/golden/v2`; the report is
-`target/capture/report.html`. On a workstation, `scripts/cargo-serial` runs one
-cargo build at a time.
+`target/capture/report.html`. With `--features windows-design` it draws the
+design of Windows, which has no pictures to compare with, and only looks for
+texts that do not fit; that report is in `target/capture-windows`. On a
+workstation, `scripts/cargo-serial` runs one cargo build at a time.
 
 [`docs/packaging.md`](docs/packaging.md) describes the packages and the release,
 [`docs/testing-sso.md`](docs/testing-sso.md) the sign-in checks on real systems,

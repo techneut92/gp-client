@@ -17,6 +17,8 @@ capture = [
   "dep:toml",
 ]
 demo = ["capture", "gp-client-core/test-support"]
+# The design of Windows on Linux, to check that its texts fit.
+windows-design = ["capture"]
 soak = []
 
 [[bin]]

@@ -32,9 +32,9 @@ use super::switch::{self as switch_mod, CheckRow, OptinRow, Switch, SwitchRow};
 use super::toast::{Toast, ToastState};
 use crate::i18n::Locale;
 use crate::theme::tokens::{
-  BG, COMPACT, DISABLED_BG, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
+  BG, DESIGN, DISABLED_BG, Design, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
 };
-use crate::theme::{motion, px};
+use crate::theme::{drawn, exact, motion, px};
 
 type Build<S> = Rc<dyn Fn(&S, &mut Window, &mut Context<Host<S>>) -> AnyElement>;
 
@@ -577,8 +577,10 @@ fn every_language_can_be_reached_with_the_wheel_and_the_keys(cx: &mut TestAppCon
     let trigger = bounds(&mut vcx, "dropdown-language");
     click(&mut vcx, "dropdown-language");
     let menu = bounds(&mut vcx, "language-menu");
+    // Its parts are each drawn in whole pixels, and those of Linux can be one more together.
+    let more = exact(if DESIGN == Design::Linux { 0.5 } else { 0. });
     assert!(
-      menu.top() >= px(menu::WINDOW_MARGIN) && menu.bottom() <= px(height - menu::WINDOW_MARGIN),
+      menu.top() >= px(menu::WINDOW_MARGIN) - more && menu.bottom() <= px(height - menu::WINDOW_MARGIN) + more,
       "{menu:?} in a window of {height}"
     );
     assert!(!menu.intersects(&trigger), "{menu:?} over {trigger:?}");
@@ -855,7 +857,7 @@ fn a_scroll_area_takes_its_gutter_only_while_the_content_overflows(cx: &mut Test
   assert!(!scroll::overflows(&short));
   let long = bounds(&mut vcx, "long-row").size.width;
   let short = bounds(&mut vcx, "short-row").size.width;
-  assert_eq!(short, px(280.), "no gutter without overflow");
+  assert_eq!(short, px(300.) - drawn(10.) * 2., "no gutter without overflow");
   assert_near(long, short - px(scroll::TRACK), "the rows make room for the bar");
 }
 
@@ -1402,9 +1404,9 @@ fn a_long_state_leaves_the_window_buttons_in_the_header(cx: &mut TestAppContext)
     },
   );
   let close = bounds(&mut vcx, "button-close");
-  assert_eq!((close.size.width, close.right()), (px(30.), px(292.)));
+  assert_eq!((close.size.width, close.right()), (drawn(30.), px(292.)));
   let (brand, state) = (bounds(&mut vcx, "brand"), bounds(&mut vcx, "state"));
-  assert_eq!(state.left() - brand.right(), px(10.));
+  assert_eq!(state.left() - brand.right(), drawn(10.));
 }
 
 #[gpui_kit::test]
@@ -1436,7 +1438,7 @@ fn a_tooltip_shows_after_the_delay_and_hides_when_the_mouse_leaves(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn switch_and_optin_rows_toggle_and_a_disabled_optin_row_fades_once(cx: &mut TestAppContext) {
+fn switch_and_optin_rows_toggle_and_a_disabled_switch_fades(cx: &mut TestAppContext) {
   #[derive(Default)]
   struct Rows {
     wifi: bool,
@@ -1523,7 +1525,11 @@ fn switch_and_optin_rows_toggle_and_a_disabled_optin_row_fades_once(cx: &mut Tes
   assert_eq!(rows.borrow().locked, 0, "a disabled row's switch stops");
   assert!(vcx.debug_bounds("optin-info-off").is_none(), "and has no info button");
   let row_knob = solid(&mut vcx, "switch-off-knob");
-  assert_colour(row_knob, Hsla::from(WHITE).opacity(0.5), "the row fades once, to .5");
+  assert_colour(
+    row_knob,
+    Hsla::from(WHITE).opacity(0.5),
+    "the switch of a disabled row fades to .5",
+  );
   let lone_knob = solid(&mut vcx, "switch-alone-knob");
   assert_colour(
     lone_knob,
@@ -1532,9 +1538,8 @@ fn switch_and_optin_rows_toggle_and_a_disabled_optin_row_fades_once(cx: &mut Tes
   );
 }
 
-/// The compact design has greys that are readable as they are, so there only the switch fades.
 #[test]
-fn a_disabled_optin_row_keeps_its_text_readable_in_the_compact_design() {
+fn a_disabled_optin_row_keeps_its_text_readable() {
   let (mut hcx, glyphs, _) = recording(Arc::new(()));
   let window = hcx
     .open_window(size(px(400.), px(120.)), move |_, cx| {
@@ -1559,7 +1564,7 @@ fn a_disabled_optin_row_keeps_its_text_readable_in_the_compact_design() {
     .map(|(_, color)| color.a)
     .collect();
   drawn.dedup();
-  assert_eq!(drawn, [if COMPACT { 1.0 } else { 0.5 }]);
+  assert_eq!(drawn, [1.0]);
 }
 
 #[gpui_kit::test]
@@ -1598,8 +1603,12 @@ fn the_identity_picker_draws_its_avatar_and_rows_and_picks(cx: &mut TestAppConte
     },
   );
   let picker = host.read_with(&vcx, |host, _| host.state.0.clone());
-  assert_eq!(bounds(&mut vcx, "dropdown-pick").size.height, px(62.));
-  assert_eq!(bounds(&mut vcx, "pick-avatar").size, size(px(42.), px(42.)));
+  let around_the_avatar = drawn(9.) * 2. + exact(2.);
+  assert_eq!(
+    bounds(&mut vcx, "dropdown-pick").size.height,
+    drawn(42.) + around_the_avatar
+  );
+  assert_eq!(bounds(&mut vcx, "pick-avatar").size, size(drawn(42.), drawn(42.)));
   assert!(
     fill(&mut vcx, "pick-avatar").as_solid().is_none(),
     "a chosen identity's avatar has the accent gradient"
@@ -1613,7 +1622,7 @@ fn the_identity_picker_draws_its_avatar_and_rows_and_picks(cx: &mut TestAppConte
   click(&mut vcx, "dropdown-pick");
   assert!(picker.read_with(&vcx, |picker, _| picker.is_open()));
   for icon in ["pick-option-0-icon", "pick-option-1-icon"] {
-    assert_eq!(bounds(&mut vcx, icon).size, size(px(30.), px(30.)), "{icon}");
+    assert_eq!(bounds(&mut vcx, icon).size, size(drawn(30.), drawn(30.)), "{icon}");
   }
   let trigger = bounds(&mut vcx, "dropdown-pick");
   assert!(bounds(&mut vcx, "pick-menu").top() > trigger.bottom());

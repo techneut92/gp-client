@@ -244,9 +244,8 @@ impl Editor {
       .child(form::avatar(&frame.draft));
     let titles = div()
       .min_w_0()
-      .when(!COMPACT, |this| this.pt(px(2.)))
-      // The texts of the compact design are larger in proportion: lower lines leave space around them.
-      .when(COMPACT, |this| this.line_height(relative(LINE_HEIGHT_CONTROL)))
+      // The texts shrink less than the header: lower lines leave space around them.
+      .line_height(relative(LINE_HEIGHT_CONTROL))
       .flex()
       .flex_col()
       .child(
@@ -261,7 +260,7 @@ impl Editor {
       .child(
         div()
           .debug_selector(|| "editor-sub".into())
-          .mt(if COMPACT { exact(3.) } else { px(1.) })
+          .mt(exact(3.))
           .truncate()
           .text_size(text_px(11.))
           .text_color(usage::BODY_FAINT.text)

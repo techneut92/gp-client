@@ -22,7 +22,7 @@ use crate::store::headless::{Core, english, real_text, start_with};
 use crate::store::{GatewayChoice, Install, MainRoute};
 use crate::theme::fonts::UI_FAMILY;
 use crate::theme::motion::{RECHECK_RESET, T_RECHECK_ROTATE};
-use crate::theme::tokens::{COMPACT, LINE_HEIGHT_TEXT};
+use crate::theme::tokens::{DESIGN, Design, LINE_HEIGHT_TEXT};
 use crate::theme::{exact, text_px, text_size};
 use crate::views::SurfaceView;
 use crate::windows::{self, Surface};
@@ -392,7 +392,14 @@ fn a_full_identity_fits_in_a_window_of_full_height() {
   });
   let mut script = unlocked();
   script.identities[0].vpnc_script_rejected = true;
-  for (case, app) in [("card", &card), ("script", &script), ("update", &update())] {
+  let mut cases = vec![("card", card), ("script", script), ("update", update())];
+  // The design of Windows scrolls a little for this one.
+  if DESIGN == Design::Linux {
+    let mut password = update();
+    password.identities[0].auth_method = AuthMethod::Password;
+    cases.push(("update and password", password));
+  }
+  for (case, app) in &cases {
     in_every_language(|locale, cx| {
       let (_core, mut vcx) = open_in(locale, ConnSnapshot::default(), app.clone(), cx);
       view(&mut vcx).update(&mut vcx, |view, cx| {
@@ -406,13 +413,10 @@ fn a_full_identity_fits_in_a_window_of_full_height() {
   }
 }
 
-/// The line below a card's title is cut after its first line in the full design and after its second in the
-/// compact one. The texts of the catalog fit in that, and the card in the window.
+/// The line below a card's title is cut after its second line. The texts of the catalog fit in that, and the
+/// card in the window.
 #[test]
-fn the_explanation_on_a_card_fits_in_the_two_lines_of_the_compact_design() {
-  if !COMPACT {
-    return;
-  }
+fn the_explanation_on_a_card_fits_in_two_lines() {
   let identity = "Main office, smart card";
   let gateways = ["ams", "fra", "lon", "nyc", "sin"].map(|name| GatewayRow {
     gateway: Gateway {

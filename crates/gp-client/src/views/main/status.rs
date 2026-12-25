@@ -67,8 +67,8 @@ impl MainView {
           .w_full()
           .px(px(18.))
           .pt(px(6.))
-          // Less below a full screen lets one more line of the compact design fit without scrolling.
-          .pb(px(if COMPACT { 6. } else { 14. }))
+          // Less below a full screen lets one more line fit without scrolling.
+          .pb(px(6.))
           .flex()
           .flex_col()
           .children(banner)
@@ -101,9 +101,11 @@ impl MainView {
       }
     });
     let chips = self.chips(&selected);
-    // The texts of the compact design leave no space for the banner, a refused script (two lines) or the five
-    // rows of a smart card.
-    let tight = COMPACT && (banner || selected.vpnc_script_rejected || chips.len() > 4);
+    // What has no room for rows of the usual height. A refused script takes two lines.
+    let tight = match DESIGN {
+      Design::Linux => chips.len() > if banner { 3 } else { 4 },
+      Design::Windows => banner || selected.vpnc_script_rejected || chips.len() > 4,
+    };
     card::card()
       .child(card::label(i18n::main_identity()))
       .child(
@@ -196,8 +198,8 @@ impl MainView {
       .map_or_else(|| DASH.to_owned(), |a| a.address.clone());
     let interface = info.map_or_else(|| DASH.to_owned(), |i| or_dash(&i.tunnel.interface));
     let notice = self.skipped_notice(info, cx);
-    // With both of these the texts of the compact design leave a little too little of the window.
-    let tight = COMPACT && banner && notice.is_some();
+    // With both of these the texts of the design of Windows leave a little too little of the window.
+    let tight = DESIGN == Design::Windows && banner && notice.is_some();
     let gap = |size: f32, less: f32| px(if tight { less } else { size });
     let tiles = div()
       .flex()
@@ -279,14 +281,14 @@ impl MainView {
       (None, Some(s)) if s.extension == Extension::InProgress => Some(
         Button::new("extend", Kind::Link)
           .label(i18n::main_session_extending())
-          .pad(6., 0.)
+          .in_line()
           .disabled(true)
           .into_any_element(),
       ),
       (None, Some(s)) if s.can_extend => Some(
         Button::new("extend", Kind::Link)
           .label(i18n::main_extend_session())
-          .pad(6., 0.)
+          .in_line()
           .on_click(|_, cx| store::core(cx).extend_session())
           .into_any_element(),
       ),

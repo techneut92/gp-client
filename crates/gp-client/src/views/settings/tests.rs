@@ -27,8 +27,8 @@ use crate::i18n::{self, Locale, with_locale};
 use crate::store::headless::{Core, english, real_text, start};
 use crate::store::{self, SettingsTab, Store, UiState, UpdateRun, UpdateStep};
 use crate::theme::fonts::UI_FAMILY;
-use crate::theme::tokens::{COMPACT, LINE_HEIGHT_TEXT, W600};
-use crate::theme::{exact, motion, px, text_px, text_size};
+use crate::theme::tokens::{LINE_HEIGHT_TEXT, W600};
+use crate::theme::{drawn, exact, motion, px, text_px, text_size};
 use crate::views::SurfaceView;
 use crate::windows::{self, Surface};
 
@@ -1019,7 +1019,7 @@ fn the_portal_and_the_method_are_whole_in_the_list_of_identities() {
       );
       let place = w.vcx.debug_bounds(name).expect("the method");
       let text = super::identities::auth_name(method);
-      let needs = width(w, text, 11., W600) + px(20.) + exact(2.);
+      let needs = width(w, text, 11., W600) + drawn(10.) * 2. + exact(2.);
       assert!(place.size.width >= needs, "{locale:?} {text}: {place:?} for {needs:?}");
     }
   });
@@ -1027,10 +1027,7 @@ fn the_portal_and_the_method_are_whole_in_the_list_of_identities() {
 
 /// The button beside the title does not break the line below it, which leaves room for eight identities.
 #[test]
-fn the_head_of_the_identities_takes_little_of_the_compact_window() {
-  if !COMPACT {
-    return;
-  }
+fn the_head_of_the_identities_takes_little_of_the_window() {
   identities_in_every_language(8, |locale, w| {
     let line = w
       .vcx

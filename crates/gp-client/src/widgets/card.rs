@@ -59,6 +59,12 @@ impl DetailRow {
   }
 }
 
+/// Above and below the text of a tight row. On Linux four of them fit below the update banner at every scale.
+const TIGHT_PADDING: f32 = match DESIGN {
+  Design::Linux => 7.5,
+  Design::Windows => 8.0,
+};
+
 /// `.detail-card`: key and value rows with hairlines between them.
 #[derive(IntoElement)]
 pub struct DetailCard {
@@ -81,7 +87,7 @@ impl DetailCard {
 impl RenderOnce for DetailCard {
   fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
     let last = self.rows.len().saturating_sub(1);
-    let row = |row| detail_row(row).when(self.tight, |this| this.py(px(8.)));
+    let row = |row| detail_row(row).when(self.tight, |this| this.py(px(TIGHT_PADDING)));
     div()
       .w_full()
       .bg(PANEL)

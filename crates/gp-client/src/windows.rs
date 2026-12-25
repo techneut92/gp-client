@@ -347,14 +347,16 @@ mod tests {
   /// The parts of a Wayland window do not all round a half pixel the same way.
   #[test]
   fn every_window_is_whole_pixels() {
-    for surface in [Surface::Main, Surface::Editor, Surface::Settings] {
+    let drawn = [Surface::Main, Surface::Editor, Surface::Settings].map(|surface| {
       let Size { width, height } = surface.size().map(f32::from);
-      assert_eq!(
-        (width.fract(), height.fract()),
-        (0., 0.),
-        "{surface:?}: {width} x {height}"
-      );
-    }
+      (width, height)
+    });
+    let whole = if cfg!(any(windows, feature = "windows-design")) {
+      [(345., 618.), (534., 600.), (498., 600.)]
+    } else {
+      [(406., 721.), (616., 672.), (574., 679.)]
+    };
+    assert_eq!(drawn, whole);
   }
 
   #[test]

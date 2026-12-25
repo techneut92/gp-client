@@ -27,32 +27,26 @@ pub(super) fn auth_icon(method: AuthMethod) -> Icon {
   }
 }
 
-/// The badge text (4.3). The compact list has no room for the long name of a password sign-in.
+/// The badge text (4.3). The list has no room for the long name of a password sign-in.
 pub(super) fn auth_name(method: AuthMethod) -> &'static str {
   match method {
     AuthMethod::SmartCard => i18n::main_auth_smart_card(),
     AuthMethod::CertFile => i18n::main_auth_cert_file(),
     AuthMethod::Saml => i18n::main_auth_saml(),
-    AuthMethod::Password if COMPACT => i18n::manager_password(),
-    AuthMethod::Password => i18n::main_auth_password(),
+    AuthMethod::Password => i18n::manager_password(),
     AuthMethod::Auto => i18n::main_auth_auto(),
   }
 }
 
 pub(super) fn render(app: &AppSnapshot, window: &mut Window, cx: &mut Context<SettingsView>) -> AnyElement {
   let unlocked = app.vault.exists && app.vault.unlocked;
+  // Below the button too: beside it the line would take a second one for one word.
   let desc = div()
     .debug_selector(|| "settings-identities-desc".into())
     .mt(px(5.))
     .text_size(text_px(12.5))
     .text_color(MUTED)
     .child(i18n::settings_identities_desc());
-  // Beside the button the larger text of the compact design would take a second line for one word.
-  let (beside, below) = if COMPACT {
-    (None, Some(desc))
-  } else {
-    (Some(desc), None)
-  };
   let head = div()
     .flex()
     .items_start()
@@ -62,14 +56,10 @@ pub(super) fn render(app: &AppSnapshot, window: &mut Window, cx: &mut Context<Se
       div()
         .flex_1()
         .min_w_0()
-        .child(
-          div()
-            .text_size(text_px(16.))
-            .font_weight(W680)
-            .text_color(TEXT_HEADING)
-            .child(i18n::settings_nav_identities()),
-        )
-        .children(beside),
+        .text_size(text_px(16.))
+        .font_weight(W680)
+        .text_color(TEXT_HEADING)
+        .child(i18n::settings_nav_identities()),
     )
     .when(unlocked, |this| this.child(add_button(window, cx)));
   let body = if !unlocked {
@@ -93,7 +83,7 @@ pub(super) fn render(app: &AppSnapshot, window: &mut Window, cx: &mut Context<Se
   div()
     .w_full()
     .child(head)
-    .children(below)
+    .child(desc)
     .child(body)
     .child(footnote(i18n::settings_identities_footer()))
     .into_any_element()
@@ -151,7 +141,7 @@ fn row(index: usize, identity: &IdentitySummary, window: &mut Window, cx: &mut A
     )
     .child(
       div()
-        .map(|this| if COMPACT { this.flex_auto() } else { this.flex_1() })
+        .flex_auto()
         .min_w_0()
         .text_left()
         .child(
@@ -176,13 +166,10 @@ fn row(index: usize, identity: &IdentitySummary, window: &mut Window, cx: &mut A
       div()
         .debug_selector(move || format!("settings-method-{index}"))
         // The name of the method gives way to the name and the portal, which tell two identities apart.
-        .map(|this| {
-          if COMPACT {
-            this.flex_shrink(1000.).min_w(px(80.)).truncate()
-          } else {
-            this.flex_none().whitespace_nowrap()
-          }
-        })
+        .flex_shrink(1000.)
+        .min_w(px(80.))
+        .when(DESIGN == Design::Linux, |this| this.text_center())
+        .truncate()
         .mx(px(10.))
         .px(px(10.))
         .py(px(4.))
