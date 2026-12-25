@@ -1857,8 +1857,10 @@ mod flatpak {
         &request(SamlMethod::Redirect, server.url("/saml"), &desktop.dir("data")),
       );
       wait_for("the sign-in request", LONG, || server.served("/saml"));
+      // The process that loads the page can reach the server before the helper hears that the load started.
+      helper.expect_note("load started", LONG);
       assert!(
-        helper.saw("load started") && !helper.saw("committed") && !helper.saw("finished"),
+        !helper.saw("committed") && !helper.saw("finished"),
         "{backend:?}: the load is not in progress\n{}",
         helper.stderr()
       );
