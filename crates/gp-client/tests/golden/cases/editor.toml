@@ -1,4 +1,4 @@
-# The identity editor (A3), 534x600. The `editor-*` ui fixtures (views/editor/fixtures.rs) are loaded
+# The identity editor (A3), 616x672. The `editor-*` ui fixtures (views/editor/fixtures.rs) are loaded
 # openings of the fixture vault, so the window asks core for nothing.
 #
 # The cases with an open menu stage the click on its dropdown. editor-card-end, the end of a Details

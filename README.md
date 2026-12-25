@@ -20,7 +20,7 @@ tunnel itself runs in the separate `gpservice` backend of
 > compatible client and is not affiliated with or endorsed by Palo Alto Networks.
 
 <p align="center">
-  <img width="345" src="docs/screenshots/main_disconnected.png" alt="GP Client, ready to connect">
+  <img width="406" src="docs/screenshots/main_disconnected.png" alt="GP Client, ready to connect">
 </p>
 
 ## Contents

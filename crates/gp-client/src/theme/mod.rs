@@ -1,5 +1,5 @@
 //! The look as Rust (design 1.9): dark only, one token set. The sizes that the code and its comments name
-//! are those of 1.6.1. The full design draws them as they are, the compact one smaller ([`px`], [`text_px`]).
+//! are those of 1.6.1, the full design. What is drawn is smaller ([`px`], [`text_px`]).
 
 pub mod fonts;
 pub mod gradient;
@@ -64,6 +64,6 @@ mod tests {
     assert_eq!(line_carry(&[30.45, 18.125]), 1.0);
     assert_eq!(line_carry(&[30.45, 16.0]), 0.0);
     assert_eq!(line_carry(&[30.45, 20.15]), 1.0);
-    assert_eq!(line_carry(&[24.2875, 15.95]), 0.0, "the hero of the compact design");
+    assert_eq!(line_carry(&[24.2875, 15.95]), 0.0, "the hero on Windows");
   }
 }

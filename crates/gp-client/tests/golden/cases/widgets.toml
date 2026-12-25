@@ -1,5 +1,5 @@
 # The widget gallery: every control of the widgets module in its states, on the window background.
-# Window "gallery" opens `widgets::gallery::Gallery` at `widgets::gallery::SIZE`, drawn as 1320x930, and
+# Window "gallery" opens `widgets::gallery::Gallery` at `widgets::gallery::SIZE`, drawn as 1540x1085, and
 # writes target/capture/widgets/<name>.png.
 #
 # `page` names a `widgets::gallery::GalleryPage` (`GalleryPage::from_name`): rest, select, identity,

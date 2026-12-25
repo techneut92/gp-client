@@ -86,7 +86,7 @@ impl RenderOnce for ChallengeCard {
       .child(
         div()
           .min_w_0()
-          .when(wrap || COMPACT, |this| this.flex_1())
+          .flex_1()
           .child(
             div()
               .text_size(text_px(14.))
@@ -99,9 +99,8 @@ impl RenderOnce for ChallengeCard {
               div()
                 .debug_selector(|| "chal-sub".into())
                 .mt(px(2.))
-                // Its text shrinks less than the card, so in the compact design one line is too short for it.
-                .when(!wrap && !COMPACT, |this| this.truncate())
-                .when(!wrap && COMPACT, |this| this.line_clamp(2).text_ellipsis())
+                // Its text shrinks less than the card, so one line is too short for it.
+                .when(!wrap, |this| this.line_clamp(2).text_ellipsis())
                 .text_size(text_px(11.5))
                 .text_color(TEXT_PILL)
                 .child(sub),
@@ -287,9 +286,17 @@ impl GatewayRow {
 
 pub type OnSelect = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
-/// Lower in the compact design, where the line above the list may take two lines, so that the card fits.
-/// It ends within a fourth row, which shows that there is more.
-pub const LIST_MAX_HEIGHT: f32 = if COMPACT { 216.0 } else { 246.0 };
+/// The most that the list of gateways takes, and the space above and below the texts of a row. The line above
+/// the list may take two lines, and the card still fits in the window. The list ends below the name of the
+/// fourth gateway, which shows that there are more.
+const LIST_MAX_HEIGHT: f32 = match DESIGN {
+  Design::Linux => 220.0,
+  Design::Windows => 216.0,
+};
+const ROW_PADDING: f32 = match DESIGN {
+  Design::Linux => 11.0,
+  Design::Windows => 9.0,
+};
 
 /// `.gw-list`: a radio group; a click or an arrow key chooses a row.
 #[derive(IntoElement)]
@@ -374,7 +381,7 @@ impl RenderOnce for GatewayList {
           .justify_start()
           .gap(px(10.))
           .px(px(12.))
-          .py(px(if COMPACT { 9. } else { 11. }))
+          .py(px(ROW_PADDING))
           .rounded(px(RADIUS_SM))
           .border_1()
           .bg(if chosen { GW_ROW_SELECTED } else { FIELD })

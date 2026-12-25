@@ -8,13 +8,13 @@ use std::time::Duration;
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  Animation, AnimationExt as _, AnyElement, App, Background, BoxShadow, ClipboardItem, ElementId, FontWeight,
-  InteractiveElement, IntoElement, ParentElement, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled,
-  Task, Window, div,
+  Animation, AnimationExt as _, AnyElement, App, Background, BoxShadow, ClipboardItem, DefiniteLength, ElementId,
+  FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce, Rgba, SharedString,
+  StatefulInteractiveElement, Styled, Task, Window, div, relative,
 };
 
 use super::icons::{self, Icon};
-use super::{Handler, Mark as _, focus_handle, focus_ring, keyboard_focused, tooltip};
+use super::{Handler, Mark as _, field, focus_handle, focus_ring, keyboard_focused, tooltip};
 use crate::theme::tokens::*;
 use crate::theme::{control_line_height, gradient, motion, px, shadow, text_px};
 
@@ -218,6 +218,7 @@ pub struct Button {
   disabled: bool,
   busy: bool,
   done: bool,
+  in_line: bool,
   pad: Option<(f32, f32)>,
   tooltip: Option<SharedString>,
   on_click: Option<Handler>,
@@ -235,6 +236,7 @@ impl Button {
       disabled: false,
       busy: false,
       done: false,
+      in_line: false,
       pad: None,
       tooltip: None,
       on_click: None,
@@ -287,6 +289,12 @@ impl Button {
     self
   }
 
+  /// A link in a line of text, as high as that line, so that both texts have the same baseline.
+  pub fn in_line(mut self) -> Self {
+    self.in_line = true;
+    self.pad(6., 0.)
+  }
+
   pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
     self.tooltip = Some(text.into());
     self
@@ -336,9 +344,16 @@ impl RenderOnce for Button {
     let focus = focus_handle(&self.id, window, cx);
     let ring = !inactive && keyboard_focused(&focus, window);
     let border = if look.border.is_some() { 1.0 } else { 0.0 };
-    // The compact design gives a field more than its share of the height, for its text. The button beside
-    // it takes the height of their row.
-    let stretches = COMPACT && matches!(self.kind, Kind::Soft | Kind::Icon | Kind::Detect);
+    // A field has more than its share of the height, for its text. The button beside it takes the height of
+    // their row, and on Linux the line of the field too: its own put the text a pixel higher.
+    let stretches = matches!(self.kind, Kind::Soft | Kind::Icon | Kind::Detect);
+    let line: DefiniteLength = if self.in_line {
+      relative(LINE_HEIGHT_TEXT)
+    } else if stretches && DESIGN == Design::Linux {
+      field::line_height().into()
+    } else {
+      control_line_height(look.size).into()
+    };
     let selector = format!("button-{}", self.id);
     let text = look.text;
 
@@ -368,7 +383,7 @@ impl RenderOnce for Button {
       .py(px(look.pad_y))
       .rounded(px(look.radius))
       .text_size(text_px(look.size))
-      .line_height(control_line_height(look.size))
+      .line_height(line)
       .font_weight(look.weight)
       .text_color(text)
       .when(look.full, |this| this.w_full())

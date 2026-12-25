@@ -8,7 +8,7 @@ use gpui_kit::{
   Window, canvas, deferred, div,
 };
 
-use crate::theme::tokens::{MENU_BG, WHITE_A05, hexa};
+use crate::theme::tokens::{DESIGN, Design, MENU_BG, WHITE_A05, hexa};
 use crate::theme::{px, shadow};
 
 gpui_kit::actions!(gp_menu, [Up, Down, First, Last, Confirm, Dismiss, Open]);
@@ -28,7 +28,11 @@ const SEARCH_CONTEXT: &str = "GpMenu > Input";
 pub const OFFSET: f32 = 6.0;
 /// Distance kept from the window edge when a menu flips or clamps.
 pub const WINDOW_MARGIN: f32 = 8.0;
-pub const MAX_HEIGHT: f32 = 260.0;
+/// On Linux the five ways to sign in fit without scrolling, as in the full design.
+pub const MAX_HEIGHT: f32 = match DESIGN {
+  Design::Linux => 276.0,
+  Design::Windows => 260.0,
+};
 /// Below this a menu rather covers its trigger than shrinks further.
 const MIN_HEIGHT: f32 = 130.0;
 pub const RADIUS: f32 = 12.0;

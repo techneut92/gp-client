@@ -616,10 +616,10 @@ mod tests {
   fn contrast_matches_the_design_table() {
     let close = |a: Rgba, b: Rgba, want: f32| (contrast(a, b) - want).abs() < 0.01;
     assert!(close(TEXT, BG, 16.80));
-    let [(muted, _), (faint, _), (hint, _), ..] = TEXT_GREYS;
-    assert!(close(muted, GRADIENT_TOP, 4.29));
-    assert!(close(faint, RAISE, 3.67));
-    assert!(close(hint, FIELD, 3.21));
+    // The greys of 1.6.1, which the table has.
+    assert!(close(hex(0x7e8599), GRADIENT_TOP, 4.29));
+    assert!(close(hex(0x717892), RAISE, 3.67));
+    assert!(close(hex(0x5d6378), FIELD, 3.21));
     assert!(close(PLACEHOLDER_UA, PANEL, 7.53));
     assert!((contrast(WHITE, hex(0)) - 21.0).abs() < 1e-3);
   }
@@ -645,25 +645,24 @@ mod tests {
   }
 
   #[test]
-  fn the_compact_greys_have_the_contrast_that_was_chosen_for_them() {
-    let ratios = TEXT_GREYS.map(|(_, compact)| (contrast(compact, GRADIENT_TOP) * 100.0).round() / 100.0);
+  fn the_greys_have_the_contrast_that_was_chosen_for_them() {
+    let ratios = TEXT_GREYS.map(|grey| (contrast(grey, GRADIENT_TOP) * 100.0).round() / 100.0);
     assert_eq!(ratios, [6.81, 5.85, 5.10, 7.98, 7.21, 6.20]);
   }
 
-  /// 1.6.1 draws the small `#737a90` help text below 4.5:1 on every surface it uses; the compact design
-  /// does not.
+  /// 1.6.1 draws its small help text, `#737a90`, below 4.5:1 on every surface that it uses.
   #[test]
-  fn the_help_text_pairs_are_below_the_limit_in_the_full_design_only() {
-    let [.., (full, compact)] = TEXT_GREYS;
+  fn the_help_text_pairs_are_no_longer_below_the_limit() {
+    let before = hex(0x737a90);
     let help: Vec<&Usage> = ALL.iter().filter(|u| u.text == TEXT_HELP).collect();
     assert_eq!(help.len(), 6);
     for usage in help {
       let minimum = minimum(usage.size);
-      assert!(contrast(full, usage.surface) < minimum, "{}", usage.name);
-      assert!(contrast(compact, usage.surface) >= minimum, "{}", usage.name);
+      assert!(contrast(before, usage.surface) < minimum, "{}", usage.name);
+      assert!(contrast(usage.text, usage.surface) >= minimum, "{}", usage.name);
     }
     for (usage, want) in [(MENU_SUB, 4.03), (BODY_HELP, 3.70), (FIELD_HELP, 4.48)] {
-      assert!((contrast(full, usage.surface) - want).abs() < 0.01, "{}", usage.name);
+      assert!((contrast(before, usage.surface) - want).abs() < 0.01, "{}", usage.name);
     }
   }
 

@@ -11,7 +11,7 @@
 //! ```toml
 //! [[case]]
 //! name = "idle"               # unique per window: target/capture/<window>/<name>.png
-//! window = "main"             # main (345x618), editor (534x600), settings (498x600) or gallery
+//! window = "main"             # main, editor, settings or gallery
 //! page = "rest"               # gallery only: a `widgets::gallery::GalleryPage` by name; default "rest"
 //! conn = "idle"               # a ConnSnapshot of `fixtures::conn`; default "idle"
 //! app = "unlocked"            # an AppSnapshot of `fixtures::app`; default "unlocked"
@@ -34,7 +34,8 @@
 //! ```
 //!
 //! The golden of a case is `tests/golden/v2/<file>/<name>.png`, a copy of its capture at scale 1.
-//! `--scale 2` draws the captures larger, to look at them or for the screenshots in `docs/`.
+//! `--scale 2` draws the captures larger, to look at them or for the screenshots in `docs/`. The goldens
+//! are of the design of Linux. With the feature `windows-design` the program draws that of Windows.
 //!
 //! Rectangles are logical pixels from the window's top left, as drawn. A fixture that does not exist yet
 //! is added to `common/fixtures.rs`, next to the others.

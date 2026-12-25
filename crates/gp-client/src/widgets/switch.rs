@@ -32,8 +32,6 @@ pub struct Switch {
   id: ElementId,
   on: bool,
   disabled: bool,
-  /// Whether a disabled switch fades itself; a row that fades as a whole turns this off.
-  dim: bool,
   label: SharedString,
   on_toggle: Option<OnToggle>,
 }
@@ -45,7 +43,6 @@ impl Switch {
       id: id.into(),
       on,
       disabled: false,
-      dim: true,
       label: label.into(),
       on_toggle: None,
     }
@@ -94,8 +91,7 @@ impl RenderOnce for Switch {
           this.bg(SWITCH_OFF)
         }
       })
-      .when(self.disabled && self.dim, |this| this.opacity(0.5))
-      .when(self.disabled, |this| this.cursor_not_allowed())
+      .when(self.disabled, |this| this.opacity(0.5).cursor_not_allowed())
       .when(!self.disabled, |this| this.cursor_pointer())
       .when_some(self.on_toggle, |this, on_toggle| {
         this.on_click(move |_, window, cx| on_toggle(!on, window, cx))
@@ -239,7 +235,8 @@ impl OptinRow {
     self
   }
 
-  /// No keyring: the row or its switch fades, and the switch and info button stop.
+  /// No keyring: the switch fades and stops, and there is no info button. The line that says why stays
+  /// readable.
   pub fn disabled(mut self, disabled: bool) -> Self {
     self.disabled = disabled;
     self
@@ -302,7 +299,6 @@ impl RenderOnce for OptinRow {
       .bg(if on { ACCENT_A06 } else { FIELD })
       .border_1()
       .border_color(if on { hexa(0x54a8ff, 0.5) } else { LINE })
-      .when(self.disabled && !COMPACT, |this| this.opacity(0.5))
       .child(
         div()
           .flex_1()
@@ -323,22 +319,11 @@ impl RenderOnce for OptinRow {
           )
           .child(help),
       )
-      .child(in_optin_row(self.switch, self.disabled))
-  }
-}
-
-/// The switch of an [`OptinRow`], which stops with it. A disabled row of the full design fades as a whole,
-/// so its switch is not dimmed a second time (1.6.1's `.vault-optin.disabled` changes only the cursor). In
-/// the compact design only the switch fades: the line that says why has to stay readable.
-fn in_optin_row(switch: Switch, row_disabled: bool) -> Switch {
-  if row_disabled {
-    Switch {
-      disabled: true,
-      dim: COMPACT,
-      ..switch
-    }
-  } else {
-    switch
+      .child(if self.disabled {
+        self.switch.disabled(true)
+      } else {
+        self.switch
+      })
   }
 }
 

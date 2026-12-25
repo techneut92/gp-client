@@ -1,4 +1,4 @@
-# The settings window (A4), 498x600. The `settings` app fixture has the fixture vault of eight
+# The settings window (A4), 574x679. The `settings` app fixture has the fixture vault of eight
 # identities on vpn.example.com, a bundle Flatpak on GNOME Platform 50, the backend 1.7.0 running and
 # both lookups up to date. The `settings-*` ui fixtures pick the tab; the `settings-update-*` ones
 # stage "Update all" of backend 1.7.1 and GP Client 99.0.0 on About. The `settings-general-language*`

@@ -12,7 +12,7 @@ pub fn css_shadow(x: f32, y: f32, blur: f32, spread: f32, color: Rgba) -> BoxSha
     .spread_radius(px(spread))
 }
 
-/// A 1 px line drawn as a shadow, which is no thinner in the compact design.
+/// A 1 px line drawn as a shadow, which is not scaled.
 fn line(y: f32, spread: f32, color: Rgba) -> BoxShadow {
   BoxShadow::new(exact(0.), exact(y), color.into()).spread_radius(exact(spread))
 }
