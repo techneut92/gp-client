@@ -168,6 +168,7 @@ fn row(index: usize, identity: &IdentitySummary, window: &mut Window, cx: &mut A
         // The name of the method gives way to the name and the portal, which tell two identities apart.
         .flex_shrink(1000.)
         .min_w(px(80.))
+        .when(DESIGN == Design::Linux, |this| this.text_center())
         .truncate()
         .mx(px(10.))
         .px(px(10.))
