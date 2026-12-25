@@ -45,10 +45,11 @@
 //! A stage step is `click:<mark>` (a left click on the centre of the element marked so with
 //! `widgets::Mark`, such as `button-unlock` or `link-forgot`), `open:<dropdown id>` (a click on that
 //! dropdown's trigger), `scroll:<mark>` (the wheel over the element marked so, down to its end),
-//! `type:<text>` (typed into the focused field) or `key:<keys>` (keystrokes as GPUI parses them, such as
-//! `enter` or `shift-tab`, separated by spaces). The window is drawn before every
-//! step, and the pointer leaves the window after the last. No core serves the capture, so a step that
-//! calls core fails; a state that needs core's answer is a `ui` fixture.
+//! `type:<text>` (typed into the focused field), `key:<keys>` (keystrokes as GPUI parses them, such as
+//! `enter` or `shift-tab`, separated by spaces) or `wait:<ms>` (simulated time: a menu closes when its
+//! trigger moves, so a card has to be in its place first). The window is drawn before every step, and the
+//! pointer leaves the window after the last. No core serves the capture, so a step that calls core fails; a
+//! state that needs core's answer is a `ui` fixture.
 //!
 //! The `en` cases show the language picker on "System default", so the system language must be English:
 //! `tests/golden.rs` runs the binary with `LANGUAGE=en`. The gallery window is the widget gallery at
@@ -238,6 +239,7 @@ enum Step<'a> {
   Scroll(String),
   Type(&'a str),
   Keys(Vec<gpui_kit::Keystroke>),
+  Wait(Duration),
 }
 
 impl<'a> Step<'a> {
@@ -261,7 +263,12 @@ impl<'a> Step<'a> {
           })
           .collect::<Result<_>>()?,
       ),
-      _ => bail!("the stage step {step:?} is not click, open, scroll, type or key"),
+      "wait" => Step::Wait(Duration::from_millis(
+        arg
+          .parse()
+          .with_context(|| format!("{step:?} is not in milliseconds"))?,
+      )),
+      _ => bail!("the stage step {step:?} is not click, open, scroll, type, key or wait"),
     })
   }
 }
@@ -1142,6 +1149,10 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
   for step in &case.stage {
     let parsed = Step::parse(step)?;
     cx.run_until_parked();
+    if let Step::Wait(time) = parsed {
+      cx.advance_clock(time);
+      continue;
+    }
     cx.update_window(window, |_, window, cx| -> Result<()> {
       widgets::marks::MARKS.with_borrow_mut(HashMap::clear);
       window.draw(cx).clear(cx);
@@ -1176,6 +1187,7 @@ fn stage(cx: &mut HeadlessAppContext, case: &Case, window: AnyWindowHandle) -> R
             window.dispatch_keystroke(keystroke, cx);
           }
         }
+        Step::Wait(_) => {}
       }
       Ok(())
     })??;

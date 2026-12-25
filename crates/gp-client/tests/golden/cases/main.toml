@@ -188,6 +188,14 @@ app = "vault"
 phase_ms = 300
 
 [[case]]
+name = "pin-certs-menu"
+window = "main"
+conn = "pin-certs"
+app = "vault"
+stage = ["wait:300", "open:pin-cert"]
+phase_ms = 300
+
+[[case]]
 name = "mfa"
 window = "main"
 conn = "mfa"
