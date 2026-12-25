@@ -110,5 +110,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
       # Without the feature capture, so without the golden test: its pictures are those of Linux.
+      # Each sign-in test makes a new WebView2 profile. On C:, where TEMP is, the disk now and then took over 10 seconds
+      # for its files, and none did on the drive of the workspace.
       - name: cargo test
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: cargo test --workspace --locked --no-fail-fast
