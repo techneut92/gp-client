@@ -78,6 +78,15 @@ open rust-windowing/winit#4847 lets the app's own size request apply to a
 window that is not resizable while it is tiled but not maximized or
 fullscreen; it still takes the size of every configure.
 
+A window also asks for its decorations before its first commit. In 0.3.16 the
+request comes from GPUI right after that commit, so the first configure goes by
+the default of the compositor. In cosmic-comp 1.12 that is a title bar of its
+own: it adds the 36 pixels of it to the height of the window, keeps that size
+when the window turns out to have none, and a drag then takes the window for one
+that changes its size and puts it in a wrong place (`src/shell/mod.rs`,
+`move_request`). The request says what the window starts with, client-side
+decorations; the one of GPUI still follows.
+
 The files:
 
 - `src/linux/size_limits.rs`, new: `size_limits`, which decides the limits;
@@ -96,7 +105,8 @@ The files:
   configure from one `configured_size` call, which replaces
   `compute_outer_size`; `update_size_limits` sends the limits of the own
   size and runs after each `set_geometry` of a toplevel;
-  `window_geometry_of` is the geometry both `set_geometry` calls send.
+  `window_geometry_of` is the geometry both `set_geometry` calls send; and
+  `WaylandWindow::new` asks for the decorations before the first commit.
 - `src/linux/x11/window.rs`: `set_size_hints` writes `WM_NORMAL_HINTS`, at
   creation and in `PlatformWindow::resize`.
 
@@ -111,7 +121,7 @@ pass an empty config:
 The same change, written against `crates/gpui_platform_linux` of
 zed-industries/gpui, is to be offered upstream. Once a `gpui-pre` release
 that GP Client can use holds a window that is not resizable at its size on
-Linux:
+Linux, and asks for its decorations before its first commit:
 
 1. Move `gpui-pre`, `gpui-pre-platform` and, if needed, `gpui-kit` to that
    release in the root `Cargo.toml`.
@@ -124,7 +134,8 @@ Linux:
    its size when a configure that is not maximized or fullscreen proposes
    another one, also with all four tiled states (weston's `lua-shell.so` can
    send one with `surface:set_state_normal(width, height)`; a Wayland proxy
-   can add the tiled states, as cosmic-comp does), and that
+   can add the tiled states, as cosmic-comp does), that `set_mode` of the
+   decoration comes before the first `wl_surface.commit`, and that
    `WM_NORMAL_HINTS` has the same minimum and maximum under Xvfb.
 
 Moving `gpui-pre` to another version while this copy is here needs the

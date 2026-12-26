@@ -176,6 +176,10 @@ versions **independently** of the backend (which the GUI updates from
   main window quits GP Client there, and a start in the background opens the window.
   Before, GP Client went on without a window and without an icon
   ([#59](https://github.com/techneut92/gp-client/issues/59)).
+- **The window stays under the pointer on COSMIC.** It jumped to the left when you
+  started to drag it by its header, because COSMIC counted a title bar of its own
+  that the window does not have
+  ([#61](https://github.com/techneut92/gp-client/issues/61)).
 
 ## [2.1.0] - 2026-12-24
 
