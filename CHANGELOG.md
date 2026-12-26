@@ -19,10 +19,14 @@ brings the app and backend 1.9.0, and the
 On Linux backend 1.7.0 is still the oldest one that works, and a proxy and the Rekey
 menu need 1.8.0 or newer.
 [Backend 1.9.0](https://github.com/techneut92/GlobalProtect-Service/releases/tag/v1.9.0)
-is worth the update there: programs with an open connection no longer wait when the VPN
-goes on or off, and a disconnect from a gateway far away gives the network back at once.
-It has only its own tunnel engine. When that cannot serve your gateway, stay on 1.8.0,
-which still has openconnect.
+is worth the update there. Programs with an open connection no longer wait when the VPN
+goes on or off, though some in a container still can. A disconnect from a gateway far
+away gives the network back at once, which has run in tests only.
+
+Backend 1.9.0 has only its own tunnel engine. When that cannot serve your gateway, stay
+on 1.8.0 and put the line `engine = openconnect` in `/etc/gpservice/tunnel.conf`. Make
+that file when it is not there. GP Client itself no longer asks for openconnect, also not
+for an identity that had chosen it (see Removed).
 
 ### Added
 - **GP Client on Windows 11.** One installer brings the app and the backend, which runs
