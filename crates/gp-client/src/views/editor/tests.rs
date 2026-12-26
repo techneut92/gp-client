@@ -1136,6 +1136,42 @@ fn another_identity_while_dirty_takes_a_second_open(cx: &mut TestAppContext) {
   );
 }
 
+/// The window stays while it goes from one identity to another, as on X11 and Windows. A field that is empty in both is
+/// the one that nothing sets.
+#[gpui_kit::test]
+fn undo_brings_nothing_of_one_identity_into_another(cx: &mut TestAppContext) {
+  let mut h = open(None, Some("editor-auth-password"), cx);
+  for next in [None, Some("Work")] {
+    h.type_into(Text::Password, "S3cret");
+    h.keys("ctrl-a backspace");
+    assert_eq!(h.draft().password.expose(), "");
+    h.keys("ctrl-z");
+    assert!(
+      h.draft().password.expose().ends_with("S3cret"),
+      "in the same form it does"
+    );
+    h.keys("ctrl-a backspace");
+
+    let view = h.view().entity_id();
+    for _ in 0..2 {
+      // From another window, as in the app: this one is not in use then.
+      h.vcx.cx.update(|cx| windows::open_editor(next.map(str::to_owned), cx));
+      draw(&mut h.vcx);
+    }
+    assert_eq!(h.editor(|e| e.identity.clone()).as_deref(), next);
+    assert_eq!(h.view().entity_id(), view, "the window stays");
+    h.update(|e| {
+      let draft = e.draft.get_or_insert_with(|| form::blank(None));
+      draft.set_auth_method(AuthMethod::Password);
+      e.session.tab = Tab::Auth;
+    });
+    h.type_into(Text::Password, "");
+    h.keys("ctrl-z");
+    assert_eq!(h.draft().password.expose(), "", "{next:?}");
+    assert_eq!(h.shown(Text::Password), "", "{next:?}");
+  }
+}
+
 #[gpui_kit::test]
 fn a_single_sign_on_can_be_forgotten_also_for_a_gateway(cx: &mut TestAppContext) {
   let mut h = open(None, Some("editor-auth-saml"), cx);

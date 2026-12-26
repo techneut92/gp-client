@@ -437,6 +437,8 @@ const SCROLL_FRAME: Duration = Duration::from_millis(16);
 
 pub(crate) struct Editor {
   store: Entity<Store>,
+  /// The opening that the inputs were last set for.
+  opening: u64,
   texts: HashMap<Text, Entity<FieldState>>,
   /// What each unmasked input last held: the input also reports a change after Enter that edits
   /// nothing. Masked inputs are compared with the draft in place, so no secret is copied here.
@@ -497,6 +499,7 @@ impl Editor {
       picks.insert(pick, dropdown);
     }
     let mut editor = Self {
+      opening: store.read(cx).ui.editor.session.id,
       store,
       texts,
       seen: HashMap::new(),
@@ -523,12 +526,15 @@ impl Editor {
   }
 
   /// Puts what the store holds into the inputs and dropdowns: after a load, Clear, a detection, a
-  /// chosen file, a locale switch or another opening.
+  /// chosen file, a locale switch or another opening. Another opening sets every input, since an input that is
+  /// set forgets what Undo would bring back.
   fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     if !self.store.read(cx).ui.editor.session.loaded() {
       actions::load(&self.store, cx);
     }
-    self.fill(false, window, cx);
+    let opening = self.store.read(cx).ui.editor.session.id;
+    let another = std::mem::replace(&mut self.opening, opening) != opening;
+    self.fill(another, window, cx);
     cx.notify();
   }
 
