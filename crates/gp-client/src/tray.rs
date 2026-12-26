@@ -1,14 +1,14 @@
 //! The tray (design 1.13): a StatusNotifierItem served by ksni on a thread of its own. The store hands
 //! it a [`Model`] whenever what the tray shows changes; the menu calls core and sends [`UiCmd`]s to the
-//! app (1.4). Whether a StatusNotifierWatcher holds the item decides what closing the main window does
-//! (R27).
+//! app (1.4). Whether a StatusNotifierWatcher holds the item, and a host shows it, decides what closing the
+//! main window does (R27).
 
 #[path = "tray/model.rs"]
 mod model;
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedSender;
@@ -108,20 +108,32 @@ fn label(text: &str) -> String {
   text.replace('_', "__")
 }
 
-/// Whether a watcher holds the item, told to core in the order it changes (R27).
+/// What the tray thread waits for.
+enum Event {
+  Model(Model),
+  /// ksni stopped serving the item, after an error of the bus or the watcher.
+  GivenUp,
+}
+
+/// Whether a tray shows the item, told to core in the order it changes (R27).
 struct Presence {
   online: Mutex<bool>,
   core: Arc<dyn TrayCore>,
 }
 
 impl Presence {
+  /// Before a registration, in which ksni says only that there is no watcher or host.
+  fn assume_online(&self) {
+    *self.online.lock().unwrap_or_else(PoisonError::into_inner) = true;
+  }
+
   fn set(&self, online: bool) {
     let mut current = self.online.lock().unwrap_or_else(PoisonError::into_inner);
     *current = online;
     self.core.set_tray_online(online);
   }
 
-  /// After the first registration, which went to [`Tray::tray_unavailable`] if no watcher was there.
+  /// After a registration, which went to [`Tray::tray_unavailable`] if no watcher or no host was there.
   fn report(&self) {
     let current = self.online.lock().unwrap_or_else(PoisonError::into_inner);
     self.core.set_tray_online(*current);
@@ -135,6 +147,7 @@ struct Item {
   core: Arc<dyn TrayCore>,
   ui: UnboundedSender<UiCmd>,
   presence: Arc<Presence>,
+  events: Sender<Event>,
 }
 
 impl Item {
@@ -247,14 +260,21 @@ impl Tray for Item {
     self.presence.set(true);
   }
 
-  /// Keeps the item, which registers again when a watcher comes back.
+  /// Keeps the item while there is no watcher or host, as ksni notices when one comes. After an error it
+  /// would wait for the next one, so a new item takes the place of this one.
   fn tray_unavailable(&self, reason: Error) -> bool {
-    match reason {
-      Error::NoWatcher | Error::NoHost => tracing::info!("no tray host: {reason}"),
-      e => tracing::warn!("no tray host: {e}"),
-    }
     self.presence.set(false);
-    true
+    match reason {
+      Error::NoWatcher | Error::NoHost => {
+        tracing::info!("no tray host: {reason}");
+        true
+      }
+      e => {
+        tracing::warn!("no tray host: {e}");
+        let _ = self.events.send(Event::GivenUp);
+        false
+      }
+    }
   }
 }
 
@@ -266,32 +286,36 @@ pub(crate) fn start(core: CoreHandle, cx: &mut App) {
     let store = store.read(cx);
     Model::new(&store.conn, &store.app)
   };
-  let (models, received) = channel();
-  let mut last = first.clone();
+  let events = match spawn(Arc::new(core), app::commands(cx), paths::is_flatpak(), first.clone()) {
+    Ok(events) => events,
+    Err(e) => {
+      tracing::error!("the tray thread did not start: {e}");
+      return;
+    }
+  };
+  let mut last = first;
   cx.observe(&store, move |store, cx| {
     let store = store.read(cx);
     let model = Model::new(&store.conn, &store.app);
     if model != last {
       last = model.clone();
-      let _ = models.send(model);
+      let _ = events.send(Event::Model(model));
     }
   })
   .detach();
-  if let Err(e) = spawn(Arc::new(core), app::commands(cx), paths::is_flatpak(), first, received) {
-    tracing::error!("the tray thread did not start: {e}");
-  }
 }
 
-/// Serves the item on a thread of its own until `models` closes.
+/// Serves the item on a thread of its own, which takes each new model from the sender and lives as long as
+/// the process.
 fn spawn(
   core: Arc<dyn TrayCore>,
   ui: UnboundedSender<UiCmd>,
   flatpak: bool,
   first: Model,
-  models: Receiver<Model>,
-) -> std::io::Result<JoinHandle<()>> {
+) -> std::io::Result<Sender<Event>> {
+  let (events, received) = channel();
   let presence = Arc::new(Presence {
-    online: Mutex::new(true),
+    online: Mutex::default(),
     core: core.clone(),
   });
   let item = Item {
@@ -300,59 +324,68 @@ fn spawn(
     core,
     ui,
     presence,
+    events: events.clone(),
   };
   thread::Builder::new()
     .name("gp-tray".into())
-    .spawn(move || serve(item, flatpak, models))
+    .spawn(move || serve(item, flatpak, received))?;
+  Ok(events)
+}
+
+/// Shows the item, and registers a new one with the newest model each time ksni gives it up. `item` holds a
+/// sender of `events`, so these never end.
+fn serve(mut item: Item, flatpak: bool, events: Receiver<Event>) {
+  loop {
+    let tray = register(&mut item, flatpak, &events);
+    show(&tray, &mut item, &events);
+  }
 }
 
 /// Registers the item, also when no watcher is there yet. ksni gives up when the bus or the watcher answers
-/// with an error, so then this tries again, with the newest model. `None` once `models` is closed.
-fn register(item: &mut Item, flatpak: bool, models: &Receiver<Model>) -> Option<Handle<Item>> {
+/// with an error, so then this tries again, with the newest model.
+fn register(item: &mut Item, flatpak: bool, events: &Receiver<Event>) -> Handle<Item> {
   let mut pause = RETRY;
   loop {
+    item.presence.assume_online();
     match item
       .clone()
       .disable_dbus_name(flatpak)
       .assume_sni_available(true)
       .spawn()
     {
-      Ok(tray) => return Some(tray),
+      Ok(tray) => {
+        item.presence.report();
+        return tray;
+      }
       Err(e) if pause == RETRY => {
         tracing::warn!("no tray ({e}), trying again; GNOME shows one with the AppIndicator extension");
       }
       Err(e) => tracing::debug!("still no tray ({e})"),
     }
     let next = Instant::now() + pause;
-    loop {
-      match models.recv_timeout(next.saturating_duration_since(Instant::now())) {
-        Ok(model) => item.model = model,
-        Err(RecvTimeoutError::Timeout) => break,
-        Err(RecvTimeoutError::Disconnected) => return None,
+    while let Ok(event) = events.recv_timeout(next.saturating_duration_since(Instant::now())) {
+      if let Event::Model(model) = event {
+        item.model = model;
       }
     }
     pause = (pause * 2).min(RETRY_MAX);
   }
 }
 
-/// Registers the item, then applies each model and runs the busy animation: one frame per [`FRAME`] while
-/// busy, then [`FLIPS`] repaints [`FLIP`] apart.
-fn serve(mut item: Item, flatpak: bool, models: Receiver<Model>) {
-  let Some(tray) = register(&mut item, flatpak, &models) else {
-    return;
-  };
-  item.presence.report();
+/// Applies each model to `tray` and runs the busy animation: one frame per [`FRAME`] while busy, then
+/// [`FLIPS`] repaints [`FLIP`] apart. Returns when ksni gave the item up.
+fn show(tray: &Handle<Item>, item: &mut Item, events: &Receiver<Event>) {
   let mut busy = item.model.busy();
   let mut flips = 0;
   let mut next = Instant::now() + FRAME;
   loop {
-    let received = if busy || flips > 0 {
-      models.recv_timeout(next.saturating_duration_since(Instant::now()))
+    let event = if busy || flips > 0 {
+      events.recv_timeout(next.saturating_duration_since(Instant::now())).ok()
     } else {
-      models.recv().map_err(|_| RecvTimeoutError::Disconnected)
+      events.recv().ok()
     };
-    let updated = match received {
-      Ok(model) => {
+    match event {
+      Some(Event::Model(model)) => {
         let was_busy = std::mem::replace(&mut busy, model.busy());
         if busy && !was_busy {
           next = Instant::now() + FRAME;
@@ -360,21 +393,19 @@ fn serve(mut item: Item, flatpak: bool, models: Receiver<Model>) {
           flips = FLIPS;
           next = Instant::now() + FLIP;
         }
-        tray.update(|item| item.model = model)
+        item.model = model.clone();
+        tray.update(|item| item.model = model);
       }
-      Err(RecvTimeoutError::Timeout) => {
+      Some(Event::GivenUp) => return,
+      None => {
         if busy {
           next = Instant::now() + FRAME;
         } else {
           flips -= 1;
           next = Instant::now() + FLIP;
         }
-        tray.update(|item| item.frame = item.frame.wrapping_add(1))
+        tray.update(|item| item.frame = item.frame.wrapping_add(1));
       }
-      Err(RecvTimeoutError::Disconnected) => break,
-    };
-    if updated.is_none() {
-      break;
     }
   }
 }
@@ -450,8 +481,7 @@ mod tests {
   /// a child process whose session bus is a `dbus-daemon` of its own, so nothing reaches the desktop.
   mod bus {
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::mpsc::Sender;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     use futures::StreamExt as _;
     use futures::channel::mpsc::{UnboundedReceiver, unbounded};
@@ -464,12 +494,14 @@ mod tests {
     use crate::test_bus::{WAIT, connect, isolated, until};
 
     const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 
     struct WatcherService {
       registered: Sender<String>,
       /// How many times it was asked whether a host shows its items, and how many times it cannot say.
       asked: AtomicU32,
       failures: u32,
+      host: Arc<AtomicBool>,
     }
 
     #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
@@ -490,7 +522,7 @@ mod tests {
         if self.asked.fetch_add(1, Ordering::Relaxed) < self.failures {
           return Err(zbus::fdo::Error::Failed("starting".into()));
         }
-        Ok(true)
+        Ok(self.host.load(Ordering::Relaxed))
       }
 
       #[zbus(property)]
@@ -503,26 +535,50 @@ mod tests {
     pub(super) struct Watcher {
       connection: Option<Connection>,
       registered: Receiver<String>,
+      host: Arc<AtomicBool>,
     }
 
     impl Watcher {
       pub(super) fn start() -> Self {
-        Self::failing(0)
+        Self::with(true, 0)
       }
 
       /// One that answers with an error the first `failures` times it is asked for a host.
       fn failing(failures: u32) -> Self {
+        Self::with(true, failures)
+      }
+
+      fn without_host() -> Self {
+        Self::with(false, 0)
+      }
+
+      fn with(host: bool, failures: u32) -> Self {
         let (sender, registered) = channel();
+        let host = Arc::new(AtomicBool::new(host));
         let service = WatcherService {
           registered: sender,
           asked: AtomicU32::new(0),
           failures,
+          host: host.clone(),
         };
-        let connection = connect(|builder| builder.serve_at("/StatusNotifierWatcher", service).name(WATCHER));
+        let connection = connect(|builder| builder.serve_at(WATCHER_PATH, service).name(WATCHER));
         Self {
           connection: Some(connection),
           registered,
+          host,
         }
+      }
+
+      /// A host comes or goes, and the watcher tells the items.
+      fn set_host(&self, host: bool) {
+        self.host.store(host, Ordering::Relaxed);
+        let signal = if host {
+          "StatusNotifierHostRegistered"
+        } else {
+          "StatusNotifierHostUnregistered"
+        };
+        let connection = self.connection.as_ref().expect("the watcher runs");
+        zbus::block_on(connection.emit_signal(None::<&str>, WATCHER_PATH, WATCHER, signal, &())).expect("the signal");
       }
 
       /// The bus name of the next item that registers.
@@ -775,17 +831,22 @@ mod tests {
       }
     }
 
-    /// A tray served as [`start`] serves it: `models` stands in for the store, `ui` for the app.
+    /// A tray served as [`start`] serves it: `show` stands in for the store, `ui` for the app.
     pub(super) struct Served {
-      pub(super) models: Sender<Model>,
+      events: Sender<Event>,
       pub(super) ui: UnboundedReceiver<UiCmd>,
     }
 
+    impl Served {
+      fn show(&self, model: Model) {
+        self.events.send(Event::Model(model)).expect("the tray runs");
+      }
+    }
+
     pub(super) fn serve_tray(core: Arc<dyn TrayCore>, flatpak: bool, first: Model) -> Served {
-      let (models, received) = channel();
       let (sender, ui) = unbounded();
-      spawn(core, sender, flatpak, first, received).expect("the tray thread starts");
-      Served { models, ui }
+      let events = spawn(core, sender, flatpak, first).expect("the tray thread starts");
+      Served { events, ui }
     }
 
     fn count(signals: &Receiver<Instant>) -> usize {
@@ -859,7 +920,7 @@ mod tests {
       assert!(core.take().is_empty() && tray.ui.try_recv().is_err());
 
       let connected = english(&phase(Phase::Connected), &vault);
-      tray.models.send(connected.clone()).expect("the tray runs");
+      tray.show(connected.clone());
       until("the connected tooltip", || host.tool_tip().3 == "Connected");
       assert_eq!(host.icon(), pixmaps(pixmap(&connected, 0, true)));
       assert_eq!(
@@ -881,7 +942,7 @@ mod tests {
       let mut locked = AppSnapshot::default();
       locked.vault.exists = true;
       let failed = ended(DisconnectReason::Failed { failure: failure() });
-      tray.models.send(english(&failed, &locked)).expect("the tray runs");
+      tray.show(english(&failed, &locked));
       until("the error tooltip", || host.tool_tip().3 == "Error");
       assert_eq!(
         host.menu_lines()[2..5],
@@ -895,7 +956,7 @@ mod tests {
       let mut ring = unlocked(&[]);
       ring.config.tray_icon = "ring".into();
       let dutch = with_locale(Locale::Nl, || Model::new(&ConnSnapshot::default(), &ring));
-      tray.models.send(dutch.clone()).expect("the tray runs");
+      tray.show(dutch.clone());
       until("the Dutch tooltip", || host.tool_tip().3 == "Niet verbonden");
       assert_eq!(host.icon(), pixmaps(pixmap(&dutch, 0, true)));
       assert_ne!(host.icon(), pixmaps(pixmap(&idle, 0, true)));
@@ -927,7 +988,7 @@ mod tests {
       assert_eq!(Host::new(item).property::<String>("Id"), "gp-client");
     }
 
-    /// R27: a tray started before its host comes up, and a host that goes and comes back.
+    /// R27: a tray started before its watcher comes up, and a watcher that goes and comes back.
     #[test]
     fn core_hears_whether_a_watcher_holds_the_item() {
       if !isolated(module_path!(), "core_hears_whether_a_watcher_holds_the_item") {
@@ -958,7 +1019,18 @@ mod tests {
       assert_eq!(Host::new(item).property::<String>("Id"), "gp-client");
     }
 
-    /// A watcher that is still starting takes the item and then answers with an error.
+    /// The watcher answers with an error to its first two items. The third has the newest model and stays.
+    fn takes_a_new_item(tray: &Served, core: &Recorder, watcher: &Watcher) {
+      let given_up = [watcher.registered(), watcher.registered()];
+      tray.show(english(&phase(Phase::Connected), &unlocked(&["Work"])));
+      let host = Host::new(watcher.registered());
+      until("the tray reported online", || core.online() == Some(true));
+      assert_eq!(host.tool_tip().3, "Connected");
+      for name in given_up {
+        until("the item that was given up is gone", || !host.on_bus(&name));
+      }
+    }
+
     #[test]
     fn a_watcher_that_fails_gets_the_item_again_with_the_newest_model() {
       if !isolated(
@@ -969,21 +1041,48 @@ mod tests {
       }
       let watcher = Watcher::failing(2);
       let core = Arc::new(Recorder::default());
-      let vault = unlocked(&["Work"]);
-      let tray = serve_tray(core.clone(), false, english(&ConnSnapshot::default(), &vault));
-      let given_up = [watcher.registered(), watcher.registered()];
-      assert!(core.take().is_empty());
-      tray
-        .models
-        .send(english(&phase(Phase::Connected), &vault))
-        .expect("the tray runs");
-      let host = Host::new(watcher.registered());
-      until("the tray reported online", || core.online() == Some(true));
+      let tray = serve_tray(core.clone(), false, english(&ConnSnapshot::default(), &unlocked(&[])));
+      takes_a_new_item(&tray, &core, &watcher);
       assert_eq!(core.take(), [Call::Online(true)]);
-      assert_eq!(host.tool_tip().3, "Connected");
-      for name in given_up {
-        until("the item that was given up is gone", || !host.on_bus(&name));
+    }
+
+    /// A panel that starts after the app, and one that starts again: ksni gives up the item that waited for it.
+    #[test]
+    fn a_watcher_that_comes_later_and_fails_gets_the_item_again() {
+      if !isolated(
+        module_path!(),
+        "a_watcher_that_comes_later_and_fails_gets_the_item_again",
+      ) {
+        return;
       }
+      let core = Arc::new(Recorder::default());
+      let tray = serve_tray(core.clone(), false, english(&ConnSnapshot::default(), &unlocked(&[])));
+      until("the tray reported offline", || core.online() == Some(false));
+      let watcher = Watcher::failing(2);
+      takes_a_new_item(&tray, &core, &watcher);
+      drop(watcher);
+      until("the tray reported offline again", || core.online() == Some(false));
+      takes_a_new_item(&tray, &core, &Watcher::failing(2));
+    }
+
+    /// R27: a watcher alone shows no icon.
+    #[test]
+    fn core_hears_whether_a_host_shows_the_item() {
+      if !isolated(module_path!(), "core_hears_whether_a_host_shows_the_item") {
+        return;
+      }
+      let watcher = Watcher::without_host();
+      let core = Arc::new(Recorder::default());
+      let _tray = serve_tray(core.clone(), false, english(&ConnSnapshot::default(), &unlocked(&[])));
+      let host = Host::new(watcher.registered());
+      until("the tray reported offline", || core.online() == Some(false));
+      watcher.set_host(true);
+      until("the tray reported online", || core.online() == Some(true));
+      watcher.set_host(false);
+      until("the tray reported offline again", || core.online() == Some(false));
+      watcher.set_host(true);
+      until("the tray reported online again", || core.online() == Some(true));
+      assert_eq!(host.property::<String>("Id"), "gp-client");
     }
 
     /// 80 ms frames while busy, then the static icon three more times (rust-core 5.5); nothing while idle.
@@ -1007,10 +1106,7 @@ mod tests {
       thread::sleep(Duration::from_millis(400));
       assert_eq!(count(&icons), 0, "no repaint while idle");
 
-      tray
-        .models
-        .send(english(&phase(Phase::Connecting), &vault))
-        .expect("the tray runs");
+      tray.show(english(&phase(Phase::Connecting), &vault));
       thread::sleep(Duration::from_secs(1));
       let frames = count(&icons);
       assert!((6..=14).contains(&frames), "{frames} frames in a second");
@@ -1018,7 +1114,7 @@ mod tests {
       assert_eq!(sizes(host.icon()), [(64, 64)]);
 
       let connected = english(&phase(Phase::Connected), &vault);
-      tray.models.send(connected.clone()).expect("the tray runs");
+      tray.show(connected.clone());
       thread::sleep(Duration::from_secs(1));
       let repaints = count(&icons);
       assert!((4..=5).contains(&repaints), "{repaints} repaints after the animation");
