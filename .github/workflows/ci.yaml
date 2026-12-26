@@ -20,6 +20,7 @@ env:
 jobs:
   tests:
     name: cargo test
+    # The oldest GTK the sign-in helper supports, 4.14.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -95,10 +96,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install NASM for the assembly of aws-lc-sys
-        run: |
-          choco install nasm --version 3.2.0 --yes --no-progress
-          & "$env:ProgramFiles\NASM\nasm.exe" -v
-          Add-Content $env:GITHUB_PATH "$env:ProgramFiles\NASM"
+        run: scripts/ci-nasm.ps1
 
       - uses: dtolnay/rust-toolchain@stable
         with:

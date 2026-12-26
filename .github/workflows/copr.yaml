@@ -1,7 +1,7 @@
 name: COPR
 
 # Builds the source RPM from packaging/rpm/gp-client.spec, rebuilds it with the distribution's Rust in
-# Fedora 44 and rawhide, installs and smoke-tests the result (design 7.8), and on a v* tag submits the
+# Fedora 44, 45 and rawhide, installs and smoke-tests the result (design 7.8), and on a v* tag submits the
 # SRPM to COPR. A tag is submitted only after release.yaml published its GitHub release, which needs
 # every release gate to pass: release.yaml calls this workflow for a release tag, and an rc tag goes
 # to COPR only when this workflow is started by hand on it. Without the COPR_CONFIG secret the
@@ -31,7 +31,7 @@ env:
 jobs:
   gate:
     name: versions and the release of the tag
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
 
@@ -47,7 +47,7 @@ jobs:
   srpm:
     name: source RPM
     needs: gate
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     container:
       image: fedora:44
     steps:
@@ -73,8 +73,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ['fedora:44', 'fedora:rawhide']
-    runs-on: ubuntu-24.04
+        image: ['fedora:44', 'fedora:45', 'fedora:rawhide']
+    runs-on: ubuntu-26.04
     timeout-minutes: 90
     container:
       image: ${{ matrix.image }}
@@ -104,9 +104,9 @@ jobs:
     name: submit to COPR
     if: github.ref_type == 'tag'
     needs: rebuild
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     container:
-      image: fedora:44
+      image: fedora:45
     steps:
       - name: Install copr-cli
         run: dnf -y install --setopt=install_weak_deps=False copr-cli

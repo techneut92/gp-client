@@ -40,7 +40,7 @@ env:
 jobs:
   version:
     name: versions agree
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
@@ -213,7 +213,7 @@ jobs:
       fail-fast: false
       matrix:
         image: ['debian:13', 'ubuntu:24.04', 'ubuntu:26.04']
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     container:
       image: ${{ matrix.image }}
     env:
@@ -245,7 +245,7 @@ jobs:
   rpm-smoke:
     name: rpm in fedora:44
     needs: [version, native]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # headless.sh runs in a user and network namespace of its own.
     container:
       image: fedora:44
@@ -287,7 +287,7 @@ jobs:
   arch:
     name: Arch (x86_64)
     needs: version
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 90
     container:
       image: archlinux:base-devel
@@ -337,9 +337,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
+          - runner: ubuntu-26.04
             arch: x86_64
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-26.04-arm
             arch: aarch64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
@@ -393,9 +393,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
+          - runner: ubuntu-26.04
             arch: x86_64
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-26.04-arm
             arch: aarch64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
@@ -467,7 +467,7 @@ jobs:
   flatpak-flows:
     name: sign-in helper flows in the Flatpak
     needs: flatpak
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
       APP: io.github.techneut92.GPClient
@@ -575,10 +575,7 @@ jobs:
           path: GlobalProtect-Service
 
       - name: Install NASM for the assembly of OpenSSL and aws-lc-sys
-        run: |
-          choco install nasm --version 3.2.0 --yes --no-progress
-          & "$env:ProgramFiles\NASM\nasm.exe" -v
-          Add-Content $env:GITHUB_PATH "$env:ProgramFiles\NASM"
+        run: gp-client/scripts/ci-nasm.ps1
 
       # The runner has version 6.
       - name: Install Inno Setup 7
@@ -662,7 +659,7 @@ jobs:
       needs.arch.result == 'success' && needs.flatpak.result == 'success' &&
       needs.flatpak-flows.result == 'success' && needs.windows.result == 'success'
     needs: [version, release-checks, native, deb-smoke, rpm-smoke, arch, alpine, flatpak, flatpak-flows, windows]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     env:

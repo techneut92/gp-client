@@ -105,6 +105,10 @@ versions **independently** of the backend (which the GUI updates from
   diagnostics and the log name it `X.Y.Z-rc.N`, and it is offered `X.Y.Z` as an
   update when that is released. That of 2.0.0 said that it was 2.0.0, so it was not.
   As before, no version is offered a release candidate.
+- **The newest version of the packages that GP Client is built from.** It works and
+  looks the same. For packagers: Rust 1.100 is still enough, and the Flatpak is built
+  with the Rust extension of Flathub again, not with a toolchain of its own
+  ([#57](https://github.com/techneut92/gp-client/issues/57)).
 
 ### Removed
 - **The choice of a tunnel engine.** Which engine runs is up to the backend. An
@@ -158,6 +162,14 @@ versions **independently** of the backend (which the GUI updates from
 - **Frisian spelling.** "Ûntskoattelje" and "Út" had lost their accent in five
   texts.
 - **No loose dots beside the ring** that turns while GP Client connects.
+- **The remembered PIN with KWallet.** About once in 256 times KWallet refused the
+  connection to it, with "Client public key size is invalid", so GP Client could
+  not read or store the PIN
+  ([#57](https://github.com/techneut92/gp-client/issues/57)).
+- **The tray icon comes after an error of the panel too.** When the panel answered
+  with an error while GP Client started, there was no icon until you started GP
+  Client again. Now GP Client tries again until the panel takes it
+  ([#57](https://github.com/techneut92/gp-client/issues/57)).
 
 ## [2.1.0] - 2026-12-24
 
