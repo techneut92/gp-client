@@ -929,6 +929,16 @@ impl WaylandWindow {
             frame_ping,
         });
 
+        // Ask for the decorations the window starts with before its first commit. GPUI asks right
+        // after it, and until then a compositor goes by its own default: COSMIC then counts a
+        // title bar of its own in the size it keeps for the window.
+        {
+            let state = this.0.state.borrow();
+            if let Some(decoration) = state.surface_state.decoration() {
+                decoration.set_mode(state.decorations.to_xdg());
+            }
+        }
+
         // Kick things off
         surface.commit();
 
