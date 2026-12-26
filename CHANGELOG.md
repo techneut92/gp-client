@@ -180,6 +180,10 @@ versions **independently** of the backend (which the GUI updates from
   started to drag it by its header, because COSMIC counted a title bar of its own
   that the window does not have
   ([#61](https://github.com/techneut92/gp-client/issues/61)).
+- **Undo stays within one identity.** On Windows and X11 the window of the editor
+  stays while you go to another identity, and Ctrl+Z in an empty field could bring
+  back what you had cleared there in the identity before, also a password or a PIN
+  ([#63](https://github.com/techneut92/gp-client/issues/63)).
 
 ## [2.1.0] - 2026-12-24
 
