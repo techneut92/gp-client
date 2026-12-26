@@ -87,12 +87,17 @@ test "$(%{buildroot}%{_bindir}/gp-client --version)" = "gp-client $(echo '%{vers
 %{_datadir}/icons/hicolor/256x256/apps/io.github.techneut92.GPClient.png
 
 %changelog
-* Fri Dec 25 2026 Dylan Westra <dylanwestra@gmail.com> - 2.2.0-1
+* Sat Dec 26 2026 Dylan Westra <dylanwestra@gmail.com> - 2.2.0-1
 - A smaller and more readable design.
 - Twelve more languages: Danish, Finnish, German, Irish, Norwegian Bokmal and
   Nynorsk, Portuguese, Scots, Scottish Gaelic, Spanish, Swedish and Welsh.
-- The openconnect engine is gone: every connection runs on the backend's own.
+- The choice of a tunnel engine is gone: the backend decides which one runs.
+- The switch "Remember sign-in" is gone: a new connection signs in with the
+  single sign-on session that lasts until the app quits.
 - A PIN that the smart card refused is not given to it again.
+- The tray icon comes after an error of the panel too, and the window no longer
+  jumps on COSMIC when a drag starts.
+- Newer versions of the crates. Rust 1.100 is still enough.
 
 * Thu Dec 24 2026 Dylan Westra <dylanwestra@gmail.com> - 2.1.0-1
 - With backend 1.8.0 each identity can choose the tunnel engine and its rekey

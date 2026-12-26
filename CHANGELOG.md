@@ -10,7 +10,19 @@ Client, where the GUI and the `gpservice` backend were released in lockstep. Fro
 versions **independently** of the backend (which the GUI updates from
 [GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)).
 
-## [Unreleased]
+## [2.2.0] - 2026-12-26
+
+GP Client now runs on Windows 11 too. The installer `gp-client-2.2.0-x64-setup.exe`
+brings the app and backend 1.9.0, and the
+[README](https://github.com/techneut92/gp-client#windows-11) says how to install it.
+
+On Linux backend 1.7.0 is still the oldest one that works, and a proxy and the Rekey
+menu need 1.8.0 or newer.
+[Backend 1.9.0](https://github.com/techneut92/GlobalProtect-Service/releases/tag/v1.9.0)
+is worth the update there: programs with an open connection no longer wait when the VPN
+goes on or off, and a disconnect from a gateway far away gives the network back at once.
+It has only its own tunnel engine. When that cannot serve your gateway, stay on 1.8.0,
+which still has openconnect.
 
 ### Added
 - **GP Client on Windows 11.** One installer brings the app and the backend, which runs
@@ -106,7 +118,7 @@ versions **independently** of the backend (which the GUI updates from
   diagnostics and the log name it `X.Y.Z-rc.N`, and it is offered `X.Y.Z` as an
   update when that is released. The one of 2.0.0 called itself 2.0.0, so it was not
   offered the release. As before, no version is offered a release candidate.
-- **The newest version of the packages that GP Client is built from.** It works and
+- **Newer versions of the packages that GP Client is built from.** It works and
   looks the same. For packagers: Rust 1.100 is still enough, and the Flatpak is built
   with the Rust extension of Flathub again, not with a toolchain of its own
   ([#57](https://github.com/techneut92/gp-client/issues/57)).
