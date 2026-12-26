@@ -167,9 +167,15 @@ versions **independently** of the backend (which the GUI updates from
   not read or store the PIN
   ([#57](https://github.com/techneut92/gp-client/issues/57)).
 - **The tray icon comes after an error of the panel too.** When the panel answered
-  with an error while GP Client started, there was no icon until you started GP
-  Client again. Now GP Client tries again until the panel takes it
-  ([#57](https://github.com/techneut92/gp-client/issues/57)).
+  with an error while GP Client or the panel itself started, there was no icon until
+  the next start of one of the two. Now GP Client tries again until the panel takes it
+  ([#57](https://github.com/techneut92/gp-client/issues/57),
+  [#59](https://github.com/techneut92/gp-client/issues/59)).
+- **A desktop without a panel for tray icons.** On Linux, a desktop that takes tray
+  icons but says that no panel shows them counts as one without a tray. Closing the
+  main window quits GP Client there, and a start in the background opens the window.
+  Before, GP Client went on without a window and without an icon
+  ([#59](https://github.com/techneut92/gp-client/issues/59)).
 
 ## [2.1.0] - 2026-12-24
 
