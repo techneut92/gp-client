@@ -380,9 +380,9 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
-    <release version="2.2.0" date="2026-12-25" type="development">
+    <release version="2.2.0" date="2026-12-26">
       <description>
-        <p>A smaller and more readable design, and twelve more languages: Danish, Finnish, German, Irish, Norwegian Bokmål and Nynorsk, Portuguese, Scots, Scottish Gaelic, Spanish, Swedish and Welsh. A PIN that the smart card refused is not given to it again. Every connection runs on the backend's own tunnel engine: the choice of openconnect is gone, and so is the switch "Remember sign-in", since a new connection signs in by itself while the single sign-on session lasts. Requires backend 1.7.0.</p>
+        <p>A smaller and more readable design, and twelve more languages: Danish, Finnish, German, Irish, Norwegian Bokmål and Nynorsk, Portuguese, Scots, Scottish Gaelic, Spanish, Swedish and Welsh. A PIN that the smart card refused is not given to it again, and an edit of an identity no longer ends its single sign-on session. The tray icon comes after an error of the panel too, the window no longer jumps on COSMIC when you start to drag it, and KWallet no longer refuses the remembered PIN now and then. The choice of a tunnel engine is gone: the backend decides which one runs. The switch "Remember sign-in" is gone too, since a new connection signs in by itself while the single sign-on session lasts. Requires backend 1.7.0; a proxy and the choice when keys are renewed need 1.8.0.</p>
       </description>
     </release>
     <release version="2.1.0" date="2026-12-24">

@@ -10,9 +10,90 @@ Client, where the GUI and the `gpservice` backend were released in lockstep. Fro
 versions **independently** of the backend (which the GUI updates from
 [GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)).
 
-## [Unreleased]
+## [2.2.0] - 2026-12-26
+
+GP Client now runs on Windows 11 too. The installer `gp-client-2.2.0-x64-setup.exe`
+brings the app and backend 1.9.0, and the
+[README](https://github.com/techneut92/gp-client#windows-11) says how to install it.
+
+On Linux backend 1.7.0 is still the oldest one that works, and a proxy and the Rekey
+menu need 1.8.0 or newer.
+[Backend 1.9.0](https://github.com/techneut92/GlobalProtect-Service/releases/tag/v1.9.0)
+is worth the update there. Programs with an open connection no longer wait when the VPN
+goes on or off, though some in a container still can. A disconnect from a gateway far
+away gives the network back at once, which has run in tests only.
+
+Backend 1.9.0 has only its own tunnel engine. When that cannot serve your gateway, stay
+on 1.8.0 and put the line `engine = openconnect` in `/etc/gpservice/tunnel.conf`. Make
+that file when it is not there. GP Client itself no longer asks for openconnect, also not
+for an identity that had chosen it (see Removed).
 
 ### Added
+- **GP Client on Windows 11.** One installer brings the app and the backend, which runs
+  as a service of Windows, and nothing else has to be installed first. The tray icon and
+  the notifications are those of Windows. GP Client starts when you sign in to Windows,
+  until you switch that off in the settings, and the PIN that it remembers is in the
+  Credential Manager. A second start shows the window of the first. When the service is
+  missing or too old, the window says so, and gets the installer or opens the page with
+  the releases. The log is
+  `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`
+  ([#53](https://github.com/techneut92/gp-client/issues/53)).
+- **An installer for Windows 11 on x64.** It has no signature, so Windows warns when you
+  start it: compare it with the `SHA256SUMS` of the release first. It speaks the
+  languages of the app that Inno Setup has texts for: English, Danish, Dutch, Finnish,
+  German, Norwegian Bokmål, Portuguese, Spanish and Swedish. It downloads the network
+  adapter Wintun from its makers, after you accept their licence, and takes the official
+  zip beside it when there is no internet. An update closes the app and ends a VPN
+  connection. The app opens again at the end, always without the rights of an
+  administrator and not after a silent update, and you connect again yourself. The
+  removal leaves your identities and says where they are.
+- **GP Client updates itself on Windows.** The About tab says when there is a newer
+  release. "Update" downloads its installer, compares it with the `SHA256SUMS` of the
+  release and opens it, and that updates the app and the service. Windows asks for the
+  rights of an administrator, and nothing changes when you stop there. A release without
+  an installer for Windows is not offered.
+- **The built-in sign-in window on Windows.** It shows the page of the identity
+  provider with WebView2, which is a part of Windows 11, and does what the one on
+  Linux does: it opens only when the page needs you, always names the server,
+  remembers the session of the identity provider for the next sign-in, and refuses
+  downloads, permissions and links to other apps. Windows decides which
+  certificates are good.
+  - The page loads through the proxy of the identity or not at all. WebView2 cannot log
+    in to a SOCKS5 proxy: for an identity with one, GP Client says so and advises the
+    system browser, or another proxy when the portal does not allow the browser.
+  - The window never uses the account of Windows: a server or a proxy that asks for it,
+    with NTLM or Kerberos, gets no answer.
+  - When the window cannot open, the message names WebView2, and the diagnostics give
+    its version.
+- **A sign-in with the default browser on Windows** brings you back to GP Client at its
+  end. Windows gives it the `globalprotectcallback:` links while such a sign-in waits,
+  and not longer. When another program has them, such as the official GlobalProtect
+  client, it keeps them, and the window asks you to paste the link of the last page.
+- **The certificates of a smart card on Windows.** The editor and the question for
+  the PIN list the certificates of the smart cards that are in a reader, so there
+  is no module to choose. Two certificates with one name show who issued them and
+  until when they are valid, and also the end of their serial number when those
+  are the same. The service signs in with the card, so the card stays in while you are
+  connected.
+  - When the certificate of an identity is not there, because its card is out or the
+    identity was made on Linux, GP Client says so, and the identity keeps its own. While
+    its card is out, no other certificate is chosen for you, so your PIN does not go to
+    another card.
+  - Over remote desktop the list also has certificates whose card is out, since Windows
+    does not show the readers of the PC there.
+- **A question before another VPN on Windows can stop working.** When connecting
+  can remove or stop the network adapter of another program, GP Client names it and
+  asks first. It asks once for each adapter, and Cancel leaves everything as it is.
+- **A check of the service on Windows.** Before GP Client sends anything, it checks that
+  it talks to its own service. When another program has taken the name of the service, the
+  window says so and what to do, and that program gets nothing.
+- **What an identity reports on Windows.** Every identity reports this Windows and its
+  version to the gateway, also one that was made on Linux, so the editor does not show the
+  reported system there. It also leaves out the VPNC script and the advice about the DNS
+  of Chrome, which are for Linux.
+- **For developers on Windows:** the program `demo` shows every screen with false data and
+  without a service, and a development build takes `--pipe <name>` for a service that an
+  administrator runs in a console. The installer has neither.
 - **Twelve more languages.** GP Client now also speaks Danish, Finnish, German, Irish,
   Norwegian Bokmål and Nynorsk, Portuguese, Scots, Scottish Gaelic, Spanish, Swedish and
   Welsh, and so does its entry in the menu and the software centre of Linux. It follows
@@ -21,70 +102,6 @@ versions **independently** of the backend (which the GUI updates from
   by its own name, in alphabetical order. Their search finds "espanol" and "Spanish"
   too, and they stay whole in a low window
   ([#54](https://github.com/techneut92/gp-client/issues/54)).
-- **GP Client runs on Windows 11.** The program carries the C runtime with it, and
-  the tunnel runs in a service of Windows. The tray and the notifications are
-  those of Windows. A second start shows the window of the first, the remembered
-  PIN is kept in the Credential Manager, and GP Client starts at sign-in through
-  the `Run` key of the user. Every identity reports this Windows and its version
-  to the gateway, also one that was made on Linux, and the diagnostics leave out
-  what only Linux has. The editor does not show the reported system and its
-  version, the VPNC script and the advice about the DNS of Chrome.
-  One installer brings the app and the service. When the service is missing or too
-  old the window says to run it, and gets it or opens the page with the releases. For a
-  look at every screen without a service there is a program with false data,
-  `demo`, for developers. A release build has no console window and writes its
-  log to `%LOCALAPPDATA%\io.github.techneut92.GPClient\logs\gp-client.log`.
-  The app talks to the service over a named pipe and finds it again when it
-  comes back. One that leaves right after each connection counts as missing.
-  Before it sends anything, it checks that the system or the administrators own
-  the pipe and that Windows runs what serves it as the service of GP Client. When
-  something else has that name, the window says so and what to do, and nothing is
-  sent. A development build takes `--pipe <name>` to talk to a service that an
-  administrator runs in a console; a release build does not have that option.
-  A sign-in with the default browser opens GP Client again at its end: Windows
-  gives it the `globalprotectcallback:` links while such a sign-in waits, and not
-  longer. When another program has them, such as the official GlobalProtect
-  client, it keeps them, and the window asks you to paste the link of the last
-  page.
-- **The built-in sign-in window on Windows.** It shows the page of the identity
-  provider with WebView2, which is a part of Windows 11, and does what the one on
-  Linux does: it opens only when the page needs you, always names the server,
-  remembers the session of the identity provider for the next sign-in, and refuses
-  downloads, permissions and links to other apps. Windows decides which
-  certificates are good. The page loads through the proxy of the identity or not
-  at all. WebView2 cannot log in to a SOCKS5 proxy: for an identity with one, GP
-  Client says so and advises the system browser, or another proxy when the portal
-  does not allow the browser. The window never uses the account of Windows: a
-  server or a proxy that asks for it, with NTLM or Kerberos, gets no answer. When
-  the window cannot open, the message names WebView2, and the diagnostics give its
-  version.
-- **The certificates of a smart card on Windows.** The editor and the question for
-  the PIN list the certificates of the smart cards that are in a reader, so there
-  is no module to choose. Two certificates with one name show who issued them and
-  until when they are valid, and also the end of their serial number when those
-  are the same. When the certificate of an identity is not there, because its card
-  is out or the identity was made on Linux, GP Client says so, and the identity
-  keeps its own. While its card is out, no other certificate is chosen for you, so
-  your PIN does not go to another card. Over remote desktop the list also has
-  certificates whose card is out, since Windows does not show the readers of the PC
-  there. The service signs in with the card, so the card stays in while you are
-  connected.
-- **A question before another VPN on Windows can stop working.** When connecting
-  can remove or stop the network adapter of another program, GP Client names it and
-  asks first. It asks once for each adapter, and Cancel leaves everything as it is.
-- **An installer for Windows 11.** One program installs the app and the service. It
-  speaks the languages of the app that Inno Setup has texts for: English, Danish,
-  Dutch, Finnish, German, Norwegian Bokmål, Portuguese, Spanish and Swedish. It
-  downloads the network adapter Wintun from its makers, after you accept their
-  licence, and takes the official zip beside it when there is no internet. An update
-  closes the app and ends a VPN connection. The app opens again at the end, always
-  without the rights of an administrator and not after a silent update, and you
-  connect again yourself. The removal leaves your identities and says where they are.
-- **GP Client updates itself on Windows.** The About tab says when there is a newer
-  release. "Update" downloads its installer, compares it with the `SHA256SUMS` of
-  the release and opens it, and that updates the app and the service. Windows asks
-  for the rights of an administrator, and nothing changes when you stop there.
-  While no release has an installer for Windows, your version counts as the newest.
 
 ### Changed
 - **A smaller and more readable design.** On Linux the windows, the distances and
@@ -103,9 +120,9 @@ versions **independently** of the backend (which the GUI updates from
   ([#51](https://github.com/techneut92/gp-client/issues/51)).
 - **A release candidate says that it is one.** `--version`, the settings, the
   diagnostics and the log name it `X.Y.Z-rc.N`, and it is offered `X.Y.Z` as an
-  update when that is released. That of 2.0.0 said that it was 2.0.0, so it was not.
-  As before, no version is offered a release candidate.
-- **The newest version of the packages that GP Client is built from.** It works and
+  update when that is released. The one of 2.0.0 called itself 2.0.0, so it was not
+  offered the release. As before, no version is offered a release candidate.
+- **Newer versions of the packages that GP Client is built from.** It works and
   looks the same. For packagers: Rust 1.100 is still enough, and the Flatpak is built
   with the Rust extension of Flathub again, not with a toolchain of its own
   ([#57](https://github.com/techneut92/gp-client/issues/57)).
@@ -113,27 +130,30 @@ versions **independently** of the backend (which the GUI updates from
 ### Removed
 - **The choice of a tunnel engine.** Which engine runs is up to the backend. An
   identity that had chosen openconnect now uses the backend's own engine, also
-  with a proxy, which 2.1.0 refused. That includes a 1.8 backend, where only
-  its own settings file, `/etc/gpservice/tunnel.conf`, can still ask for
-  openconnect (`engine = openconnect` or `native = off`). An identity that had
-  chosen Native keeps it, also when that file has `engine = openconnect`. The
-  Rekey menu stays, and a policy that an identity had beside openconnect now
-  counts. The stored choice is kept, so 2.1.0 finds it again after a downgrade
+  with a proxy, which 2.1.0 refused
   ([#51](https://github.com/techneut92/gp-client/issues/51)).
+  - That includes a 1.8 backend. There only its own settings file,
+    `/etc/gpservice/tunnel.conf`, can still ask for openconnect (`engine = openconnect`
+    or `native = off`). An identity that had chosen Native keeps it, also when that file
+    has `engine = openconnect`.
+  - The Rekey menu stays, and a policy that an identity had beside openconnect now
+    counts.
+  - The stored choice is kept, so 2.1.0 finds it again after a downgrade.
 - **The engine in the main window.** The connection details no longer name the
   engine, and the notice that advised another one is gone. The diagnostics
   still name the engine that runs
   ([#51](https://github.com/techneut92/gp-client/issues/51)).
 - **The switch "Remember sign-in" of an identity.** It connected with a sign-in that
   the portal had given before, and the gateway then counted the session from that
-  first sign-in, so it ended sooner after every new connection. Without it a new
-  connection signs in again with the single sign-on session that GP Client keeps
-  while it runs: no page to fill in as long as the identity provider accepts it,
-  and a session of the full length. A gateway that asks for a code asks for it at
-  each connection. What the switch had stored, the cookies of the portal too, goes
-  out of the file with your identities the first time you unlock it. "Forget
-  sign-in" stays, for a sign-in with another account, and is now there for an
-  identity that connects straight to a gateway too.
+  first sign-in, so it ended sooner after every new connection.
+  - A new connection now signs in again with the single sign-on session that GP Client
+    keeps while it runs: no page to fill in as long as the identity provider accepts it,
+    and a session of the full length. A gateway that asks for a code asks for it at each
+    connection.
+  - What the switch had stored, the cookies of the portal too, goes out of the file with
+    your identities the first time you unlock it.
+  - "Forget sign-in" stays, for a sign-in with another account, and is now there for an
+    identity that connects straight to a gateway too.
 
 ### Fixed
 - **A PIN that the smart card refused is forgotten.** GP Client gave a remembered
@@ -142,26 +162,16 @@ versions **independently** of the backend (which the GUI updates from
   also when you cancelled before the card had answered. An incorrect PIN does not go
   to a card again until you restart GP Client. After a card that was locked, or that
   rejected the PIN for another reason, you can type the same one again.
-- **The pulse around the dot of the connection state is round.** It was a
-  square with round corners.
 - **An edit of an identity no longer ends its single sign-on session.** Every save
   dropped the session of the identity provider, so the next connection asked for
   the whole sign-in again. It now goes only when the portal, the user, the method
   or the certificate changes, also when you edit the identity while its sign-in
   window is open. When you give it another name then, "Forget sign-in" is there
   under the new one too.
-- **The close button stays in the main window.** In Dutch and Frisian the text
-  "Disconnecting" in the header is so long that it pushed the button out. The
-  header has a word of its own now ("Verbreken", "Ferbrekke"), and any text that
-  is too long is cut there and stays clear of the name of the app.
-- **"Reconnecting" is whole in the header.** The Dutch text was cut there. The header
-  says "Herverbinden" now, and the tray, the tooltip and the title keep the longer
-  text.
-- **Clearer Dutch texts.** What happens when a certificate or PIN is not stored
-  reads as a sentence now, and the setup screen says "hoofd-PIN" everywhere.
-- **Frisian spelling.** "Ûntskoattelje" and "Út" had lost their accent in five
-  texts.
-- **No loose dots beside the ring** that turns while GP Client connects.
+- **Undo stays within one identity.** On X11 the window of the editor stays while you go
+  to another identity, and Ctrl+Z in an empty field could bring back what you had cleared
+  there in the identity before, also a password or a PIN
+  ([#63](https://github.com/techneut92/gp-client/issues/63)).
 - **The remembered PIN with KWallet.** About once in 256 times KWallet refused the
   connection to it, with "Client public key size is invalid", so GP Client could
   not read or store the PIN
@@ -180,10 +190,20 @@ versions **independently** of the backend (which the GUI updates from
   started to drag it by its header, because COSMIC counted a title bar of its own
   that the window does not have
   ([#61](https://github.com/techneut92/gp-client/issues/61)).
-- **Undo stays within one identity.** On Windows and X11 the window of the editor
-  stays while you go to another identity, and Ctrl+Z in an empty field could bring
-  back what you had cleared there in the identity before, also a password or a PIN
-  ([#63](https://github.com/techneut92/gp-client/issues/63)).
+- **The close button stays in the main window.** In Dutch and Frisian the text
+  "Disconnecting" in the header is so long that it pushed the button out. The
+  header has a word of its own now ("Verbreken", "Ferbrekke"), and any text that
+  is too long is cut there and stays clear of the name of the app.
+- **"Reconnecting" is whole in the header.** The Dutch text was cut there. The header
+  says "Herverbinden" now, and the tray, the tooltip and the title keep the longer
+  text.
+- **The drawing of the connection state.** The pulse around the dot is round, where it was
+  a square with round corners, and no loose dots show any more beside the ring that turns
+  while GP Client connects.
+- **Clearer Dutch texts.** What happens when a certificate or PIN is not stored
+  reads as a sentence now, and the setup screen says "hoofd-PIN" everywhere.
+- **Frisian spelling.** "Ûntskoattelje" and "Út" had lost their accent in five
+  texts.
 
 ## [2.1.0] - 2026-12-24
 

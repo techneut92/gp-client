@@ -374,11 +374,10 @@ packaging/rpm/srpm.sh                # the committed HEAD as X.Y.Z
 packaging/rpm/srpm.sh vX.Y.Z-rc.N    # the same as X.Y.Z~rc.N
 ```
 
-The spec builds with Fedora's own Rust (`BuildRequires: rust >= 1.100`), so
-the chroots must ship at least that: Fedora 44, 45 and rawhide do. The COPR
-project builds 2.0 for Fedora only: no Enterprise Linux release ships Rust
-1.100 and WebKitGTK 6 yet, so its EL chroots are switched off in the project
-settings before 2.0 is submitted.
+The spec builds with the distribution's own Rust
+(`BuildRequires: rust >= 1.100`), so the chroots must ship at least that. Those
+of the COPR project do: Fedora 43, 44, 45 and rawhide, and EPEL 10. The workflow
+rebuilds and installs it on Fedora 44, 45 and rawhide only.
 COPR build roots have network access, so cargo fetches the crates during the
 build.
 

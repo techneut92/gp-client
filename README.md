@@ -94,8 +94,10 @@ gp-client-sso
 
 ## Install
 
-Install GP Client and [the backend](#the-backend). The packages are attached to
-every [release](https://github.com/techneut92/gp-client/releases).
+On Linux, install GP Client and [the backend](#the-backend). On
+[Windows 11](#windows-11) one installer brings both. The packages and the
+installer are attached to the
+[newest release](https://github.com/techneut92/gp-client/releases/latest).
 
 ### Flatpak (any distribution)
 
@@ -127,8 +129,9 @@ rpm-ostree install gp-client && systemctl reboot
 The release also carries `gp-client-<version>-1.x86_64.rpm` and
 `gp-client-<version>-1.aarch64.rpm` for an install without COPR.
 
-COPR builds GP Client 2.0 for Fedora only, until an Enterprise Linux release
-(RHEL, AlmaLinux, Rocky) ships the Rust 1.100 and WebKitGTK 6 that 2.0 needs.
+COPR also builds GP Client for Enterprise Linux 10 (RHEL, AlmaLinux, Rocky),
+where WebKitGTK 6 comes from EPEL. The checks of a release install the rpm on
+Fedora only.
 
 ### Debian and Ubuntu
 
@@ -155,8 +158,8 @@ it with `abuild -r` in `packaging/alpine`.
 
 ### Windows 11
 
-Windows is new in 2.2.0. Until that is out, the installer is in its release candidates, on the
-[releases page](https://github.com/techneut92/gp-client/releases).
+Download `gp-client-<version>-x64-setup.exe` from the
+[newest release](https://github.com/techneut92/gp-client/releases/latest). It installs GP Client and the backend.
 
 > **Does an organization manage the computer?** Then its security team has to know about GP Client, and agree, before
 > you install it. GP Client installs a service that runs with all rights and a network adapter, and it connects without
@@ -165,12 +168,16 @@ Windows is new in 2.2.0. Until that is out, the installer is in its release cand
 You need Windows 11 on x64 and the rights of an administrator. The sign-in window needs WebView2, which is a part of
 Windows 11; Setup says so when it is missing.
 
-1. Compare the SHA-256 of `gp-client-<version>-x64-setup.exe` with the one in `SHA256SUMS` of the same release:
+1. Compare the SHA-256 of the file with the one in `SHA256SUMS` of the same release. In PowerShell:
    `Get-FileHash gp-client-<version>-x64-setup.exe`. The installer has no signature, so this is the only way to see that
-   it is the right file, and Windows warns when you start it for the first time.
-2. Double-click it. Windows asks for the rights by itself, so do not choose "Run as administrator": Setup then knows
+   it is the right file.
+2. Double-click it. Because it has no signature, Windows warns with "Windows protected your PC": choose "More info" and
+   then "Run anyway". When
+   [Smart App Control](https://support.microsoft.com/windows/smart-app-control-faq-285ea03d-fa88-4d56-882e-6698afdb7003)
+   is on, Windows can block the installer, and has no exception for one app.
+3. Windows asks for the rights of an administrator by itself, so do not choose "Run as administrator": Setup then knows
    less well who you are when it starts GP Client at the end.
-3. Accept the licence of [Wintun](https://www.wintun.net), the network adapter. It is not a part of GP Client: Setup
+4. Accept the licence of [Wintun](https://www.wintun.net), the network adapter. It is not a part of GP Client: Setup
    downloads version 0.14.1 from its makers and checks it. Without internet, or behind a proxy that Setup cannot use,
    get [wintun-0.14.1.zip](https://www.wintun.net/builds/wintun-0.14.1.zip) in another way and put it beside the
    installer.
