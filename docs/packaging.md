@@ -122,8 +122,8 @@ included, is in `[package.metadata.deb]` and
   checks run too.
 - `packaging/windows/service-tag.txt` has to name the newest release of the
   service, which goes into the installer for Windows, and both lock files the
-  same `gp-protocol`. The app looks for no newer service on Windows, so an old
-  one stays until the next release of the app. `scripts/check-service-tag.sh`
+  same `gp-protocol`. With an older one, each new installation begins with an
+  update of the service from the app. `scripts/check-service-tag.sh`
   stops a release tag that names another one, and an rc gets a note in the job
   summary. To keep an older one on purpose, add the line
   `without vX.Y.Z: <reason>` below the tag, with the newest release in it.
@@ -233,7 +233,8 @@ without it.
 One installer, made with [Inno Setup 7](https://jrsoftware.org/isinfo.php) from `packaging/windows/gp-client.iss`, brings
 the app, the sign-in window and the service to `C:\Program Files\GP Client`. The release workflow builds it, from the tag
 of the app and the release of the service that `packaging/windows/service-tag.txt` names. To take a newer service, change
-that file. Inno Setup has a fixed version and a SHA-256 in `release.yaml`, and NASM a fixed version in
+that file. A release of the service alone reaches a computer [from the app](#how-the-app-updates-itself-and-the-service).
+Inno Setup has a fixed version and a SHA-256 in `release.yaml`, and NASM a fixed version in
 `scripts/ci-nasm.ps1`.
 
 By hand it takes a Windows 11 with Rust and its component `rust-docs`, Inno Setup 7, PowerShell 7 and what OpenSSL needs
@@ -296,12 +297,15 @@ texts, such as `de.isl`. `/LANG=de` chooses one from the command line.
    `X.Y.Z-rc.N`, and not the other way.
 2. It gets Wintun, before anything changes.
 3. An update stops the service, which ends a VPN, and waits until its program can be replaced. When the update ends
-   here, the old service starts again. Then Windows closes the app.
+   here, the old service starts again. Then Windows closes the app, which ends a VPN too. A service that is newer than
+   the one of this installer and runs is not stopped, and keeps its program: the app had updated it. Its own
+   `--version` says how new it is, and the page before the installation names it. The same version is put back, and so
+   is a service that does not run, since Setup is the repair for it.
 4. It copies the files, and Cancel is off from here on. When a file cannot be replaced, Setup asks whether to try again,
    and a silent one stops. It then takes back the files that it added, but not those that it replaced, so an update that
    stops here leaves a mix of two versions. Setup starts the service that is there and says that it has to run again.
-5. It runs `gpservice install`. The exit code decides, so an installation with a service that does not work is not called
-   a good one.
+5. It runs `gpservice install`, unless a newer service still runs. The exit code decides, so an installation with a
+   service that does not work is not called a good one.
 6. It starts the app as the user, never elevated. Setup asks Windows whether a program that it starts as that user would
    be elevated, which is so when Setup itself was started elevated. Explorer starts the app then.
 
@@ -320,20 +324,43 @@ What Setup expects of the service, whose name is `io.github.techneut92.GPService
   when it runs. A reason goes to its output, which the log of Setup takes over.
 - `gpservice uninstall` stops the service, cleans up what a connection left, and removes the service and that folder. It
   ends with 0 also when there is no service. With another code the removal asks whether to go on, and a silent one stops.
+- `gpservice update` can leave `gpservice.exe.new`, `.old` and `.lock` beside its program when the power goes. The
+  removal takes them.
 - The process of the service ends within 20 seconds after `net stop` and after `gpservice uninstall`. Until then Windows
   keeps its files: an update stops then, and a removal leaves them behind.
 
-### How the app updates itself
+### How the app updates itself and the service
 
-The app looks on GitHub for a release newer than itself. A release counts when it has both
-`gp-client-<version>-x64-setup.exe` and `SHA256SUMS`, and until one has them the app says that it is the newest. "Update"
-reads `SHA256SUMS` first and stops when the installer is not in it. Then it downloads the installer, compares the hash,
-puts it in `%LOCALAPPDATA%\io.github.techneut92.GPClient\updates`, and runs it without arguments. The app holds the file
-open, so no other user can change it between the check and the question for the rights of an administrator. A program
-that already runs as the same user can, also in what Setup unpacks. `scripts/release-assets-check.sh` stops a release
+The app looks on GitHub for a newer release of itself and of the service. A release counts when it has `SHA256SUMS` and
+its file for Windows, and until one has them the app says that it has the newest:
+
+| | File | Started |
+|---|---|---|
+| GP Client | `gp-client-<version>-x64-setup.exe` | without arguments; it asks for the rights of an administrator by itself |
+| The service | `gpservice-<version>-x64.exe`, its program | hidden and as an administrator, with `update` |
+
+"Update all" reads `SHA256SUMS` first and stops when the file is not in it. Then it downloads the file, compares the
+hash, puts it in `%LOCALAPPDATA%\io.github.techneut92.GPClient\updates`, and runs it. The app holds the file open, so no
+other user can change it between the check and the question for the rights of an administrator. A program that already
+runs as the same user can, also in what Setup unpacks. `scripts/release-assets-check.sh` stops a release of the app
 without the installer or without its line in `SHA256SUMS`.
 
-The app writes the installer without a mark of the web, so SmartScreen does not look at an update.
+When both are newer the service goes first, and Windows asks for the rights of an administrator twice.
+
+`gpservice update` puts itself in the place of the installed program, starts the service, and ends with:
+
+| Exit code | |
+|---|---|
+| 0 | the new service runs |
+| 1 | not updated, and the service that was there runs again or was never touched |
+| 2 | the options are wrong |
+| 3 | not updated, and no service runs now: the app says to run the installer again |
+
+This ends a VPN, so with a connection, or while it makes one, the app takes a second click before it starts. It waits
+for the exit code, and then connects to the new service by itself. Without a service, or with one that is too old or too
+new for the app, the first screen leads to the installer or to an update of the app.
+
+The app writes both files without a mark of the web, so SmartScreen does not look at an update.
 
 The hash says that the download is whole and the one that the release lists. It does not say who made the release: that
 takes a certificate to sign with, which this project does not have.
@@ -343,15 +370,15 @@ takes a certificate to sign with, which this project does not have.
 `build.ps1 -Test <folder> -Programs <folder>` makes the form for tests, from any builds of the three programs. It needs no
 rights, has another name and id, installs only below the temporary folder, makes no shortcut and no service, and leaves
 nothing after its removal. `test/service.cmd` stands for the service: it writes down what it was asked in `service.log`
-beside that folder, and fails when a file `fail-install` or `fail-uninstall` lies there. `/WintunUrl=` gives another
-address for the download.
+beside that folder, and fails when a file `fail-install` or `fail-uninstall` lies there. A newer `gpservice.exe` that
+runs from that folder stays, as the service does. `/WintunUrl=` gives another address for the download.
 
 The release workflow installs, updates, restarts and removes the service of the installer on its runner, without Setup and
 without Wintun. A failure there stops a release.
 
 The real installer is for a computer that may get a service and a driver. After it,
-`packaging/windows/check-installed.ps1 -Version <version> -ServiceVersion <version>` looks whether all is as it should be.
-It only reads. Run it as a normal user and as an administrator.
+`packaging/windows/check-installed.ps1 -Version <version> -ServiceVersion <version>` looks whether all is as it should be,
+also after an update of the service from the app. It only reads. Run it as a normal user and as an administrator.
 
 ## COPR
 
