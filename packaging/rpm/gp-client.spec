@@ -3,7 +3,7 @@
 
 Name:           gp-client
 # packaging/rpm/srpm.sh sets prerelease for an rc tag: 2.0.0~rc.1 sorts before 2.0.0, and its programs say 2.0.0-rc.1.
-Version:        2.2.0%{?prerelease:~%{prerelease}}
+Version:        2.2.1%{?prerelease:~%{prerelease}}
 Release:        1%{?dist}
 Summary:        GlobalProtect-compatible VPN client
 
@@ -87,6 +87,9 @@ test "$(%{buildroot}%{_bindir}/gp-client --version)" = "gp-client $(echo '%{vers
 %{_datadir}/icons/hicolor/256x256/apps/io.github.techneut92.GPClient.png
 
 %changelog
+* Sun Dec 27 2026 Dylan Westra <dylanwestra@gmail.com> - 2.2.1-1
+- On Windows the About tab installs a newer backend too. Nothing changes on Linux.
+
 * Sat Dec 26 2026 Dylan Westra <dylanwestra@gmail.com> - 2.2.0-1
 - A smaller and more readable design.
 - Twelve more languages: Danish, Finnish, German, Irish, Norwegian Bokmal and
