@@ -10,6 +10,20 @@ Client, where the GUI and the `gpservice` backend were released in lockstep. Fro
 versions **independently** of the backend (which the GUI updates from
 [GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)).
 
+## [Unreleased]
+
+### Added
+- **Updates of the backend on Windows.** The About tab says when there is a newer backend,
+  and "Update all" installs it without a new installer of GP Client, as on Linux. That
+  works from backend 1.9.1 on. The update ends every VPN connection of GP Client on the
+  computer, also one of another user, so the button asks for a second click
+  ([#67](https://github.com/techneut92/gp-client/issues/67)).
+
+### Changed
+- The installer for Windows leaves a newer backend that runs as it is, and says which
+  version will be there
+  ([#67](https://github.com/techneut92/gp-client/issues/67)).
+
 ## [2.2.0] - 2026-12-26
 
 GP Client now runs on Windows 11 too. The installer `gp-client-2.2.0-x64-setup.exe`

@@ -489,6 +489,9 @@ impl Actor {
         }
       }
       #[cfg(windows)]
+      // The update that replaces the backend asks for the gate at its end.
+      Wake::Inbox(Inbox::Backend(BackendEvent::Gate(_))) if self.core.backend_is_replaced() => {}
+      #[cfg(windows)]
       Wake::Inbox(Inbox::Backend(BackendEvent::Gate(read))) => self.set_gate(read),
       Wake::Inbox(Inbox::Lost) => self.on_lost(),
       Wake::Job(generation, event) => self.on_job(generation, event).await,
@@ -818,6 +821,11 @@ impl Actor {
 
   /// An adopted attempt ends without a notice and leaves no `ended`, which would reveal the window.
   fn end(&mut self, reason: DisconnectReason, refusal: Option<ProxyRefusal>) {
+    let reason = if self.core.backend_is_replaced() {
+      ended_by_update(reason)
+    } else {
+      reason
+    };
     let key = self.key();
     let ended = self.attempt.take();
     let adopted = ended.as_ref().is_some_and(Attempt::adopted);
@@ -1485,6 +1493,21 @@ impl Actor {
   }
 }
 
+/// The reason of an end while an update replaces the backend: the user started that, so a backend that stopped is not
+/// what went wrong.
+fn ended_by_update(reason: DisconnectReason) -> DisconnectReason {
+  let stopped = |failure: &Failure| failure.kind == FailureKind::BackendStopped;
+  match &reason {
+    // What a service that is told to stop says of its attempt.
+    DisconnectReason::ExternalRequest => DisconnectReason::User,
+    DisconnectReason::Failed { failure } if stopped(failure) => DisconnectReason::User,
+    DisconnectReason::Dropped {
+      failure: Some(failure), ..
+    } if stopped(failure) => DisconnectReason::User,
+    _ => reason,
+  }
+}
+
 /// Detect in the editor: a read-only `Probe` beside any attempt (R18).
 async fn editor_probe(core: &Arc<CoreState>, backend: &Backend, draft: Identity) -> ProbeOutcome {
   let mut target = match jobs::target(&draft) {
@@ -1570,6 +1593,37 @@ mod tests {
         "truncated": false},
       "transport": "esp", "skipped": [], "signIn": "interactive"
     }}))
+  }
+
+  #[test]
+  fn only_the_end_of_the_backend_belongs_to_its_update() {
+    let failure = |kind: FailureKind| Failure {
+      kind,
+      detail: String::new(),
+      server: None,
+      unsupported: None,
+    };
+    let failed = |kind| DisconnectReason::Failed { failure: failure(kind) };
+    let dropped = |kind| DisconnectReason::Dropped {
+      retries: 0,
+      failure: Some(failure(kind)),
+    };
+    for reason in [
+      DisconnectReason::User,
+      DisconnectReason::ExternalRequest,
+      failed(FailureKind::BackendStopped),
+      dropped(FailureKind::BackendStopped),
+    ] {
+      assert_eq!(ended_by_update(reason), DisconnectReason::User);
+    }
+    for reason in [
+      failed(FailureKind::PortalRejected),
+      dropped(FailureKind::Network),
+      DisconnectReason::SmartCardRemoved,
+      DisconnectReason::SessionEnded { message: None },
+    ] {
+      assert_eq!(ended_by_update(reason.clone()), reason);
+    }
   }
 
   fn ours(state: Option<VpnState>) -> Attempt {

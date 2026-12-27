@@ -1,6 +1,6 @@
 //! The backend screens (ui-main 11, 12, 1.16, 1.18): install or update the backend from C3's install
-//! table, or update this app when the backend is newer; Re-check asks the gate again. On Windows one
-//! installer brings both, so the screens say to run it and offer only Re-check.
+//! table, or update this app when the backend is newer; Re-check asks the gate again. On Windows the
+//! installer of the app brings a backend too, so the screens say to run it and offer only Re-check.
 
 use gp_client_core::session::snapshot::AppSnapshot;
 use gp_client_core::system::{InstallKind, InstallOption, InstallOutcome, ManualUpdate, SelfUpdateOutcome};
@@ -378,7 +378,11 @@ fn install_status(install: &Install) -> StatusLine {
       text: format!("{text}\n{}", detail.trim()),
       tone: Status::Error,
     },
-    InstallOutcome::Failed { .. } | InstallOutcome::Cancelled | InstallOutcome::ChecksumMismatch => StatusLine {
+    InstallOutcome::Failed { .. }
+    | InstallOutcome::Cancelled
+    | InstallOutcome::ChecksumMismatch
+    | InstallOutcome::NotRunning
+    | InstallOutcome::ConnectionBegan => StatusLine {
       text: text.to_owned(),
       tone: Status::Error,
     },

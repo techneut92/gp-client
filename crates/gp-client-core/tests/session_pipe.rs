@@ -6,15 +6,16 @@
 #[path = "session_harness.rs"]
 mod harness;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::protocol::{DisconnectReason, FailureKind, Secret};
 use gp_client_core::session::snapshot::{Challenge, ConnSnapshot, Phase, Step};
 use gp_client_core::session::{ChallengeAnswer, Notice, ProxyRefusal};
-use gp_client_core::system::{BackendGate, test_support};
+use gp_client_core::system::test_support::FakeHost;
+use gp_client_core::system::{BackendGate, InstallKind, InstallOutcome, test_support};
 use gp_client_core::{Bus, CoreOptions, Trust, Zeroizing};
 use gp_mock_service::Event;
 use harness::{
@@ -25,6 +26,7 @@ use harness::{
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::sync::mpsc;
 
 const NOTHING: &str = "// no steps";
 
@@ -162,6 +164,114 @@ fn a_backend_that_leaves_ends_the_attempt_and_is_missing_after_a_while() {
       gate_is(&s, BackendGate::Ok).await;
       s.connect_and_wait().await;
       s.disconnect_and_wait().await;
+      s.finish().await;
+    },
+  );
+}
+
+/// A session on a core that finds backend 1.9.1, whose program then runs until the test sends its exit code. The
+/// receiver tells that it runs.
+async fn updating(scenario: &str, api: &str) -> (Session, mpsc::UnboundedReceiver<()>, std::sync::mpsc::Sender<i32>) {
+  let (began, runs) = mpsc::unbounded_channel();
+  let (end, ended) = std::sync::mpsc::channel();
+  let ended = Mutex::new(ended);
+  let host = FakeHost {
+    elevated: Some(Box::new(move |_, arguments| {
+      assert_eq!(arguments, "update");
+      began.send(()).unwrap();
+      Ok(ended.lock().unwrap().recv().unwrap())
+    })),
+    ..test_support::windows()
+  };
+  let bus = Bus::Pipe {
+    name: pipe_name(),
+    trust: Trust::SameUser,
+  };
+  let start = |helper| test_support::start_with_updates(&dir(), CoreOptions { bus, helper }, host, api);
+  let s = Session::start_text_on(scenario, start).await;
+  let mut app = s.core.app();
+  tokio::time::timeout(
+    WAIT,
+    app.wait_for(|a| a.backend_update().is_some_and(|r| r.version == "1.9.1")),
+  )
+  .await
+  .expect("no update found")
+  .unwrap();
+  (s, runs, end)
+}
+
+/// The scenario of a backend of `version`.
+fn of_version(version: &str, steps: &str) -> String {
+  let version = json!({"property": "Version", "value": format!("{version} (mock)")});
+  format!("{version}\n{steps}")
+}
+
+/// An update ends the tunnel and the backend, as its user was told: the attempt ends as theirs, and however long it
+/// takes the app does not say that the backend is missing. It goes on with the new one by itself.
+#[test]
+fn an_update_of_the_backend_is_no_fault_and_the_app_goes_on_with_the_new_one() {
+  isolated(
+    "an_update_of_the_backend_is_no_fault_and_the_app_goes_on_with_the_new_one",
+    None,
+    || async {
+      let releases = test_support::serve(test_support::program_release("1.9.1", b"the program")).await;
+      let connected = [
+        password_connect(1, 0),
+        emit(1, connected_state(session_info(), "interactive")),
+      ];
+      let (mut s, mut runs, end) = updating(&of_version("1.9.0", &connected.join("\n")), &releases.url()).await;
+      s.save(identity(AuthMethod::Password)).await;
+      s.connect_and_wait().await;
+
+      let outcome = s.core.install_backend(InstallKind::Windows);
+      runs.recv().await.unwrap();
+      assert_eq!(
+        s.core.conn().borrow().phase,
+        Phase::Connected,
+        "until the program ends it"
+      );
+      s.stop_mock().await;
+      s.ended_by_user().await;
+      // The gate of a backend that left by itself says after 5 s that it is missing.
+      tokio::time::sleep(Duration::from_secs(8)).await;
+      assert_eq!(s.core.app().borrow().system.gate, Some(BackendGate::Ok));
+
+      s.start_mock(&of_version("1.9.1", &one_round())).await;
+      end.send(0).unwrap();
+      assert_eq!(outcome.await.unwrap(), InstallOutcome::Installed { reboot: false });
+      let app = s.core.app().borrow().clone();
+      assert_eq!(app.system.gate, Some(BackendGate::Ok));
+      assert_eq!(app.system.backend.as_ref().unwrap().version, "1.9.1 (mock)");
+      assert_eq!(app.backend_update(), None);
+      s.connect_and_wait().await;
+      s.disconnect_and_wait().await;
+      assert!(!s.notices().iter().any(ended), "{:?}", s.notices());
+      s.finish().await;
+    },
+  );
+}
+
+/// After an update that left no backend, the app says so and finds the one that somebody repairs.
+#[test]
+fn an_update_that_leaves_no_backend_says_that_it_is_missing() {
+  isolated(
+    "an_update_that_leaves_no_backend_says_that_it_is_missing",
+    None,
+    || async {
+      let releases = test_support::serve(test_support::program_release("1.9.1", b"the program")).await;
+      let (mut s, mut runs, end) = updating(&of_version("1.9.0", NOTHING), &releases.url()).await;
+      let outcome = s.core.install_backend(InstallKind::Windows);
+      runs.recv().await.unwrap();
+      leave(&mut s).await;
+      end.send(3).unwrap();
+      assert_eq!(outcome.await.unwrap(), InstallOutcome::NotRunning);
+      gate_is(&s, BackendGate::Missing).await;
+      s.start_mock(&of_version("1.9.0", NOTHING)).await;
+      gate_is(&s, BackendGate::Ok).await;
+      assert!(
+        s.core.app().borrow().backend_update().is_some(),
+        "it is still to be installed"
+      );
       s.finish().await;
     },
   );

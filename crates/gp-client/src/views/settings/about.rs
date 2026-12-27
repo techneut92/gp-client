@@ -4,8 +4,9 @@
 //! (S1), a missing backend reads "not installed" (S2), "Updated" and Restart follow only an app that
 //! installed itself (S3, S4), a backend-only update hides "Update all" (S5), a backend failure skips the
 //! app (S6), and "Check again" waits for the running check (S18). The run of "Update all" lives in the
-//! store, so a re-created window shows it where it is. On Windows one installer updates both, as
-//! [`ONE_INSTALLER`] says, and a missing backend reads "not running": it can be installed and stopped.
+//! store, so a re-created window shows it where it is. On Windows an update of the backend ends every
+//! connection, which the button says first, and a missing backend reads "not running": it can be installed
+//! and stopped.
 
 use std::pin::pin;
 
@@ -32,12 +33,13 @@ use crate::theme::{gradient, motion, px, shadow, text_px};
 use crate::views::{RELEASES_URL, app_version};
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card::{self, DetailCard, DetailRow, Pill, Status, UpdateRow};
+use crate::widgets::confirm::ConfirmButton;
 use crate::widgets::focus_ring;
 use crate::widgets::icons::{self, Icon};
 use crate::widgets::wrap;
 
-/// On Windows the installer of the app brings the backend, so only the app is looked up and updated.
-const ONE_INSTALLER: bool = cfg!(windows);
+/// Windows has one way to install the app and one for the backend, so no row names it.
+const ONE_WAY_IN: bool = cfg!(windows);
 /// What a row without a value shows.
 const NONE: &str = "-";
 const DOT: &str = "\u{b7}";
@@ -122,6 +124,12 @@ pub(super) fn run_message(run: &UpdateRun) -> Option<(String, Status)> {
   if run.app == UpdateStep::Failed {
     return app.map(|text| (text, Status::Error));
   }
+  if matches!(
+    run.backend_outcome,
+    Some(InstallOutcome::Cancelled | InstallOutcome::ConnectionBegan)
+  ) {
+    return backend.map(|text| (text, Status::Neutral));
+  }
   if run.app_outcome == Some(SelfUpdateOutcome::Cancelled) {
     return app.map(|text| (text, Status::Neutral));
   }
@@ -169,7 +177,6 @@ pub(super) fn backend_cell(app: &AppSnapshot) -> Cell {
     None => Cell::Init,
     Some(BackendGate::Missing | BackendGate::Untrusted) => Cell::Missing,
     Some(_) => match &app.updates.backend {
-      None if ONE_INSTALLER => Cell::Current,
       None => Cell::Init,
       Some(Err(e)) => Cell::CheckFailed(*e),
       Some(Ok(_)) => match app.backend_update() {
@@ -289,10 +296,10 @@ fn flatpak_runtime(app: &AppSnapshot) -> Option<String> {
   }
 }
 
-/// The app's rows: its version, how it was installed where there is more than one way, and whether an update waits.
+/// The app's rows: its version, how it was installed, and whether an update waits.
 fn app_rows(app: &AppSnapshot) -> Vec<DetailRow> {
   let mut rows = vec![DetailRow::new(i18n::settings_lbl_version(), app_version())];
-  if !ONE_INSTALLER {
+  if !ONE_WAY_IN {
     rows.push(DetailRow::new(i18n::settings_running_as(), running_as(app)));
     rows.extend(flatpak_runtime(app).map(|runtime| DetailRow::new(i18n::settings_flatpak_runtime(), runtime)));
   }
@@ -301,7 +308,7 @@ fn app_rows(app: &AppSnapshot) -> Vec<DetailRow> {
   rows
 }
 
-/// The backend's rows, as [`app_rows`]; its version alone where it comes with the app.
+/// The backend's rows, as [`app_rows`].
 fn backend_rows(app: &AppSnapshot) -> Vec<DetailRow> {
   let version = DetailRow::new(i18n::settings_lbl_version(), backend_text(app));
   let mut rows = vec![if backend_cell(app) == Cell::Missing {
@@ -309,12 +316,12 @@ fn backend_rows(app: &AppSnapshot) -> Vec<DetailRow> {
   } else {
     version
   }];
-  if !ONE_INSTALLER {
+  if !ONE_WAY_IN {
     let kind = app.system.install_kind.map_or(NONE, InstallKind::as_str);
     rows.push(DetailRow::new(i18n::settings_install_type(), kind));
-    let (updates, color) = updates_value(&backend_cell(app), app.updates.checking);
-    rows.push(DetailRow::new(i18n::settings_updates(), updates).color(color));
   }
+  let (updates, color) = updates_value(&backend_cell(app), app.updates.checking);
+  rows.push(DetailRow::new(i18n::settings_updates(), updates).color(color));
   rows
 }
 
@@ -552,18 +559,28 @@ impl SettingsView {
       .or_else(|| standing_message(app));
     let running = run.running();
     let restart = run.restart();
-    let update_all = (!plan(app, run).is_empty() && restart.is_none()).then(|| {
-      Button::new("settings-update-all", Kind::Action)
+    let plan = plan(app, run);
+    // Also without a connection here: that of another user of this computer ends too, and the backend does not show
+    // it. The installer of the app asks by itself.
+    let asks = cfg!(windows) && !running && plan.backend.is_some();
+    let update_all = (!plan.is_empty() && restart.is_none()).then(|| {
+      let (id, update) = ("settings-update-all", handler(cx, |this, _, cx| this.update_all(cx)));
+      if asks {
+        let (label, armed) = (i18n::settings_update_all(), i18n::settings_update_disconnects());
+        return ConfirmButton::new(id, Kind::Action, label, armed, update)
+          .compact()
+          .into_any_element();
+      }
+      Button::new(id, Kind::Action)
         .compact()
         .label(if running {
           i18n::settings_updating()
-        } else if ONE_INSTALLER {
-          i18n::main_update_btn()
         } else {
           i18n::settings_update_all()
         })
         .disabled(running)
-        .on_click(handler(cx, |this, _, cx| this.update_all(cx)))
+        .on_click(update)
+        .into_any_element()
     });
     let restart = restart.map(|what| {
       Button::new("settings-restart", Kind::Action)
@@ -590,17 +607,15 @@ impl SettingsView {
         Icon::Shield,
         i18n::settings_app_section(),
         app_row,
-        ONE_INSTALLER,
+        false,
       ))
-      .children((!ONE_INSTALLER).then(|| {
-        update_row(
-          "settings-row-backend",
-          Icon::Backend,
-          i18n::settings_backend_section(),
-          backend_row,
-          true,
-        )
-      }))
+      .child(update_row(
+        "settings-row-backend",
+        Icon::Backend,
+        i18n::settings_backend_section(),
+        backend_row,
+        true,
+      ))
       .child(
         div()
           .px(px(14.))
@@ -946,6 +961,8 @@ mod tests {
     for outcome in [
       InstallOutcome::Cancelled,
       InstallOutcome::ChecksumMismatch,
+      InstallOutcome::NotRunning,
+      InstallOutcome::ConnectionBegan,
       InstallOutcome::Failed {
         detail: "exit 1".into(),
       },
@@ -953,9 +970,15 @@ mod tests {
     ] {
       let mut run = both();
       let text = i18n::install_outcome_settings(&install_named(&outcome), "1.7.1");
+      let left = outcome == InstallOutcome::ConnectionBegan || (cfg!(windows) && outcome == InstallOutcome::Cancelled);
+      let (backend, tone) = if left {
+        (UpdateStep::Idle, Status::Neutral)
+      } else {
+        (UpdateStep::Failed, Status::Error)
+      };
       assert!(!run.backend_finished(outcome));
-      assert_eq!((run.backend, run.app), (UpdateStep::Failed, UpdateStep::Skipped));
-      assert_eq!(run_message(&run), Some((text, Status::Error)));
+      assert_eq!((run.backend, run.app), (backend, UpdateStep::Skipped));
+      assert_eq!(run_message(&run), Some((text, tone)));
       assert_eq!(run.restart(), None);
     }
     assert_eq!(

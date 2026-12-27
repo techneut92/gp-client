@@ -1,19 +1,25 @@
 //! Headless tests of the settings window: the rail, the keys, the saves and their toast, the update
 //! flows on a served core with every outcome it gives (design 7.2), and the copies.
 
+#[cfg(windows)]
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
+#[cfg(windows)]
+use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use gp_client_core::config::{ConfigError, LocaleChoice, TrayIcon};
 use gp_client_core::identity::AuthMethod;
-use gp_client_core::session::snapshot::{AppSnapshot, IdentitySummary};
+use gp_client_core::session::snapshot::{AppSnapshot, IdentitySummary, Phase};
 use gp_client_core::system::test_support::{
   Answer, FakeHost, INSTALL, Reply, SELF_UPDATE, Served, Server, app_releases, backend_releases, bundle, fedora,
   fedora_atomic, for_backend, serve,
 };
+#[cfg(windows)]
+use gp_client_core::system::test_support::{program_release, windows as windows_host};
 use gp_client_core::system::{
   APP_VERSION, BackendGate, BackendInfo, InstallKind, InstallOutcome, Release, RestartKind, RunningAs,
   SelfUpdateOutcome,
@@ -290,6 +296,18 @@ fn click<B>(w: &mut Window<B>, selector: &'static str) {
   draw(&mut w.vcx);
 }
 
+/// "Update all", with the second click that an update of the backend takes on Windows.
+fn click_update<B>(w: &mut Window<B>) {
+  let backend = store_of(w, |store| {
+    about::plan(&store.app, &store.ui.settings_update).backend.is_some()
+  });
+  click(w, "button-settings-update-all");
+  if cfg!(windows) && backend {
+    assert!(!run(w).running(), "it asks first");
+    click(w, "button-settings-update-all");
+  }
+}
+
 fn scroll_to<B>(w: &mut Window<B>, tab: SettingsTab, y: f32) {
   let handle = read(w, |view| view.scroll[&tab].clone());
   handle.set_offset(point(px(0.), px(y)));
@@ -377,7 +395,7 @@ impl Window<Live> {
 
   /// "Update all", run by core to its end.
   fn update_all(&mut self) -> UpdateRun {
-    click(self, "button-settings-update-all");
+    click_update(self);
     settle(self, "the run's end", |store, _| !store.ui.settings_update.running());
     run(self)
   }
@@ -573,7 +591,7 @@ fn support_opens_the_links_and_copies_the_address(cx: &mut TestAppContext) {
 fn update_all_counts_the_seconds_and_a_re_created_window_shows_the_run(cx: &mut TestAppContext) {
   let mut w = open(snapshot(&newer_app(), "1.7.1"), SettingsTab::About, cx);
   sent(&mut w);
-  click(&mut w, "button-settings-update-all");
+  click_update(&mut w);
   let started = run(&mut w);
   assert_eq!(
     (started.backend, started.app),
@@ -748,7 +766,80 @@ fn update_all_installs_the_backend_then_opens_the_release_page(cx: &mut TestAppC
   assert!(!shown(&mut w, "button-settings-restart"), "S3: nothing to restart");
 }
 
-/// One installer brings the app and the backend, so there is one row and one button for both.
+/// On Windows an update of the backend ends every connection, also that of another user, which this app does not see.
+/// So the button always asks first. On Linux the backend waits for their end.
+#[gpui_kit::test]
+fn an_update_that_ends_every_connection_takes_a_second_click(cx: &mut TestAppContext) {
+  let mut w = open(snapshot(APP_VERSION, "1.7.1"), SettingsTab::About, cx);
+  sent(&mut w);
+  for phase in [Phase::Idle, Phase::Authenticating, Phase::Connected] {
+    w.backing.conn.send_modify(|conn| conn.phase = phase);
+    draw(&mut w.vcx);
+    click(&mut w, "button-settings-update-all");
+    if cfg!(windows) {
+      assert!(sent(&mut w).is_empty());
+      assert!(!run(&mut w).running());
+      click(&mut w, "button-settings-update-all");
+    }
+    assert_eq!(sent(&mut w), ["install_backend"]);
+    // Core does not answer here, which ends the run.
+    draw(&mut w.vcx);
+    assert!(!run(&mut w).running());
+  }
+}
+
+/// The question of that button is longer than its usual text.
+#[test]
+fn the_update_button_stays_in_its_box_in_every_language() {
+  for locale in Locale::ALL {
+    with_locale(locale, || {
+      let mut w = open(snapshot(APP_VERSION, "1.7.1"), SettingsTab::About, &mut real_text());
+      click(&mut w, "button-settings-update-all");
+      let button = w.vcx.debug_bounds("button-settings-update-all").expect("the button");
+      let row = w.vcx.debug_bounds("settings-row-backend").expect("the row above it");
+      assert!(button.right() < row.right(), "{locale:?}: {button:?} below {row:?}");
+    });
+  }
+}
+
+#[cfg(windows)]
+#[gpui_kit::test]
+fn on_windows_the_program_of_the_backend_updates_it(cx: &mut TestAppContext) {
+  /// The user says no to Windows.
+  const ERROR_CANCELLED: i32 = 1223;
+  let ends = Arc::new(AtomicI32::new(0));
+  let ended_with = Arc::clone(&ends);
+  let host = FakeHost {
+    elevated: Some(Box::new(move |_, _| match ended_with.load(Ordering::SeqCst) {
+      ERROR_CANCELLED => Err(io::Error::from_raw_os_error(ERROR_CANCELLED)),
+      code => Ok(code),
+    })),
+    ..windows_host()
+  };
+  let mut w = open_served(host, program_release("1.7.1", b"the program"), SettingsTab::About, cx);
+  w.backend_runs();
+  assert!(shown(&mut w, "rail-about-badge"));
+  for (end, outcome, selector) in [
+    (ERROR_CANCELLED, InstallOutcome::Cancelled, "settings-status-neutral"),
+    (3, InstallOutcome::NotRunning, "settings-status-error"),
+    (0, InstallOutcome::Installed { reboot: false }, "settings-status-ok"),
+  ] {
+    ends.store(end, Ordering::SeqCst);
+    let ended = w.update_all();
+    assert_eq!(
+      (ended.backend_outcome.as_ref(), ended.app),
+      (Some(&outcome), UpdateStep::Idle)
+    );
+    let text = i18n::install_outcome_settings(&outcome, "1.7.1");
+    assert_eq!(status_line(&mut w), Some((text, selector)));
+  }
+  assert!(!shown(&mut w, "rail-about-badge"));
+  assert!(
+    !shown(&mut w, "button-settings-update-all"),
+    "nothing is left to update"
+  );
+}
+
 #[cfg(windows)]
 #[gpui_kit::test]
 fn on_windows_the_app_downloads_the_installer_and_runs_only_the_right_one(cx: &mut TestAppContext) {
@@ -760,15 +851,10 @@ fn on_windows_the_app_downloads_the_installer_and_runs_only_the_right_one(cx: &m
     path if path.ends_with("-x64-setup.exe") => Reply::Bytes(b"another program".to_vec()),
     _ => Reply::Json(200, listing.clone()),
   };
-  let mut w = open_served(
-    gp_client_core::system::test_support::windows(),
-    reply,
-    SettingsTab::About,
-    cx,
-  );
+  let mut w = open_served(windows_host(), reply, SettingsTab::About, cx);
   w.backend_runs();
   draw(&mut w.vcx);
-  assert!(shown(&mut w, "settings-row-app") && !shown(&mut w, "settings-row-backend"));
+  assert!(shown(&mut w, "settings-row-app") && shown(&mut w, "settings-row-backend"));
   assert!(shown(&mut w, "button-settings-copy-diagnostics"));
   let ended = w.update_all();
   assert_eq!((ended.backend, ended.app), (UpdateStep::Idle, UpdateStep::Failed));
@@ -792,18 +878,14 @@ fn every_backend_outcome_shows_its_text_and_a_failure_skips_the_app(cx: &mut Tes
     w.host().answer(INSTALL, answer);
     let ended = w.update_all();
     assert_eq!(ended.backend_outcome.as_ref(), Some(&outcome));
-    assert_eq!(
-      (ended.backend, ended.app),
-      (UpdateStep::Failed, UpdateStep::Skipped),
-      "S6"
-    );
-    assert_eq!(
-      status_line(&mut w),
-      Some((
-        i18n::install_outcome_settings(&outcome, "1.7.1"),
-        "settings-status-error"
-      ))
-    );
+    let (backend, line) = if cfg!(windows) && outcome == InstallOutcome::Cancelled {
+      (UpdateStep::Idle, "settings-status-neutral")
+    } else {
+      (UpdateStep::Failed, "settings-status-error")
+    };
+    assert_eq!((ended.backend, ended.app), (backend, UpdateStep::Skipped), "S6");
+    let text = i18n::install_outcome_settings(&outcome, "1.7.1");
+    assert_eq!(status_line(&mut w), Some((text, line)));
     assert!(shown(&mut w, "button-settings-update-all"), "it can run again");
   }
   w.host()

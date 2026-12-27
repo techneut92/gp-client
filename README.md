@@ -65,7 +65,7 @@ tunnel itself runs in the separate `gpservice` backend of
   Pop Shell and COSMIC. Works on Wayland and X11.
 - **Backend install and updates** from inside the app, for dnf, rpm-ostree,
   apt, pacman, zypper and apk systems, and update checks for GP Client itself.
-  On Windows one installer brings and updates both.
+  On Windows one installer brings both, and the app updates each of them.
 - **Fifteen languages**, from English, German and Spanish to Frisian and Welsh;
   see [Translations](#translations).
 
@@ -185,9 +185,10 @@ Windows 11; Setup says so when it is missing.
 Another VPN can use Wintun too. When connecting can remove or stop its network adapter, GP Client names that adapter and
 asks first. It asks once for each adapter.
 
-**To update**, choose "Update" in the About tab of the settings when there is a newer release, or run the newer installer
-yourself. A VPN connection ends, and you connect again afterwards. An older version does not go over a newer one: remove
-GP Client first.
+**To update**, choose "Update all" in the About tab of the settings when there is a newer release of GP Client or of the
+backend, or run the newer installer yourself. Windows asks for the rights of an administrator, for each of the two. A VPN
+connection ends, and you connect again afterwards. An older version of GP Client does not go over a newer one: remove GP
+Client first. A backend that is newer than the one in the installer stays.
 
 **To install without questions:** `/VERYSILENT /SUPPRESSMSGBOXES /AcceptWintunLicense=yes`. This closes GP Client and
 does not start it again. [`docs/packaging.md`](docs/packaging.md#windows) has the exit codes.
@@ -237,7 +238,8 @@ On another distribution, install its package from the
 [backend releases](https://github.com/techneut92/GlobalProtect-Service/releases).
 
 On Windows the installer of GP Client brings the backend as a service, and the
-backend screen leads to that installer.
+backend screen leads to that installer. Newer releases of the backend come from
+the About tab of the settings.
 
 ## The sign-in window
 

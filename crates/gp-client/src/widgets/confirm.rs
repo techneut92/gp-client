@@ -1,5 +1,5 @@
-//! The delete confirmation (M3): no overlay. The first click arms the button and changes its label;
-//! a second click within 3 s confirms, otherwise it disarms.
+//! The confirmation of a delete (M3), and of an update that ends every connection: no overlay. The first
+//! click arms the button and changes its label; a second click within 3 s confirms, otherwise it disarms.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -51,12 +51,13 @@ pub struct ConfirmButton {
   kind: Kind,
   label: SharedString,
   armed_label: SharedString,
+  compact: bool,
   disabled: bool,
   on_confirm: Handler,
 }
 
 impl ConfirmButton {
-  /// `armed_label` replaces `label` between the clicks (`manager_confirm_delete`).
+  /// `armed_label` replaces `label` between the clicks (`manager_confirm_delete`, `settings_update_disconnects`).
   pub fn new(
     id: impl Into<ElementId>,
     kind: Kind,
@@ -69,9 +70,15 @@ impl ConfirmButton {
       kind,
       label: label.into(),
       armed_label: armed_label.into(),
+      compact: false,
       disabled: false,
       on_confirm: Rc::new(on_confirm),
     }
+  }
+
+  pub fn compact(mut self) -> Self {
+    self.compact = true;
+    self
   }
 
   pub fn disabled(mut self, disabled: bool) -> Self {
@@ -86,7 +93,9 @@ impl RenderOnce for ConfirmButton {
     let state = window.use_keyed_state(key, cx, |_, _| Armed::default());
     let armed = state.read(cx).armed;
     let on_confirm = self.on_confirm;
-    Button::new(self.id, self.kind)
+    let button = Button::new(self.id, self.kind);
+    let button = if self.compact { button.compact() } else { button };
+    button
       .label(if armed { self.armed_label } else { self.label })
       .disabled(self.disabled)
       .on_click(move |window, cx| {

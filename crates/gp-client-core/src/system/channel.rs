@@ -221,7 +221,7 @@ mod tests {
       let expected = match kind {
         InstallKind::RpmOstree => ManualUpdate::Command("sudo rpm-ostree upgrade".to_owned()),
         InstallKind::Dnf => ManualUpdate::Command("sudo dnf upgrade gp-client".to_owned()),
-        InstallKind::Apt | InstallKind::Pacman | InstallKind::Zypper | InstallKind::Apk => page.clone(),
+        _ => page.clone(),
       };
       assert_eq!(manual_update(&COPR, Some(kind), &updates), expected, "{kind:?}");
       assert_eq!(manual_update(&FILE, Some(kind), &updates), page, "{kind:?}");

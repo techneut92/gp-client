@@ -22,10 +22,14 @@ use crate::cards::Cards;
 use crate::keyring::PinStore;
 use crate::runtime::{self, Bus, CoreOptions, CoreState, Env, LookForAdapters, lock};
 use crate::session::SessionCommand;
+#[cfg(windows)]
+use crate::session::snapshot::Phase;
 use crate::session::snapshot::{AppSnapshot, OtherAdapter};
 #[cfg(windows)]
 use crate::sso::handler::Links;
 
+#[cfg(windows)]
+pub use super::host::fake::Elevated;
 pub use super::host::fake::{Answer, Call, FakeHost};
 pub use super::updates::stub::{Reply, Server, serve};
 #[cfg(windows)]
@@ -46,6 +50,22 @@ pub fn app_releases(tags: &[&str]) -> String {
 /// A page of the backend's releases: the complete release of each tag.
 pub fn backend_releases(tags: &[&str]) -> String {
   stub::listing(&BACKEND, tags)
+}
+
+/// What a release server answers that has one release of the backend, with `program` for Windows, and none of this app.
+#[cfg(windows)]
+pub fn program_release(version: &str, program: &'static [u8]) -> impl Fn(&str) -> Reply + Send + Sync + use<> {
+  let name = super::install::program(version);
+  let page = backend_releases(&[&format!("v{version}")]);
+  let base = format!("/{}/releases/download/v{version}", BACKEND.slug);
+  let sums = format!("{}  {name}\n", crate::installer::sha256(program).expect("CNG answers"));
+  move |path| match path.strip_prefix(&base) {
+    Some("/SHA256SUMS") => Reply::Bytes(sums.clone().into()),
+    Some(asset) if asset[1..] == name => Reply::Bytes(program.to_vec()),
+    Some(_) => Reply::Json(404, String::new()),
+    None if for_backend(path) => Reply::Json(200, page.clone()),
+    None => Reply::Json(200, "[]".into()),
+  }
 }
 
 /// Whether a request to the release server asks for the backend's releases.
@@ -216,6 +236,20 @@ pub fn start_with_links(
   runtime::Core::start_in(options, env)
 }
 
+/// [`start`] on `host`, with the release server at `api`. Within a tokio runtime.
+#[cfg(windows)]
+pub fn start_with_updates(root: &Path, options: CoreOptions, host: FakeHost, api: &str) -> CoreHandle {
+  let started = runtime::build(options, env(root), &tokio::runtime::Handle::current());
+  tokio::spawn(crate::session::handle(Arc::clone(&started.state), started.session));
+  let lookup = Lookup {
+    may_find_none: true,
+    ..Lookup::at(api)
+  };
+  let handle = started.handle.clone();
+  tokio::spawn(run(started.state, started.system, handle, Arc::new(host), lookup));
+  started.handle
+}
+
 /// A core as tests start it (design 1.6), in `root`; the sign-in helper prints versions. Within a tokio
 /// runtime.
 pub(crate) fn build(root: &Path) -> runtime::Started {
@@ -272,7 +306,7 @@ impl Served {
     let lookup = Lookup {
       connect_timeout: timeout,
       timeout,
-      one_installer: host.os_name.is_some(),
+      may_find_none: host.os_name.is_some(),
       ..Lookup::at(api)
     };
     tokio::spawn(run(
@@ -300,6 +334,12 @@ impl Served {
   /// Writes what the session actor would, such as the backend gate and the running service's version.
   pub fn publish(&self, change: impl FnOnce(&mut AppSnapshot)) {
     self.state.app.send_modify(change);
+  }
+
+  /// The phase of the connection, as the session actor would write it.
+  #[cfg(windows)]
+  pub fn connection(&self, phase: Phase) {
+    self.state.conn.send_modify(|conn| conn.phase = phase);
   }
 
   /// The re-checks of the backend gate the session actor was asked for.

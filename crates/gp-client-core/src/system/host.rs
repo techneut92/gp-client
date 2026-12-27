@@ -37,8 +37,15 @@ pub(crate) trait Host: Send + Sync {
   fn spawn(&self, argv: &[String]) -> io::Result<()>;
   /// Runs the installer at `path` and gives its exit code. Blocking, for as long as its user takes.
   #[cfg(windows)]
-  fn run_installer(&self, path: &Path) -> io::Result<Option<i32>> {
-    Command::new(path).status().map(|status| status.code())
+  fn run_installer(&self, path: &Path) -> io::Result<i32> {
+    // Every process of Windows has a code.
+    Command::new(path).status().map(|status| status.code().unwrap_or(-1))
+  }
+  /// Runs `program` with `arguments` as an administrator and gives its exit code. Blocking, the question to the user
+  /// included.
+  #[cfg(windows)]
+  fn run_elevated(&self, program: &Path, arguments: &str) -> io::Result<i32> {
+    crate::elevated::run(program, arguments)
   }
 }
 
@@ -155,10 +162,15 @@ impl Default for Detected {
 /// origin, and for a native package on a host where a repository carries GP Client, that repository.
 pub(crate) fn detect(host: &dyn Host) -> Detected {
   if let Some(name) = host.os_name() {
+    #[cfg(windows)]
     return Detected {
       os_name: Some(name),
-      #[cfg(windows)]
+      install_kind: Some(InstallKind::Windows),
       running_as: windows(host.exe(), std::env::var_os("ProgramFiles").map(PathBuf::from)),
+    };
+    #[cfg(unix)]
+    return Detected {
+      os_name: Some(name),
       ..Detected::default()
     };
   }
@@ -441,6 +453,10 @@ pub(crate) mod fake {
     pub input: Option<String>,
   }
 
+  /// Gets the program and its arguments, and gives the exit code.
+  #[cfg(windows)]
+  pub type Elevated = Box<dyn Fn(&Path, &str) -> io::Result<i32> + Send + Sync>;
+
   /// Answers each command with the latest answer whose words start it, the last of them as a prefix; a
   /// command without one does not start.
   #[derive(Default)]
@@ -449,6 +465,9 @@ pub(crate) mod fake {
     pub exe: Option<PathBuf>,
     /// Of a Windows, which has no probe.
     pub os_name: Option<String>,
+    /// What a program does that runs as an administrator.
+    #[cfg(windows)]
+    pub elevated: Option<Elevated>,
     pub answers: Mutex<Vec<(Vec<String>, Answer)>>,
     pub calls: Mutex<Vec<Call>>,
   }
@@ -516,6 +535,12 @@ pub(crate) mod fake {
       self.record(argv, None);
       Ok(())
     }
+
+    #[cfg(windows)]
+    fn run_elevated(&self, program: &Path, arguments: &str) -> io::Result<i32> {
+      let run = self.elevated.as_ref().ok_or(io::ErrorKind::Unsupported)?;
+      run(program, arguments)
+    }
   }
 }
 
@@ -555,12 +580,12 @@ mod tests {
   /// Windows has no shell to ask: the app takes the name from the registry.
   #[cfg(windows)]
   #[test]
-  fn the_real_host_names_this_windows_and_no_package_manager() {
+  fn the_real_host_names_this_windows() {
     let detected = detect(&RealHost { flatpak: false });
     assert!(detected.os_name.is_some());
     assert_eq!(
       (detected.os_name, detected.install_kind),
-      (crate::edition::name(), None)
+      (crate::edition::name(), Some(InstallKind::Windows))
     );
   }
 

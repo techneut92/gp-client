@@ -4,7 +4,8 @@ Looks whether GP Client is installed as it should be. It only reads.
 
 .DESCRIPTION
 Run it twice: as a normal user, and as an administrator, who also sees the folder of the service. Start GP Client first
-to have its rights checked too. The exit code is 1 when something is wrong.
+to have its rights checked too. ServiceVersion is that of the installer, or a newer one that GP Client installed after
+it. The exit code is 1 when something is wrong.
 
 .EXAMPLE
 powershell -ExecutionPolicy RemoteSigned -File check-installed.ps1 -Version 2.0.1 -ServiceVersion 1.7.1
@@ -48,6 +49,9 @@ foreach ($file in @('wintun.dll', 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f
   @('LICENSE.txt', '183adac21e7d96c508c8fd34d394b7b6708bc81564ad1bad61ab66143a008cd2')) {
   Test-That "$($file[0]) is that of Wintun 0.14.1" ((Get-FileHash "$Folder\$($file[0])" -ErrorAction Ignore).Hash -eq $file[1])
 }
+
+$left = @('new', 'old', 'lock' | ForEach-Object { "gpservice.exe.$_" } | Where-Object { Test-Path "$Folder\$_" })
+Test-That 'nothing is left of an update of the service' (-not $left) ($left -join ', ')
 
 foreach ($program in @('gp-client.exe', "^gp-client $([regex]::Escape($Version))$"),
   @('gp-client-sso.exe', "^gp-client-sso $([regex]::Escape($Version)) \(.+\)$"),

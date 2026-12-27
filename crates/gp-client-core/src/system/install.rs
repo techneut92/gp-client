@@ -277,10 +277,22 @@ fn recipe(kind: InstallKind) -> &'static Recipe {
   RECIPES
     .iter()
     .find(|recipe| recipe.kind == kind)
-    .expect("every install kind has a recipe")
+    .expect("every package manager has a recipe")
+}
+
+/// The program of the backend for Windows, which puts itself in the place of the installed one.
+#[cfg(windows)]
+pub(crate) fn program(version: &str) -> String {
+  format!("gpservice-{version}-x64.exe")
+}
+
+#[cfg(windows)]
+pub(crate) fn assets(version: &str) -> Vec<String> {
+  vec![program(version)]
 }
 
 /// Every release asset of `version` that an install kind downloads on this machine.
+#[cfg(unix)]
 pub(crate) fn assets(version: &str) -> Vec<String> {
   let mut assets: Vec<String> = RECIPES.iter().map(|recipe| (recipe.asset)(version)).collect();
   assets.sort_unstable();
