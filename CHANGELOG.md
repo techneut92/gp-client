@@ -12,7 +12,7 @@ versions **independently** of the backend (which the GUI updates from
 
 ## [2.2.1] - 2026-12-27
 
-This release is for Windows 11. Nothing changes on Linux.
+This release is for Windows 11. On Linux only the library for D-Bus changes.
 
 ### Added
 - **Updates of the backend on Windows.** The About tab says when there is a newer backend,
@@ -26,6 +26,13 @@ This release is for Windows 11. Nothing changes on Linux.
 - The installer for Windows leaves a newer backend that runs as it is, and says which
   version will be there
   ([#67](https://github.com/techneut92/gp-client/issues/67)).
+
+### Security
+- On Linux another program could end the connection of GP Client with the backend, the tray
+  and the notifications with one D-Bus message
+  ([RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724)). zbus 6.9.0
+  ignores such a message. The libraries for portals, the keyring and screen readers still
+  use zbus 5.19, which has no fix yet: only programs of the same user reach those.
 
 ## [2.2.0] - 2026-12-26
 
