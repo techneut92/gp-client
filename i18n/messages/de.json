@@ -374,6 +374,7 @@
   "settings_backend_untrusted": "unbekanntes Programm",
   "settings_backend_update_failed": "Backend-Update fehlgeschlagen: {error}",
   "settings_backend_update_manual": "Für diesen Systemtyp gibt es kein Installationsprogramm. Installieren Sie das Backend v{version} von seiner Release-Seite.",
+  "settings_backend_update_no_service": "Backend-Update fehlgeschlagen, und der Dienst läuft jetzt nicht. Führen Sie das Installationsprogramm von GP Client noch einmal aus.",
   "settings_backend_updated": "Backend auf v{version} aktualisiert",
   "settings_backend_updated_pending": "Backend auf v{version} aktualisiert. Es wird aktiv, sobald Sie die Verbindung trennen.",
   "settings_backend_updated_reboot": "Backend auf v{version} aktualisiert, zum Abschließen den Computer neu starten",

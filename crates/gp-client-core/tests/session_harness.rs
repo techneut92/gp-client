@@ -635,6 +635,13 @@ impl Session {
     Self::with_mock(Some(mock)).await
   }
 
+  /// [`Session::start_text`] with a core of the test's own, which `start` gets the sign-in helper for.
+  #[cfg(windows)]
+  pub async fn start_text_on(text: &str, start: impl FnOnce(PathBuf) -> CoreHandle) -> Self {
+    let mock = serve(Scenario::parse(text, &[]).unwrap()).await;
+    Self::on(start, Some(mock)).await
+  }
+
   /// A backend with a scenario of its own, in the place of the one that was stopped.
   #[cfg(windows)]
   pub async fn start_mock(&mut self, text: &str) {
@@ -659,8 +666,12 @@ impl Session {
   }
 
   async fn with_mock(mock: Option<Mock>) -> Self {
+    Self::on(start_core, mock).await
+  }
+
+  async fn on(start: impl FnOnce(PathBuf) -> CoreHandle, mock: Option<Mock>) -> Self {
     gp_client_core::sso::set_strings("en", strings());
-    let core = start_core(fake_helper());
+    let core = start(fake_helper());
     let events = core.events();
     let conn = core.conn();
     let seen = Arc::new(Mutex::new(vec![conn.borrow().clone()]));

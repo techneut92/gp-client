@@ -374,6 +374,7 @@
   "settings_backend_untrusted": "prògram neo-aithnichte",
   "settings_backend_update_failed": "Cha deach leinn am backend ùrachadh: {error}",
   "settings_backend_update_manual": "Chan eil stàlaichear ann dhan t-seòrsa siostaim seo. Stàlaich backend v{version} o dhuilleag an sgaoilidh aige.",
+  "settings_backend_update_no_service": "Cha deach leinn am backend ùrachadh, agus chan eil an t-seirbheis a’ ruith a-nis. Ruith stàlaichear GP Client a-rithist.",
   "settings_backend_updated": "Chaidh am backend ùrachadh gu v{version}",
   "settings_backend_updated_pending": "Chaidh am backend ùrachadh gu v{version}. Gabhaidh e thairis nuair a dhì-cheanglas tu.",
   "settings_backend_updated_reboot": "Chaidh am backend ùrachadh gu v{version}. Ath-thòisich an coimpiutair gus crìoch a chur air",

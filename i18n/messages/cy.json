@@ -374,6 +374,7 @@
   "settings_backend_untrusted": "rhaglen anhysbys",
   "settings_backend_update_failed": "Methodd diweddaru'r backend: {error}",
   "settings_backend_update_manual": "Does dim rhaglen osod ar gyfer y math hwn o system. Gosodwch y backend v{version} o'i dudalen ryddhau.",
+  "settings_backend_update_no_service": "Methodd diweddaru'r backend, ac nid yw'r gwasanaeth yn rhedeg nawr. Rhedwch raglen osod GP Client unwaith eto.",
   "settings_backend_updated": "Backend wedi'i ddiweddaru i v{version}",
   "settings_backend_updated_pending": "Backend wedi'i ddiweddaru i v{version}. Bydd yn cymryd drosodd ar ôl i chi ddatgysylltu.",
   "settings_backend_updated_reboot": "Backend wedi'i ddiweddaru i v{version}, ond mae angen ailgychwyn i orffen",

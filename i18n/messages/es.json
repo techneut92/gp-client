@@ -374,6 +374,7 @@
   "settings_backend_untrusted": "programa desconocido",
   "settings_backend_update_failed": "No se pudo actualizar el backend: {error}",
   "settings_backend_update_manual": "No hay instalador para este tipo de sistema. Instala el backend v{version} desde la página de esa versión.",
+  "settings_backend_update_no_service": "No se pudo actualizar el backend y el servicio no se está ejecutando. Vuelve a ejecutar el instalador de GP Client.",
   "settings_backend_updated": "Backend actualizado a v{version}",
   "settings_backend_updated_pending": "Backend actualizado a v{version}. Entrará en funcionamiento cuando te desconectes.",
   "settings_backend_updated_reboot": "Backend actualizado a v{version}: reinicia el equipo para terminar de aplicarlo",

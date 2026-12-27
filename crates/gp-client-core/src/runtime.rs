@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use anyhow::Context as _;
@@ -194,6 +195,8 @@ pub(crate) struct CoreState {
   /// Those that an attempt still holds; a rename changes them.
   current_names: Mutex<Vec<Weak<Mutex<String>>>>,
   card_pins: Mutex<CardPins>,
+  /// An update that the user started ends the backend and brings another.
+  backend_replaced: AtomicBool,
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -279,6 +282,16 @@ impl CoreState {
     if let Err(e) = forgotten {
       tracing::warn!("a refused PIN stays in the vault: {e:?}");
     }
+  }
+
+  /// Whether a backend that leaves now, or is not there, is no fault.
+  pub(crate) fn backend_is_replaced(&self) -> bool {
+    self.backend_replaced.load(Ordering::SeqCst)
+  }
+
+  #[cfg(windows)]
+  pub(crate) fn replace_backend(&self, replaced: bool) {
+    self.backend_replaced.store(replaced, Ordering::SeqCst);
   }
 
   pub(crate) fn session_cookies(&self, identity: &str) -> SessionCookies {
@@ -441,6 +454,7 @@ pub(crate) fn build(options: CoreOptions, env: Env, runtime: &tokio::runtime::Ha
     session_cookies: Mutex::default(),
     current_names: Mutex::default(),
     card_pins: Mutex::default(),
+    backend_replaced: AtomicBool::default(),
   });
 
   let (commands, commands_rx) = mpsc::unbounded_channel();

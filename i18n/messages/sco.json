@@ -374,6 +374,7 @@
   "settings_backend_untrusted": "unkent program",
   "settings_backend_update_failed": "Couldna update the backend: {error}",
   "settings_backend_update_manual": "There's nae installer for this kind o system. Install backend v{version} fae its release page.",
+  "settings_backend_update_no_service": "Couldna update the backend, an the service isna rinnin noo. Rin the GP Client installer again.",
   "settings_backend_updated": "Backend updatit tae v{version}",
   "settings_backend_updated_pending": "Backend updatit tae v{version}. It taks ower efter ye disconnect.",
   "settings_backend_updated_reboot": "Backend updatit tae v{version}. Reboot tae feenish the update",

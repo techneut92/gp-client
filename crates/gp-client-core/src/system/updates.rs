@@ -33,18 +33,22 @@ pub(crate) struct Repo {
   usable: fn(&semver::Version) -> bool,
   /// The assets of a version that an update or install downloads beside `SHA256SUMS`.
   assets: fn(&str) -> Vec<String>,
+  /// Every version in use is this one or newer, so a release of it is no update.
+  oldest: &'static str,
 }
 
 pub(crate) const APP: Repo = Repo {
   slug: "techneut92/gp-client",
   usable: any_release,
   assets: app_assets,
+  oldest: APP_VERSION,
 };
 
 pub(crate) const BACKEND: Repo = Repo {
   slug: "techneut92/GlobalProtect-Service",
   usable: speaks_protocol_6,
   assets: install::assets,
+  oldest: FIRST_BACKEND,
 };
 
 fn any_release(_: &semver::Version) -> bool {
@@ -98,8 +102,9 @@ pub(crate) struct Lookup {
   /// The public API: through the system proxy and HTTPS only, redirects included. Off for a local
   /// test server, which serves plain HTTP and no proxy reaches.
   pub public: bool,
-  /// On Windows one installer brings the app and the backend, so only releases of the app are looked up.
-  pub one_installer: bool,
+  /// While no release has the assets of this app there is no update, which is no failure then. So it is on Windows,
+  /// for which the first releases have none.
+  pub may_find_none: bool,
 }
 
 impl Lookup {
@@ -111,7 +116,7 @@ impl Lookup {
       timeout: Duration::from_secs(10),
       ttl: Duration::from_secs(15 * 60),
       public: api.starts_with("https://"),
-      one_installer: false,
+      may_find_none: false,
     }
   }
 
@@ -160,11 +165,6 @@ impl Updates {
     }
   }
 
-  /// Whether releases of the backend are looked up too.
-  pub(crate) fn of_the_backend(&self) -> bool {
-    !self.lookup.one_installer
-  }
-
   /// The file `name` of release `version` of `repo`, which has at most `most` bytes. It takes as long as it needs,
   /// while something comes in.
   #[cfg(windows)]
@@ -201,9 +201,8 @@ impl Updates {
       return Ok(release);
     }
     let answer = match self.fetch(repo).await {
-      // Until a release has an installer, none is newer than this version.
-      Err(UpdateCheckError::NotFound) if self.lookup.one_installer && repo.slug == APP.slug => Ok(Release {
-        version: APP_VERSION.to_owned(),
+      Err(UpdateCheckError::NotFound) if self.lookup.may_find_none => Ok(Release {
+        version: repo.oldest.to_owned(),
         url: repo.releases(),
       }),
       answer => answer,
@@ -579,6 +578,7 @@ mod tests {
       slug,
       usable: any_release,
       assets: no_assets,
+      oldest: "0.0.0",
     }
   }
 
@@ -773,19 +773,18 @@ mod tests {
   /// this machine downloads, the previous release stays the answer.
   #[tokio::test]
   async fn a_release_counts_once_its_assets_are_uploaded() {
-    let without = |repo: &Repo, tag: &str, missing: &str| {
+    let without = |repo: &Repo, tag: &str, missing: usize| {
       let mut assets = (repo.assets)(tag.trim_start_matches('v'));
       assets.push(SUMS.to_owned());
-      assets.retain(|name| !name.contains(missing));
+      assets.remove(missing);
       stub::release(tag, &assets)
     };
-    let backend = serde_json::Value::from(vec![
-      without(&BACKEND, "v1.7.5", SUMS),
-      without(&BACKEND, "v1.7.4", ".deb"),
-      without(&BACKEND, "v1.7.3", ".apk"),
-      stub::complete(&BACKEND, "v1.7.2"),
-    ])
-    .to_string();
+    let mut backend: Vec<_> = (0..=(BACKEND.assets)("1.7.2").len())
+      .map(|missing| without(&BACKEND, &format!("v1.7.{}", missing + 3), missing))
+      .collect();
+    assert!(backend.len() >= 2, "a package and the sums");
+    backend.push(stub::complete(&BACKEND, "v1.7.2"));
+    let backend = serde_json::Value::from(backend).to_string();
     let other_arch = if std::env::consts::ARCH == "aarch64" {
       "x86_64"
     } else {
@@ -796,7 +795,7 @@ mod tests {
         "v2.2.0",
         &[format!("{}-{other_arch}.flatpak", crate::APP_ID), SUMS.to_owned()],
       ),
-      without(&APP, "v2.1.0", SUMS),
+      without(&APP, "v2.1.0", (APP.assets)("2.1.0").len()),
       stub::complete(&APP, "v2.0.1"),
     ])
     .to_string();

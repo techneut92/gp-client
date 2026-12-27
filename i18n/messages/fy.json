@@ -374,6 +374,7 @@
   "settings_backend_untrusted": "ûnbekend programma",
   "settings_backend_update_failed": "Backend-fernijing mislearre: {error}",
   "settings_backend_update_manual": "Gjin ynstallaasjeprogramma foar dit systeemtype. Ynstallearje backend v{version} fan de releaseside.",
+  "settings_backend_update_no_service": "Backend-fernijing mislearre, en de tsjinst draait no net. Fier it ynstallaasjeprogramma fan GP Client nochris út.",
   "settings_backend_updated": "Backend fernijd nei v{version}",
   "settings_backend_updated_pending": "Backend fernijd nei v{version}. Dy nimt it oer sa gau as jo de ferbining ferbrekke.",
   "settings_backend_updated_reboot": "Backend fernijd nei v{version} — start opnij op om de fernijing ôf te meitsjen",

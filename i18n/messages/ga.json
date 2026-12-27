@@ -374,6 +374,7 @@
   "settings_backend_untrusted": "ríomhchlár anaithnid",
   "settings_backend_update_failed": "Theip ar nuashonrú an chúlchórais: {error}",
   "settings_backend_update_manual": "Níl suiteálaí ann don chineál córais seo. Suiteáil cúlchóras v{version} óna leathanach eisiúna.",
+  "settings_backend_update_no_service": "Theip ar nuashonrú an chúlchórais, agus níl an tseirbhís ag rith anois. Rith an suiteálaí GP Client arís.",
   "settings_backend_updated": "Nuashonraíodh an cúlchóras go v{version}",
   "settings_backend_updated_pending": "Nuashonraíodh an cúlchóras go v{version}. Rachaidh sé i bhfeidhm nuair a dhícheanglóidh tú.",
   "settings_backend_updated_reboot": "Nuashonraíodh an cúlchóras go v{version}: atosaigh an ríomhaire chun críochnú",

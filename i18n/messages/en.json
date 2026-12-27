@@ -374,6 +374,7 @@
   "settings_backend_untrusted": "unknown program",
   "settings_backend_update_failed": "Backend update failed: {error}",
   "settings_backend_update_manual": "No installer for this system type. Install backend v{version} from its release page.",
+  "settings_backend_update_no_service": "Backend update failed, and the service does not run now. Run the GP Client installer again.",
   "settings_backend_updated": "Backend updated to v{version}",
   "settings_backend_updated_pending": "Backend updated to v{version}. It takes over after you disconnect.",
   "settings_backend_updated_reboot": "Backend updated to v{version} — reboot to finish applying it",

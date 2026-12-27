@@ -29,6 +29,9 @@ mod cards;
 #[cfg(windows)]
 #[path = "windows/edition.rs"]
 mod edition;
+#[cfg(windows)]
+#[path = "windows/elevated.rs"]
+mod elevated;
 mod handle;
 mod import;
 #[cfg(windows)]

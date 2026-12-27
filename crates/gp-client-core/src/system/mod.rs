@@ -16,6 +16,8 @@ pub mod test_support;
 mod updates;
 
 use std::cmp::Ordering;
+#[cfg(windows)]
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -23,6 +25,8 @@ pub use gp_sso::APP_VERSION;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::handle::CoreHandle;
+#[cfg(windows)]
+use crate::installer::NotRun;
 use crate::runtime::{Bus, CoreState};
 use crate::session::snapshot::{AppSnapshot, CoreEvent};
 use host::Host;
@@ -41,7 +45,7 @@ pub struct SystemInfo {
   pub gate: Option<BackendGate>,
   /// What the running service answered with the gate; `None` when it did not.
   pub backend: Option<BackendInfo>,
-  /// The host's package manager; `None` while detecting and on a host that is no install target.
+  /// What installs a backend on the host; `None` while detecting and on a host that is no install target.
   pub install_kind: Option<InstallKind>,
   /// Every install kind with its steps for [`AppSnapshot::backend_install_version`].
   pub install_options: Vec<InstallOption>,
@@ -129,7 +133,7 @@ pub enum RunningAs {
   /// A development build in a cargo target dir.
   Source,
   Other,
-  /// Windows: put there by the installer, which brings the backend too and updates both.
+  /// Windows: put there by the installer, which brings a backend too.
   #[cfg(windows)]
   Installer,
 }
@@ -179,6 +183,9 @@ pub enum InstallKind {
   Pacman,
   Zypper,
   Apk,
+  /// The backend's own program updates one that is there. It installs none, so no list has it.
+  #[cfg(windows)]
+  Windows,
 }
 
 impl InstallKind {
@@ -201,6 +208,8 @@ impl InstallKind {
       Self::Pacman => "pacman",
       Self::Zypper => "zypper",
       Self::Apk => "apk",
+      #[cfg(windows)]
+      Self::Windows => "windows",
     }
   }
 }
@@ -234,10 +243,12 @@ pub enum InstallOutcome {
   Installed { reboot: bool },
   /// Installed; a running gpservice still has an attempt or a tunnel.
   RestartPending,
-  /// pkexec dismissed or authentication failed.
+  /// pkexec dismissed or authentication failed, or the question of Windows for the rights refused.
   Cancelled,
   /// The `SHA256SUMS` check failed; nothing was installed.
   ChecksumMismatch,
+  /// It failed on Windows and left no backend running.
+  NotRunning,
   /// The last stderr line, at most 160 characters.
   Failed { detail: String },
 }
@@ -278,7 +289,7 @@ pub struct UpdateState {
   /// The latest GP Client release; `None` until a lookup answered.
   pub app: Option<Result<Release, UpdateCheckError>>,
   /// The newest backend release 2.0 can use, 1.x from [`FIRST_BACKEND`] on; `None` until a lookup
-  /// answered, and always on Windows, where the installer of the app brings the backend.
+  /// answered.
   pub backend: Option<Result<Release, UpdateCheckError>>,
   /// The last backend release a lookup found; a later failed lookup keeps it.
   pub backend_known: Option<Release>,
@@ -387,7 +398,7 @@ pub(crate) async fn handle(core: Arc<CoreState>, commands: mpsc::UnboundedReceiv
 fn release_lookup(bus: &Bus) -> Lookup {
   match bus {
     Bus::System => Lookup {
-      one_installer: cfg!(windows),
+      may_find_none: cfg!(windows),
       ..Lookup::at(updates::GITHUB_API)
     },
     Bus::Session => Lookup::nowhere(),
@@ -483,16 +494,10 @@ impl System {
       return;
     }
     let now = Instant::now();
-    let app = self.updates.latest(&updates::APP, force, now);
-    if !self.updates.of_the_backend() {
-      let app = app.await;
-      self.core.app.send_modify(|s| {
-        s.updates.checking = false;
-        s.updates.app = Some(app);
-      });
-      return;
-    }
-    let (app, backend) = tokio::join!(app, self.updates.latest(&updates::BACKEND, force, now));
+    let (app, backend) = tokio::join!(
+      self.updates.latest(&updates::APP, force, now),
+      self.updates.latest(&updates::BACKEND, force, now)
+    );
     self.core.app.send_modify(|s| {
       s.updates.checking = false;
       s.updates.app = Some(app);
@@ -512,6 +517,10 @@ impl System {
       self.core.app.send_modify(|s| record_backend(s, answer));
     }
     let version = self.core.app.borrow().backend_install_version();
+    #[cfg(windows)]
+    if kind == InstallKind::Windows {
+      return self.replace_service(&version).await;
+    }
     let Some(script) = install::script(kind, &version) else {
       return InstallOutcome::Failed {
         detail: format!("no install script for backend version {version}"),
@@ -526,6 +535,25 @@ impl System {
       self.core.app.send_modify(|s| record_install(s, &version));
       let _ = self.router.check_backend().await;
     }
+    outcome
+  }
+
+  /// Runs the program of backend `version`, which puts itself in the place of the installed one. The gate is read
+  /// again whatever came of that: the session held back that no backend was there in between.
+  #[cfg(windows)]
+  async fn replace_service(&self, version: &str) -> InstallOutcome {
+    let replacing = Arc::clone(&self.core);
+    let update = move |host: &dyn Host, program: &Path| {
+      replacing.replace_backend(true);
+      host.run_elevated(program, "update")
+    };
+    let ended = self.run_asset(&updates::BACKEND, version, install::program(version), update);
+    let outcome = crate::installer::install_outcome(ended.await);
+    if matches!(outcome, InstallOutcome::Installed { .. }) {
+      self.core.app.send_modify(|s| record_install(s, version));
+    }
+    let _ = self.router.check_backend().await;
+    self.core.replace_backend(false);
     outcome
   }
 
@@ -556,35 +584,44 @@ impl System {
     Ok(release.version)
   }
 
-  /// Runs the installer of the newest release, which is downloaded only when `SHA256SUMS` has it. It closes this app
-  /// when its user goes on, so an answer mostly means that they did not.
+  /// Runs the installer of the newest release. It closes this app when its user goes on, so an answer mostly means that
+  /// they did not.
   #[cfg(windows)]
   async fn update_by_installer(&self) -> SelfUpdateOutcome {
-    const MOST: usize = 256 * 1024 * 1024;
     let _one = self.busy.lock().await;
     let version = match self.newer_version().await {
       Ok(version) => version,
       Err(outcome) => return outcome,
     };
-    let name = channel::installer(&version);
-    let sums = self.updates.asset(&updates::APP, &version, script::SUMS, 64 * 1024);
-    let sum = match sums.await {
-      Ok(sums) => crate::installer::listed(&sums, &name),
-      Err(e) => return failed(&format!("{e:#}")),
-    };
-    let Some(sum) = sum else {
-      return failed(&format!("SHA256SUMS does not have {name}"));
-    };
-    let installer = match self.updates.asset(&updates::APP, &version, &name, MOST).await {
-      Ok(installer) => installer,
-      Err(e) => return failed(&format!("{e:#}")),
-    };
+    let installer = channel::installer(&version);
+    let ended = self.run_asset(&updates::APP, &version, installer, |host, path| {
+      host.run_installer(path)
+    });
+    crate::installer::self_update_outcome(ended.await)
+  }
+
+  /// Downloads the program `name` of release `version` of `repo`, only when `SHA256SUMS` has it, and gives the exit code
+  /// that it ended with when `start` ran it.
+  #[cfg(windows)]
+  async fn run_asset(
+    &self,
+    repo: &updates::Repo,
+    version: &str,
+    name: String,
+    start: impl FnOnce(&dyn Host, &Path) -> std::io::Result<i32> + Send + 'static,
+  ) -> Result<i32, NotRun> {
+    const MOST: usize = 256 * 1024 * 1024;
+    let failed = |e: anyhow::Error| NotRun::Failed(format!("{e:#}"));
+    let sums = self.updates.asset(repo, version, script::SUMS, 64 * 1024);
+    let sum = crate::installer::listed(&sums.await.map_err(failed)?, &name)
+      .ok_or_else(|| NotRun::Failed(format!("SHA256SUMS does not have {name}")))?;
+    let program = self.updates.asset(repo, version, &name, MOST).await.map_err(failed)?;
     let (host, folder) = (Arc::clone(&self.host), self.core.env.updates_dir.clone());
     tokio::task::spawn_blocking(move || {
-      crate::installer::run(&folder, &name, &installer, &sum, |path| host.run_installer(path))
+      crate::installer::run(&folder, &name, &program, &sum, |path| start(host.as_ref(), path))
     })
     .await
-    .unwrap_or_else(|e| failed(&format!("the update task failed: {e}")))
+    .unwrap_or_else(|e| Err(NotRun::Failed(format!("the update task failed: {e}"))))
   }
 
   /// Only a bundle install updates itself (R20), by its origin right before the update: the app may
@@ -972,7 +1009,7 @@ mod tests {
     let github = release_lookup(&Bus::System);
     assert_eq!(github.api.as_deref(), Some(updates::GITHUB_API));
     assert!(github.public);
-    assert_eq!(github.one_installer, cfg!(windows));
+    assert_eq!(github.may_find_none, cfg!(windows));
     assert_eq!(release_lookup(&Bus::Session).api, None);
 
     let root = tempfile::tempdir().unwrap();
@@ -1085,8 +1122,7 @@ mod tests {
       snapshot.app_update().map(|r| r.version.as_str()),
       Some(version.as_str())
     );
-    assert_eq!(snapshot.updates.backend, None, "the installer brings it");
-    assert_eq!(server.hits(), 1);
+    assert_eq!(server.hits(), 2, "the releases of the app and of the backend");
 
     assert_eq!(core.update_app().await.unwrap(), SelfUpdateOutcome::ChecksumMismatch);
     right.store(true, AtomicOrdering::SeqCst);
@@ -1115,23 +1151,92 @@ mod tests {
     let detail = format!("SHA256SUMS does not have {}", channel::installer(&version));
     let outcome = running.core.update_app().await.unwrap();
     assert_eq!(outcome, SelfUpdateOutcome::Failed { detail });
-    assert_eq!(server.hits(), 2, "the releases and the sums");
+    assert_eq!(server.hits(), 3, "the releases of both and the sums");
   }
 
   #[cfg(windows)]
   #[tokio::test]
-  async fn a_release_without_an_installer_is_no_update_and_no_failure() {
-    let server = serve(|_| Reply::Json(200, json_of(stub::release("v99.0.0", &["SHA256SUMS".into()])))).await;
+  async fn a_release_without_a_file_for_windows_is_no_update_and_no_failure() {
+    let server = serve(|path| {
+      let tag = if test_support::for_backend(path) {
+        "v1.9.9"
+      } else {
+        "v99.0.0"
+      };
+      Reply::Json(200, json_of(stub::release(tag, &["SHA256SUMS".into()])))
+    })
+    .await;
     let running = Served::start(test_support::windows(), &server.url(), Duration::from_secs(10));
+    running.publish(|s| run_backend(s, "1.9.0 (abcdef123)"));
     let snapshot = settle(&running.core, |s| s.updates.app.is_some()).await;
-    assert_eq!(snapshot.app_update(), None);
+    assert_eq!((snapshot.app_update(), snapshot.backend_update()), (None, None));
     assert_eq!(snapshot.updates.app.unwrap().unwrap().version, APP_VERSION);
+    assert_eq!(snapshot.updates.backend.unwrap().unwrap().version, FIRST_BACKEND);
     let hits = server.hits();
     let SelfUpdateOutcome::Failed { detail } = running.core.update_app().await.unwrap() else {
       panic!("there is nothing to update to");
     };
     assert!(detail.starts_with("no release newer than"), "{detail}");
     assert_eq!(server.hits(), hits, "the answer is kept");
+  }
+
+  /// A backend of `version` runs.
+  fn run_backend(s: &mut AppSnapshot, version: &str) {
+    s.system.gate = Some(BackendGate::Ok);
+    s.system.backend = Some(BackendInfo {
+      version: version.into(),
+      protocol: (5, 6),
+      features: Vec::new(),
+    });
+  }
+
+  /// The program of the newest backend is run as it was checked, and only the one that put itself in place is not
+  /// offered again. The gate is read again after each.
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn the_program_of_the_newest_backend_updates_the_one_that_runs() {
+    use windows_sys::Win32::Foundation::ERROR_CANCELLED;
+
+    let server = serve(test_support::program_release("1.9.1", b"the program")).await;
+    let ends: Arc<std::sync::Mutex<Vec<std::io::Result<i32>>>> = Arc::default();
+    let answers = Arc::clone(&ends);
+    let host = FakeHost {
+      elevated: Some(Box::new(move |program, arguments| {
+        assert_eq!(arguments, "update");
+        assert_eq!(program.file_name().unwrap(), "gpservice-1.9.1-x64.exe");
+        assert_eq!(std::fs::read(program).unwrap(), b"the program");
+        answers.lock().unwrap().pop().expect("it ran too often")
+      })),
+      ..test_support::windows()
+    };
+    let running = Served::start(host, &server.url(), Duration::from_secs(10));
+    let core = &running.core;
+    running.publish(|s| run_backend(s, "1.9.0 (abcdef123)"));
+    let snapshot = settle(core, |s| {
+      s.backend_update().is_some() && s.system.install_kind.is_some()
+    })
+    .await;
+    assert_eq!(snapshot.system.install_kind, Some(InstallKind::Windows));
+    let refused = std::io::Error::from_raw_os_error(ERROR_CANCELLED.cast_signed());
+    let failed = InstallOutcome::Failed {
+      detail: "gpservice update ended with 1".into(),
+    };
+    for (checks, (end, outcome)) in [
+      (Err(refused), InstallOutcome::Cancelled),
+      (Ok(1), failed),
+      (Ok(3), InstallOutcome::NotRunning),
+      (Ok(0), InstallOutcome::Installed { reboot: false }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+      assert!(core.app().borrow().backend_update().is_some(), "before {outcome:?}");
+      ends.lock().unwrap().push(end);
+      assert_eq!(core.install_backend(InstallKind::Windows).await.unwrap(), outcome);
+      assert_eq!(usize::from(running.checks()), checks + 1, "{outcome:?}");
+      assert!(!running.root().join("updates").exists());
+    }
+    assert_eq!(core.app().borrow().backend_update(), None);
   }
 
   #[cfg(windows)]
@@ -1395,14 +1500,7 @@ mod tests {
     );
     let running = Served::start(host, &server.url(), Duration::from_secs(10));
     let core = &running.core;
-    running.publish(|s| {
-      s.system.gate = Some(BackendGate::Ok);
-      s.system.backend = Some(BackendInfo {
-        version: "1.7.0 (abcdef123)".into(),
-        protocol: (5, 6),
-        features: Vec::new(),
-      });
-    });
+    running.publish(|s| run_backend(s, "1.7.0 (abcdef123)"));
     let snapshot = settle(core, |s| s.backend_update().is_some()).await;
     assert_eq!(snapshot.backend_update().map(|r| r.version.as_str()), Some("1.7.2"));
     let report = core.diagnostics().await.unwrap();

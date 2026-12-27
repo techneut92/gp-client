@@ -374,6 +374,7 @@
   "settings_backend_untrusted": "tuntematon ohjelma",
   "settings_backend_update_failed": "Taustapalvelun päivitys epäonnistui: {error}",
   "settings_backend_update_manual": "Tälle järjestelmätyypille ei ole asennusohjelmaa. Asenna taustapalvelu v{version} sen julkaisusivulta.",
+  "settings_backend_update_no_service": "Taustapalvelun päivitys epäonnistui, eikä palvelu ole nyt käynnissä. Suorita GP Clientin asennusohjelma uudelleen.",
   "settings_backend_updated": "Taustapalvelu päivitetty versioon v{version}",
   "settings_backend_updated_pending": "Taustapalvelu päivitetty versioon v{version}. Se tulee käyttöön, kun katkaiset yhteyden.",
   "settings_backend_updated_reboot": "Taustapalvelu päivitetty versioon v{version}. Viimeistele käynnistämällä tietokone uudelleen",

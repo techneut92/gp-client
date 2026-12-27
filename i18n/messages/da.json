@@ -374,6 +374,7 @@
   "settings_backend_untrusted": "ukendt program",
   "settings_backend_update_failed": "Backendopdateringen mislykkedes: {error}",
   "settings_backend_update_manual": "Der er intet installationsprogram til denne systemtype. Installer backend v{version} fra udgivelsessiden.",
+  "settings_backend_update_no_service": "Backendopdateringen mislykkedes, og tjenesten kører ikke nu. Kør installationsprogrammet til GP Client igen.",
   "settings_backend_updated": "Backend opdateret til v{version}",
   "settings_backend_updated_pending": "Backend opdateret til v{version}. Den tager over, når du afbryder forbindelsen.",
   "settings_backend_updated_reboot": "Backend opdateret til v{version}. Genstart for at fuldføre opdateringen.",

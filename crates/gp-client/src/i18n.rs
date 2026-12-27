@@ -522,6 +522,7 @@ pub(crate) fn install_outcome_main(outcome: &InstallOutcome) -> &'static str {
     InstallOutcome::RestartPending => main_install_restart_pending(),
     InstallOutcome::Cancelled => main_install_cancelled(),
     InstallOutcome::ChecksumMismatch => update_err_checksum(),
+    InstallOutcome::NotRunning => settings_backend_update_no_service(),
     InstallOutcome::Failed { .. } => main_install_failed(),
   }
 }
@@ -534,6 +535,7 @@ pub(crate) fn install_outcome_settings(outcome: &InstallOutcome, version: &str) 
     InstallOutcome::RestartPending => settings_backend_updated_pending(version),
     InstallOutcome::Cancelled => settings_backend_update_failed(main_install_cancelled()),
     InstallOutcome::ChecksumMismatch => settings_backend_update_failed(update_err_checksum()),
+    InstallOutcome::NotRunning => settings_backend_update_no_service().to_owned(),
     InstallOutcome::Failed { detail } => settings_backend_update_failed(detail),
   }
 }
@@ -556,6 +558,8 @@ pub(crate) fn install_kind(kind: InstallKind) -> &'static str {
     InstallKind::Pacman => install_kind_pacman(),
     InstallKind::Zypper => install_kind_zypper(),
     InstallKind::Apk => install_kind_apk(),
+    #[cfg(windows)]
+    InstallKind::Windows => "Windows",
   }
 }
 
@@ -577,6 +581,8 @@ pub(crate) fn install_note(kind: InstallKind) -> &'static str {
     InstallKind::Dnf | InstallKind::Apt | InstallKind::Pacman | InstallKind::Zypper | InstallKind::Apk => {
       install_note_default()
     }
+    #[cfg(windows)]
+    InstallKind::Windows => install_note_default(),
   }
 }
 
@@ -803,6 +809,8 @@ mod tests {
         for text in with_an_installer {
           assert_eq!(text.contains(installer(locale)), cfg!(windows), "{locale:?} {text}");
         }
+        let repair = settings_backend_update_no_service();
+        assert!(repair.contains(installer(locale)), "{locale:?} {repair}");
       });
     }
   }

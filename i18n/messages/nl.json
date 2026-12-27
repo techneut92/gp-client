@@ -374,6 +374,7 @@
   "settings_backend_untrusted": "onbekend programma",
   "settings_backend_update_failed": "Backend-update mislukt: {error}",
   "settings_backend_update_manual": "Geen installatieprogramma voor dit systeemtype. Installeer backend v{version} vanaf de releasepagina.",
+  "settings_backend_update_no_service": "Backend-update mislukt, en de service draait nu niet. Voer het installatieprogramma van GP Client nog een keer uit.",
   "settings_backend_updated": "Backend bijgewerkt naar v{version}",
   "settings_backend_updated_pending": "Backend bijgewerkt naar v{version}. Die neemt het over zodra je de verbinding verbreekt.",
   "settings_backend_updated_reboot": "Backend bijgewerkt naar v{version} — start opnieuw op om de update te voltooien",
