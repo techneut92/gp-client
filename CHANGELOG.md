@@ -10,7 +10,9 @@ Client, where the GUI and the `gpservice` backend were released in lockstep. Fro
 versions **independently** of the backend (which the GUI updates from
 [GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)).
 
-## [Unreleased]
+## [2.2.1] - 2026-12-27
+
+This release is for Windows 11. Nothing changes on Linux.
 
 ### Added
 - **Updates of the backend on Windows.** The About tab says when there is a newer backend,
@@ -20,6 +22,7 @@ versions **independently** of the backend (which the GUI updates from
   ([#67](https://github.com/techneut92/gp-client/issues/67)).
 
 ### Changed
+- The installer for Windows brings backend 1.9.1.
 - The installer for Windows leaves a newer backend that runs as it is, and says which
   version will be there
   ([#67](https://github.com/techneut92/gp-client/issues/67)).
