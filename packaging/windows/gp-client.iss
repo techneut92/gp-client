@@ -92,10 +92,16 @@ Name: "sv"; MessagesFile: "compiler:Languages\Swedish.isl,sv.isl"
 ; The list of an older version can name what is no longer in it.
 Type: filesandordirs; Name: "{app}\licenses"
 
+[UninstallDelete]
+; What "gpservice update" had beside its program when the power went.
+Type: files; Name: "{app}\gpservice.exe.new"
+Type: files; Name: "{app}\gpservice.exe.old"
+Type: files; Name: "{app}\gpservice.exe.lock"
+
 [Files]
 Source: "{#Stage}\gp-client.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\gp-client-sso.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Stage}\gpservice.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\gpservice.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not KeepsService
 Source: "{#Stage}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{tmp}\wintun\bin\amd64\wintun.dll"; DestDir: "{app}"; Hash: "{#WintunDllHash}"; Flags: external ignoreversion; Check: WintunNeeded
 Source: "{tmp}\wintun\LICENSE.txt"; DestDir: "{app}"; Hash: "{#WintunLicenseHash}"; Flags: external ignoreversion; Check: WintunNeeded
@@ -123,6 +129,8 @@ const
 var
   Known, Elevated: Boolean;
   Updating, Stopped, Copying, Copied, ServiceFailed: Boolean;
+  // The version of the service that is there, when that is newer than the one here and runs.
+  NewerService: String;
   Download: TDownloadWizardPage;
 
 function MessageBox(Owner: HWND; Text, Caption: String; Kind: UINT): Integer;
@@ -236,6 +244,37 @@ begin
   Result := StrToVersion(Text, Version);
 end;
 
+// GP Client also updates the service without Setup. One that does not run is replaced, whatever its version is: Setup is
+// the repair for it.
+procedure LookForNewerService;
+var
+  Output: TExecOutput;
+  Code: Integer;
+  Text: String;
+  There, New: Int64;
+begin
+  NewerService := '';
+  if CanReplace(Installed('gpservice.exe')) then
+    exit;
+  // The answer is "gpservice X.Y.Z (commit)". Only administrators can put another program there.
+  try
+    if ExecAndCaptureOutput(Installed('gpservice.exe'), '--version', '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code,
+         Output) and (GetArrayLength(Output.StdOut) > 0) then
+      Text := Output.StdOut[0];
+  except
+    Log(GetExceptionMessage);
+  end;
+  Delete(Text, 1, Pos(' ', Text));
+  Text := Copy(Text, 1, Pos(' ', Text) - 1);
+  if ReadVersion(Text, There) and ReadVersion('{#ServiceVersion}', New) and (ComparePackedVersion(There, New) > 0) then
+    NewerService := Text;
+end;
+
+function KeepsService: Boolean;
+begin
+  Result := NewerService <> '';
+end;
+
 function InitializeSetup: Boolean;
 var
   Text: String;
@@ -262,8 +301,14 @@ end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo,
   MemoTasksInfo: String): String;
+var
+  ServiceVersion: String;
 begin
-  Result := FmtMessage(CustomMessage('ReadyVersions'), ['{#Version}', '{#ServiceVersion}']) + NewLine + Space +
+  LookForNewerService;
+  ServiceVersion := '{#ServiceVersion}';
+  if KeepsService then
+    ServiceVersion := NewerService;
+  Result := FmtMessage(CustomMessage('ReadyVersions'), ['{#Version}', ServiceVersion]) + NewLine + Space +
     ExpandConstant('{#Dir}');
   if Updating then
     Result := Result + NewLine + NewLine + CustomMessage('ReadyUpdate');
@@ -328,6 +373,11 @@ begin
   end;
   if (Result <> '') or not FileExists(Installed('gpservice.exe')) then
     exit;
+  LookForNewerService;
+  if KeepsService then begin
+    Log(Format('gpservice %s stays, since it is newer than {#ServiceVersion}', [NewerService]));
+    exit;
+  end;
   Stopped := True;
   ServiceManager('stop');
   if not ServiceEnded then
@@ -342,6 +392,8 @@ begin
     Copying := True
   else if CurStep = ssPostInstall then begin
     Copied := True;
+    if KeepsService and not CanReplace(Installed('gpservice.exe')) then
+      exit;
     WizardForm.StatusLabel.Caption := CustomMessage('ServiceStarts');
     Code := Service('install');
     ServiceFailed := Code <> 0;
@@ -360,9 +412,10 @@ end;
 
 procedure DeinitializeSetup;
 begin
-  if not Stopped or Copied then
+  if Copied or not (Stopped or KeepsService) then
     exit;
-  ServiceManager('start');
+  if Stopped then
+    ServiceManager('start');
   if Copying then begin
     Log(CustomMessage('UpdateIncomplete'));
     // Not a box of Inno Setup: those close by themselves once Setup is ending.
