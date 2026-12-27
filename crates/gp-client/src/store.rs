@@ -286,15 +286,16 @@ impl UpdateRun {
   }
 
   /// Keeps the backend's outcome; returns whether the app's update runs now. A backend that did not
-  /// install skips the app (S6).
+  /// install skips the app (S6). On Windows one whose user said no is left as it was, like the app.
   pub(crate) fn backend_finished(&mut self, outcome: InstallOutcome) -> bool {
     let installed = matches!(
       outcome,
       InstallOutcome::Installed { .. } | InstallOutcome::RestartPending
     );
+    let left = cfg!(windows) && outcome == InstallOutcome::Cancelled;
     self.backend_outcome = Some(outcome);
     if !installed {
-      self.backend = UpdateStep::Failed;
+      self.backend = if left { UpdateStep::Idle } else { UpdateStep::Failed };
       if self.app == UpdateStep::Queued {
         self.app = UpdateStep::Skipped;
       }

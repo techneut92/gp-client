@@ -48,7 +48,6 @@ other_on_windows! {
   manager_certfile_placeholder => manager_certfile_placeholder_windows,
   manager_keyfile_placeholder => manager_keyfile_placeholder_windows,
   manager_rescan_tooltip => manager_rescan_tooltip_windows,
-  settings_about_desc => settings_about_desc_windows,
   settings_about_title => settings_nav_about,
   settings_not_installed => settings_not_installed_windows,
   settings_remember_unlock_desc => settings_remember_unlock_desc_windows,
@@ -533,6 +532,7 @@ pub(crate) fn install_outcome_settings(outcome: &InstallOutcome, version: &str) 
     InstallOutcome::Installed { reboot: false } => settings_backend_updated(version),
     InstallOutcome::Installed { reboot: true } => settings_backend_updated_reboot(version),
     InstallOutcome::RestartPending => settings_backend_updated_pending(version),
+    InstallOutcome::Cancelled if cfg!(windows) => main_install_cancelled().to_owned(),
     InstallOutcome::Cancelled => settings_backend_update_failed(main_install_cancelled()),
     InstallOutcome::ChecksumMismatch => settings_backend_update_failed(update_err_checksum()),
     InstallOutcome::NotRunning => settings_backend_update_no_service().to_owned(),
@@ -804,7 +804,6 @@ mod tests {
           main_backend_sub_update(),
           main_bknew_no_update(),
           main_bknew_sub(),
-          settings_about_desc(),
         ];
         for text in with_an_installer {
           assert_eq!(text.contains(installer(locale)), cfg!(windows), "{locale:?} {text}");
