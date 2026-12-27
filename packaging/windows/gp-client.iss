@@ -125,6 +125,15 @@ const
   // An installation that went well but for the service.
   ExitWithoutService = 10;
   MB_ICONERROR = $10;
+  SC_MANAGER_CONNECT = 1;
+  SERVICE_QUERY_STATUS = 4;
+  SERVICE_RUNNING = 4;
+
+type
+  // SERVICE_STATUS of Windows.
+  TServiceStatus = record
+    ServiceType, CurrentState, ControlsAccepted, ExitCode, SpecificExitCode, CheckPoint, WaitHint: DWORD;
+  end;
 
 var
   Known, Elevated: Boolean;
@@ -135,6 +144,15 @@ var
 
 function MessageBox(Owner: HWND; Text, Caption: String; Kind: UINT): Integer;
   external 'MessageBoxW@user32.dll stdcall';
+
+function OpenSCManager(Computer, Database: String; Access: DWORD): HANDLE;
+  external 'OpenSCManagerW@advapi32.dll stdcall';
+function OpenService(Manager: HANDLE; Name: String; Access: DWORD): HANDLE;
+  external 'OpenServiceW@advapi32.dll stdcall';
+function QueryServiceStatus(Opened: HANDLE; var Status: TServiceStatus): BOOL;
+  external 'QueryServiceStatus@advapi32.dll stdcall';
+function CloseServiceHandle(Opened: HANDLE): BOOL;
+  external 'CloseServiceHandle@advapi32.dll stdcall';
 
 // {app} has no value before the installation begins.
 function Installed(const Name: String): String;
@@ -190,6 +208,31 @@ begin
 #endif
 end;
 
+// Whether the service manager says that it runs. One that hangs while it starts or stops has its program open too.
+function ServiceRuns: Boolean;
+#ifdef Test
+begin
+  Result := Service('running') = 0;
+end;
+#else
+var
+  Manager, Opened: HANDLE;
+  Status: TServiceStatus;
+begin
+  Result := False;
+  Manager := OpenSCManager('', 'ServicesActive', SC_MANAGER_CONNECT);
+  if Manager = 0 then
+    exit;
+  Opened := OpenService(Manager, '{#ServiceName}', SERVICE_QUERY_STATUS);
+  if Opened <> 0 then begin
+    if QueryServiceStatus(Opened, Status) then
+      Result := Status.CurrentState = SERVICE_RUNNING;
+    CloseServiceHandle(Opened);
+  end;
+  CloseServiceHandle(Manager);
+end;
+#endif
+
 // The service says that it stopped a moment before its process ends. False when that takes too long.
 function ServiceEnded: Boolean;
 var
@@ -244,8 +287,8 @@ begin
   Result := StrToVersion(Text, Version);
 end;
 
-// GP Client also updates the service without Setup. One that does not run is replaced, whatever its version is: Setup is
-// the repair for it.
+// GP Client also updates the service without Setup. One that does not run, or hangs, is replaced, whatever its version
+// is: Setup is the repair for it.
 procedure LookForNewerService;
 var
   Output: TExecOutput;
@@ -254,7 +297,7 @@ var
   There, New: Int64;
 begin
   NewerService := '';
-  if CanReplace(Installed('gpservice.exe')) then
+  if not ServiceRuns then
     exit;
   // The answer is "gpservice X.Y.Z (commit)". Only administrators can put another program there.
   try
@@ -392,7 +435,7 @@ begin
     Copying := True
   else if CurStep = ssPostInstall then begin
     Copied := True;
-    if KeepsService and not CanReplace(Installed('gpservice.exe')) then
+    if KeepsService and ServiceRuns then
       exit;
     WizardForm.StatusLabel.Caption := CustomMessage('ServiceStarts');
     Code := Service('install');

@@ -300,7 +300,8 @@ texts, such as `de.isl`. `/LANG=de` chooses one from the command line.
    here, the old service starts again. Then Windows closes the app, which ends a VPN too. A service that is newer than
    the one of this installer and runs is not stopped, and keeps its program: the app had updated it. Its own
    `--version` says how new it is, and the page before the installation names it. The same version is put back, and so
-   is a service that does not run, since Setup is the repair for it.
+   is a service that the service manager of Windows does not call running, such as one that hangs while it starts:
+   Setup is the repair for it.
 4. It copies the files, and Cancel is off from here on. When a file cannot be replaced, Setup asks whether to try again,
    and a silent one stops. It then takes back the files that it added, but not those that it replaced, so an update that
    stops here leaves a mix of two versions. Setup starts the service that is there and says that it has to run again.
@@ -370,8 +371,9 @@ takes a certificate to sign with, which this project does not have.
 `build.ps1 -Test <folder> -Programs <folder>` makes the form for tests, from any builds of the three programs. It needs no
 rights, has another name and id, installs only below the temporary folder, makes no shortcut and no service, and leaves
 nothing after its removal. `test/service.cmd` stands for the service: it writes down what it was asked in `service.log`
-beside that folder, and fails when a file `fail-install` or `fail-uninstall` lies there. A newer `gpservice.exe` that
-runs from that folder stays, as the service does. `/WintunUrl=` gives another address for the download.
+beside that folder, and fails when a file `fail-install` or `fail-uninstall` lies there. A newer `gpservice.exe` in that
+folder stays, and with a file `fail-running`, for a service that does not run, it is replaced. `/WintunUrl=` gives
+another address for the download.
 
 The release workflow installs, updates, restarts and removes the service of the installer on its runner, without Setup and
 without Wintun. A failure there stops a release.
