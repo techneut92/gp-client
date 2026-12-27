@@ -28,6 +28,8 @@ use crate::handle::CoreHandle;
 #[cfg(windows)]
 use crate::installer::NotRun;
 use crate::runtime::{Bus, CoreState};
+#[cfg(windows)]
+use crate::session::snapshot::Phase;
 use crate::session::snapshot::{AppSnapshot, CoreEvent};
 use host::Host;
 use script::Exit;
@@ -249,6 +251,8 @@ pub enum InstallOutcome {
   ChecksumMismatch,
   /// It failed on Windows and left no backend running.
   NotRunning,
+  /// Not started on Windows, where it would end the connection that began after the user agreed.
+  ConnectionBegan,
   /// The last stderr line, at most 160 characters.
   Failed { detail: String },
 }
@@ -538,14 +542,20 @@ impl System {
     outcome
   }
 
-  /// Runs the program of backend `version`, which puts itself in the place of the installed one. The gate is read
-  /// again whatever came of that: the session held back that no backend was there in between.
+  /// Runs the program of backend `version`, which puts itself in the place of the installed one, unless a connection
+  /// began while it was downloaded. The gate is read again whatever came of that: the session held back that no
+  /// backend was there in between.
   #[cfg(windows)]
   async fn replace_service(&self, version: &str) -> InstallOutcome {
-    let replacing = Arc::clone(&self.core);
+    let core = Arc::clone(&self.core);
+    let idle = |core: &CoreState| core.conn.borrow().phase == Phase::Idle;
+    let was_idle = idle(&core);
     let update = move |host: &dyn Host, program: &Path| {
-      replacing.replace_backend(true);
-      host.run_elevated(program, "update")
+      if was_idle && !idle(&core) {
+        return Err(NotRun::ConnectionBegan);
+      }
+      core.replace_backend(true);
+      Ok(host.run_elevated(program, "update")?)
     };
     let ended = self.run_asset(&updates::BACKEND, version, install::program(version), update);
     let outcome = crate::installer::install_outcome(ended.await);
@@ -595,7 +605,7 @@ impl System {
     };
     let installer = channel::installer(&version);
     let ended = self.run_asset(&updates::APP, &version, installer, |host, path| {
-      host.run_installer(path)
+      Ok(host.run_installer(path)?)
     });
     crate::installer::self_update_outcome(ended.await)
   }
@@ -608,7 +618,7 @@ impl System {
     repo: &updates::Repo,
     version: &str,
     name: String,
-    start: impl FnOnce(&dyn Host, &Path) -> std::io::Result<i32> + Send + 'static,
+    start: impl FnOnce(&dyn Host, &Path) -> Result<i32, NotRun> + Send + 'static,
   ) -> Result<i32, NotRun> {
     const MOST: usize = 256 * 1024 * 1024;
     let failed = |e: anyhow::Error| NotRun::Failed(format!("{e:#}"));
@@ -1237,6 +1247,54 @@ mod tests {
       assert!(!running.root().join("updates").exists());
     }
     assert_eq!(core.app().borrow().backend_update(), None);
+  }
+
+  /// The user knows that the update ends the connection that there is, and chose one that begins after that last.
+  #[cfg(windows)]
+  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+  async fn a_connection_that_begins_during_the_download_stops_the_update() {
+    let (asked, mut downloads) = mpsc::unbounded_channel();
+    let (answer, answers) = std::sync::mpsc::channel();
+    let answers = std::sync::Mutex::new(answers);
+    let release = test_support::program_release("1.9.1", b"the program");
+    let server = serve(move |path| {
+      if path.ends_with(".exe") {
+        asked.send(()).unwrap();
+        answers.lock().unwrap().recv().unwrap();
+      }
+      release(path)
+    })
+    .await;
+    let runs = Arc::new(AtomicU16::new(0));
+    let ran = Arc::clone(&runs);
+    let host = FakeHost {
+      elevated: Some(Box::new(move |_, _| {
+        ran.fetch_add(1, AtomicOrdering::SeqCst);
+        Ok(0)
+      })),
+      ..test_support::windows()
+    };
+    let running = Served::start(host, &server.url(), Duration::from_secs(10));
+    running.publish(|s| run_backend(s, "1.9.0 (abcdef123)"));
+    settle(&running.core, |s| s.backend_update().is_some()).await;
+    for (before, then, outcome, expected) in [
+      (Phase::Idle, Phase::Preparing, InstallOutcome::ConnectionBegan, 0),
+      (
+        Phase::Connected,
+        Phase::Connected,
+        InstallOutcome::Installed { reboot: false },
+        1,
+      ),
+    ] {
+      running.connection(before);
+      let ended = running.core.install_backend(InstallKind::Windows);
+      downloads.recv().await.unwrap();
+      running.connection(then);
+      answer.send(()).unwrap();
+      assert_eq!(ended.await.unwrap(), outcome);
+      assert_eq!(runs.load(AtomicOrdering::SeqCst), expected);
+      assert!(!running.root().join("updates").exists());
+    }
   }
 
   #[cfg(windows)]

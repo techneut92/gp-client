@@ -1,4 +1,4 @@
-//! The confirmation of a delete (M3), and of an update that ends the connection: no overlay. The first
+//! The confirmation of a delete (M3), and of an update that ends every connection: no overlay. The first
 //! click arms the button and changes its label; a second click within 3 s confirms, otherwise it disarms.
 
 use std::rc::Rc;

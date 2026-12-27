@@ -15,8 +15,8 @@ versions **independently** of the backend (which the GUI updates from
 ### Added
 - **Updates of the backend on Windows.** The About tab says when there is a newer backend,
   and "Update all" installs it without a new installer of GP Client, as on Linux. That
-  works from backend 1.9.1 on. The update ends a VPN connection, so while there is one the
-  button asks for a second click
+  works from backend 1.9.1 on. The update ends every VPN connection of GP Client on the
+  computer, also one of another user, so the button asks for a second click
   ([#67](https://github.com/techneut92/gp-client/issues/67)).
 
 ### Changed

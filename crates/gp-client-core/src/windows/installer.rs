@@ -26,6 +26,8 @@ pub(crate) enum NotRun {
   ChecksumMismatch,
   /// The user refused it the rights of an administrator.
   Refused,
+  /// It would end a connection that its user began after they agreed to the update.
+  ConnectionBegan,
   Failed(String),
 }
 
@@ -46,16 +48,19 @@ pub(crate) fn run(
   name: &str,
   program: &[u8],
   sum: &str,
-  start: impl FnOnce(&Path) -> io::Result<i32>,
+  start: impl FnOnce(&Path) -> Result<i32, NotRun>,
 ) -> Result<i32, NotRun> {
   if sha256(program).as_deref() != Some(sum) {
     return Err(NotRun::ChecksumMismatch);
   }
   clear(folder);
   let path = folder.join(name);
-  let ended = place(&path, program).and_then(|_held| start(&path));
+  let ended = match place(&path, program) {
+    Ok(_held) => start(&path),
+    Err(e) => Err(e.into()),
+  };
   clear(folder);
-  Ok(ended?)
+  ended
 }
 
 /// Of the installer of this app. It asks for the rights that it needs, and closes this app before it replaces a file.
@@ -63,7 +68,7 @@ pub(crate) fn self_update_outcome(ended: Result<i32, NotRun>) -> SelfUpdateOutco
   match ended {
     Ok(0) => SelfUpdateOutcome::Installed,
     Ok(code) if NOTHING_DONE.contains(&code) => SelfUpdateOutcome::Cancelled,
-    Err(NotRun::Refused) => SelfUpdateOutcome::Cancelled,
+    Err(NotRun::Refused | NotRun::ConnectionBegan) => SelfUpdateOutcome::Cancelled,
     Err(NotRun::ChecksumMismatch) => SelfUpdateOutcome::ChecksumMismatch,
     Ok(code) => SelfUpdateOutcome::Failed {
       detail: format!("the installer ended with {code}"),
@@ -78,6 +83,7 @@ pub(crate) fn install_outcome(ended: Result<i32, NotRun>) -> InstallOutcome {
     Ok(0) => InstallOutcome::Installed { reboot: false },
     Ok(NO_SERVICE) => InstallOutcome::NotRunning,
     Err(NotRun::Refused) => InstallOutcome::Cancelled,
+    Err(NotRun::ConnectionBegan) => InstallOutcome::ConnectionBegan,
     Err(NotRun::ChecksumMismatch) => InstallOutcome::ChecksumMismatch,
     Ok(code) => InstallOutcome::Failed {
       detail: format!("gpservice update ended with {code}"),
@@ -191,7 +197,7 @@ mod tests {
         assert!(fs::write(path, "another").is_err());
         assert!(fs::remove_file(path).is_err());
         assert!(fs::rename(&folder, root.path().join("moved")).is_err());
-        ends
+        Ok(ends?)
       });
       assert_eq!(ended, expected);
       assert!(!folder.exists(), "nothing stays behind");

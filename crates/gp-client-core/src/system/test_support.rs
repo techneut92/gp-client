@@ -22,6 +22,8 @@ use crate::cards::Cards;
 use crate::keyring::PinStore;
 use crate::runtime::{self, Bus, CoreOptions, CoreState, Env, LookForAdapters, lock};
 use crate::session::SessionCommand;
+#[cfg(windows)]
+use crate::session::snapshot::Phase;
 use crate::session::snapshot::{AppSnapshot, OtherAdapter};
 #[cfg(windows)]
 use crate::sso::handler::Links;
@@ -332,6 +334,12 @@ impl Served {
   /// Writes what the session actor would, such as the backend gate and the running service's version.
   pub fn publish(&self, change: impl FnOnce(&mut AppSnapshot)) {
     self.state.app.send_modify(change);
+  }
+
+  /// The phase of the connection, as the session actor would write it.
+  #[cfg(windows)]
+  pub fn connection(&self, phase: Phase) {
+    self.state.conn.send_modify(|conn| conn.phase = phase);
   }
 
   /// The re-checks of the backend gate the session actor was asked for.

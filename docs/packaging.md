@@ -357,9 +357,11 @@ When both are newer the service goes first, and Windows asks for the rights of a
 | 2 | the options are wrong |
 | 3 | not updated, and no service runs now: the app says to run the installer again |
 
-This ends a VPN, so with a connection, or while it makes one, the app takes a second click before it starts. It waits
-for the exit code, and then connects to the new service by itself. Without a service, or with one that is too old or too
-new for the app, the first screen leads to the installer or to an update of the app.
+This ends every VPN of the service, also that of another user of the computer, which the service does not show to this
+one. So the app always takes a second click before it starts. When a connection begins after that, while the file still
+downloads, the app does not run the file and says why. It waits for the exit code, and then connects to the new service
+by itself. Without a service, or with one that is too old or too new for the app, the first screen leads to the
+installer or to an update of the app.
 
 The app writes both files without a mark of the web, so SmartScreen does not look at an update.
 

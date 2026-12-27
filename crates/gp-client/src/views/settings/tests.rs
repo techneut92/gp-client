@@ -296,6 +296,18 @@ fn click<B>(w: &mut Window<B>, selector: &'static str) {
   draw(&mut w.vcx);
 }
 
+/// "Update all", with the second click that an update of the backend takes on Windows.
+fn click_update<B>(w: &mut Window<B>) {
+  let backend = store_of(w, |store| {
+    about::plan(&store.app, &store.ui.settings_update).backend.is_some()
+  });
+  click(w, "button-settings-update-all");
+  if cfg!(windows) && backend {
+    assert!(!run(w).running(), "it asks first");
+    click(w, "button-settings-update-all");
+  }
+}
+
 fn scroll_to<B>(w: &mut Window<B>, tab: SettingsTab, y: f32) {
   let handle = read(w, |view| view.scroll[&tab].clone());
   handle.set_offset(point(px(0.), px(y)));
@@ -383,7 +395,7 @@ impl Window<Live> {
 
   /// "Update all", run by core to its end.
   fn update_all(&mut self) -> UpdateRun {
-    click(self, "button-settings-update-all");
+    click_update(self);
     settle(self, "the run's end", |store, _| !store.ui.settings_update.running());
     run(self)
   }
@@ -579,7 +591,7 @@ fn support_opens_the_links_and_copies_the_address(cx: &mut TestAppContext) {
 fn update_all_counts_the_seconds_and_a_re_created_window_shows_the_run(cx: &mut TestAppContext) {
   let mut w = open(snapshot(&newer_app(), "1.7.1"), SettingsTab::About, cx);
   sent(&mut w);
-  click(&mut w, "button-settings-update-all");
+  click_update(&mut w);
   let started = run(&mut w);
   assert_eq!(
     (started.backend, started.app),
@@ -754,13 +766,13 @@ fn update_all_installs_the_backend_then_opens_the_release_page(cx: &mut TestAppC
   assert!(!shown(&mut w, "button-settings-restart"), "S3: nothing to restart");
 }
 
-/// On Windows an update of the backend ends the connection, so the button asks first when there is one or an attempt to
-/// make one. On Linux the backend waits for its end.
+/// On Windows an update of the backend ends every connection, also that of another user, which this app does not see.
+/// So the button always asks first. On Linux the backend waits for their end.
 #[gpui_kit::test]
-fn an_update_that_ends_the_connection_takes_a_second_click(cx: &mut TestAppContext) {
+fn an_update_that_ends_every_connection_takes_a_second_click(cx: &mut TestAppContext) {
   let mut w = open(snapshot(APP_VERSION, "1.7.1"), SettingsTab::About, cx);
   sent(&mut w);
-  for phase in [Phase::Connected, Phase::Authenticating] {
+  for phase in [Phase::Idle, Phase::Authenticating, Phase::Connected] {
     w.backing.conn.send_modify(|conn| conn.phase = phase);
     draw(&mut w.vcx);
     click(&mut w, "button-settings-update-all");
@@ -774,10 +786,20 @@ fn an_update_that_ends_the_connection_takes_a_second_click(cx: &mut TestAppConte
     draw(&mut w.vcx);
     assert!(!run(&mut w).running());
   }
-  w.backing.conn.send_modify(|conn| conn.phase = Phase::Idle);
-  draw(&mut w.vcx);
-  click(&mut w, "button-settings-update-all");
-  assert_eq!(sent(&mut w), ["install_backend"], "nothing to end");
+}
+
+/// The question of that button is longer than its usual text.
+#[test]
+fn the_update_button_stays_in_its_box_in_every_language() {
+  for locale in Locale::ALL {
+    with_locale(locale, || {
+      let mut w = open(snapshot(APP_VERSION, "1.7.1"), SettingsTab::About, &mut real_text());
+      click(&mut w, "button-settings-update-all");
+      let button = w.vcx.debug_bounds("button-settings-update-all").expect("the button");
+      let row = w.vcx.debug_bounds("settings-row-backend").expect("the row above it");
+      assert!(button.right() < row.right(), "{locale:?}: {button:?} below {row:?}");
+    });
+  }
 }
 
 #[cfg(windows)]

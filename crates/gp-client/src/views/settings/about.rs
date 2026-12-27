@@ -4,7 +4,7 @@
 //! (S1), a missing backend reads "not installed" (S2), "Updated" and Restart follow only an app that
 //! installed itself (S3, S4), a backend-only update hides "Update all" (S5), a backend failure skips the
 //! app (S6), and "Check again" waits for the running check (S18). The run of "Update all" lives in the
-//! store, so a re-created window shows it where it is. On Windows an update of the backend ends the
+//! store, so a re-created window shows it where it is. On Windows an update of the backend ends every
 //! connection, which the button says first, and a missing backend reads "not running": it can be installed
 //! and stopped.
 
@@ -12,7 +12,7 @@ use std::pin::pin;
 
 use futures::future::{Either, select};
 use gp_client_core::CoreHandle;
-use gp_client_core::session::snapshot::{AppSnapshot, Phase};
+use gp_client_core::session::snapshot::AppSnapshot;
 use gp_client_core::system::{
   BackendGate, FlatpakInstall, FlatpakOrigin, InstallKind, InstallOutcome, RestartKind, RunningAs, SelfUpdateOutcome,
   UpdateCheckError, UpdateState,
@@ -80,11 +80,6 @@ pub(super) fn plan(app: &AppSnapshot, run: &UpdateRun) -> Plan {
   }
 }
 
-/// Whether `plan` ends a connection, or the attempt to make one. The installer of the app says that by itself.
-fn disconnects(plan: &Plan, phase: &Phase) -> bool {
-  cfg!(windows) && plan.backend.is_some() && *phase != Phase::Idle
-}
-
 /// A failure without a detail reads "unknown error".
 fn install_named(outcome: &InstallOutcome) -> InstallOutcome {
   match outcome {
@@ -129,7 +124,10 @@ pub(super) fn run_message(run: &UpdateRun) -> Option<(String, Status)> {
   if run.app == UpdateStep::Failed {
     return app.map(|text| (text, Status::Error));
   }
-  if run.backend_outcome == Some(InstallOutcome::Cancelled) {
+  if matches!(
+    run.backend_outcome,
+    Some(InstallOutcome::Cancelled | InstallOutcome::ConnectionBegan)
+  ) {
     return backend.map(|text| (text, Status::Neutral));
   }
   if run.app_outcome == Some(SelfUpdateOutcome::Cancelled) {
@@ -562,7 +560,9 @@ impl SettingsView {
     let running = run.running();
     let restart = run.restart();
     let plan = plan(app, run);
-    let asks = !running && disconnects(&plan, &store::entity(cx).read(cx).conn.phase);
+    // Also without a connection here: that of another user of this computer ends too, and the backend does not show
+    // it. The installer of the app asks by itself.
+    let asks = cfg!(windows) && !running && plan.backend.is_some();
     let update_all = (!plan.is_empty() && restart.is_none()).then(|| {
       let (id, update) = ("settings-update-all", handler(cx, |this, _, cx| this.update_all(cx)));
       if asks {
@@ -962,6 +962,7 @@ mod tests {
       InstallOutcome::Cancelled,
       InstallOutcome::ChecksumMismatch,
       InstallOutcome::NotRunning,
+      InstallOutcome::ConnectionBegan,
       InstallOutcome::Failed {
         detail: "exit 1".into(),
       },
@@ -969,7 +970,8 @@ mod tests {
     ] {
       let mut run = both();
       let text = i18n::install_outcome_settings(&install_named(&outcome), "1.7.1");
-      let (backend, tone) = if cfg!(windows) && outcome == InstallOutcome::Cancelled {
+      let left = outcome == InstallOutcome::ConnectionBegan || (cfg!(windows) && outcome == InstallOutcome::Cancelled);
+      let (backend, tone) = if left {
         (UpdateStep::Idle, Status::Neutral)
       } else {
         (UpdateStep::Failed, Status::Error)

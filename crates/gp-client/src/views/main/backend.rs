@@ -381,7 +381,8 @@ fn install_status(install: &Install) -> StatusLine {
     InstallOutcome::Failed { .. }
     | InstallOutcome::Cancelled
     | InstallOutcome::ChecksumMismatch
-    | InstallOutcome::NotRunning => StatusLine {
+    | InstallOutcome::NotRunning
+    | InstallOutcome::ConnectionBegan => StatusLine {
       text: text.to_owned(),
       tone: Status::Error,
     },

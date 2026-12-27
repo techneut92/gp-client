@@ -522,6 +522,7 @@ pub(crate) fn install_outcome_main(outcome: &InstallOutcome) -> &'static str {
     InstallOutcome::Cancelled => main_install_cancelled(),
     InstallOutcome::ChecksumMismatch => update_err_checksum(),
     InstallOutcome::NotRunning => settings_backend_update_no_service(),
+    InstallOutcome::ConnectionBegan => settings_backend_update_connection_began(),
     InstallOutcome::Failed { .. } => main_install_failed(),
   }
 }
@@ -536,6 +537,7 @@ pub(crate) fn install_outcome_settings(outcome: &InstallOutcome, version: &str) 
     InstallOutcome::Cancelled => settings_backend_update_failed(main_install_cancelled()),
     InstallOutcome::ChecksumMismatch => settings_backend_update_failed(update_err_checksum()),
     InstallOutcome::NotRunning => settings_backend_update_no_service().to_owned(),
+    InstallOutcome::ConnectionBegan => settings_backend_update_connection_began().to_owned(),
     InstallOutcome::Failed { detail } => settings_backend_update_failed(detail),
   }
 }
