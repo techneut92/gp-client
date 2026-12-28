@@ -87,8 +87,9 @@ test "$(%{buildroot}%{_bindir}/gp-client --version)" = "gp-client $(echo '%{vers
 %{_datadir}/icons/hicolor/256x256/apps/io.github.techneut92.GPClient.png
 
 %changelog
-* Sun Dec 27 2026 Dylan Westra <dylanwestra@gmail.com> - 2.2.1-1
-- On Windows the About tab installs a newer backend too. Nothing changes on Linux.
+* Mon Dec 28 2026 Dylan Westra <dylanwestra@gmail.com> - 2.2.1-1
+- On Windows the About tab installs a newer backend too.
+- zbus 6.9.0, for RUSTSEC-2026-0724.
 
 * Sat Dec 26 2026 Dylan Westra <dylanwestra@gmail.com> - 2.2.0-1
 - A smaller and more readable design.

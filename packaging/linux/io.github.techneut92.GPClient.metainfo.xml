@@ -380,9 +380,9 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
-    <release version="2.2.1" date="2026-12-27">
+    <release version="2.2.1" date="2026-12-28">
       <description>
-        <p>On Windows GP Client now also finds a newer backend and installs it from the About tab, as it does on Linux. Nothing changes on Linux. Requires backend 1.7.0; a proxy and the choice when keys are renewed need 1.8.0.</p>
+        <p>On Windows GP Client now also finds a newer backend and installs it from the About tab, as it does on Linux. On Linux only the library for D-Bus changes. Requires backend 1.7.0; a proxy and the choice when keys are renewed need 1.8.0.</p>
       </description>
     </release>
     <release version="2.2.0" date="2026-12-26">
