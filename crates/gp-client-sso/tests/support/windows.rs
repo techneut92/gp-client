@@ -49,6 +49,7 @@ const STRIP: i32 = 60;
 const SEEN: Duration = Duration::from_millis(500);
 const HELPER_WINDOW: &str = "GPClientSignIn";
 const DIALOG: &str = "#32770";
+const FOCUS_BOUND: Duration = Duration::from_secs(10);
 /// How long a test waits for the processes of WebView2 to give their folder free.
 const FOLDER_BOUND: Duration = Duration::from_secs(20);
 
@@ -191,15 +192,27 @@ impl Desktop {
         Key::Tab => VK_TAB,
         Key::Return => VK_RETURN,
       };
-      post_key(
-        focus(window).expect("nothing in the window of the helper has the focus"),
-        code,
-      );
+      post_key(focused(window), code);
       std::thread::sleep(Duration::from_millis(100));
     }
     if page {
       place(window, HWND_NOTOPMOST, LEFT_OF_ALL_SCREENS);
     }
+  }
+}
+
+/// What has the focus in `window`. The browser takes it in a process of its own, so it can come later than asked.
+fn focused(window: HWND) -> HWND {
+  let deadline = Instant::now() + FOCUS_BOUND;
+  loop {
+    if let Some(focus) = focus(window) {
+      return focus;
+    }
+    assert!(
+      Instant::now() < deadline,
+      "nothing in the window of the helper has the focus"
+    );
+    std::thread::sleep(Duration::from_millis(20));
   }
 }
 
