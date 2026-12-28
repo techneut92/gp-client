@@ -4,7 +4,12 @@ all-features = true
 
 [advisories]
 unmaintained = "workspace"
-ignore = []
+ignore = [
+  # Until a zbus 5.x with the fix is out (z-galaxy/zbus#2264). The connections with the system bus use zbus 6.9.0, which
+  # has it. zbus 5 comes with gpui and accesskit and talks only on the session bus, which only programs of the same user
+  # reach. They can end that connection, and nothing leaks.
+  { id = "RUSTSEC-2026-0724", reason = "no fixed zbus 5.x yet; it is used on the session bus alone" },
+]
 
 [licenses]
 allow = [

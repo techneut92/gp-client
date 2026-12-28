@@ -10,7 +10,7 @@ Client, where the GUI and the `gpservice` backend were released in lockstep. Fro
 versions **independently** of the backend (which the GUI updates from
 [GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)).
 
-## [2.2.1] - 2026-12-27
+## [2.2.1] - 2026-12-28
 
 This release is for Windows 11. On Linux only the library for D-Bus changes.
 
