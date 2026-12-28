@@ -1602,8 +1602,10 @@ fn a_proxy_that_stops_the_load_is_a_page_that_does_not_load() {
   let server = Server::https(LOCAL, pki.server(false), |_| Response::redirect(callback()));
   let wants = Policy::Login(PROXY_LOGIN.0, PROXY_LOGIN.1);
   let wrong = Some((PROXY_LOGIN.0, "S3cr3t-wrong"));
+  // The app answers once. WebView2 can give that answer on a second connection that it opens ahead.
+  let http = if cfg!(windows) { 2 } else { 1 };
   let cases = [
-    (Kind::Http, wants, wrong, 1),
+    (Kind::Http, wants, wrong, http),
     // GLib logs in on each connection, and WebKit opens one ahead of the load.
     (Kind::Socks5, wants, wrong, 2),
     (Kind::Http, wants, None, 0),
@@ -1663,7 +1665,8 @@ fn a_proxy_that_stops_the_load_is_a_page_that_does_not_load() {
       let failure = failure(&ended);
       assert_eq!(failure.kind, FailureKind::SignInLoadFailed, "{case}");
       assert_eq!(failure.server, Some(server.authority()), "{case}\n{}", ended.stderr);
-      assert!(proxy.seen().logins.len() <= logins + sent, "{case}");
+      let after = proxy.seen().logins.len();
+      assert!(after <= logins + sent, "{case}: {logins}, then {after}");
       assert!(proxy.seen().targets.is_empty(), "{case}");
     }
   }
