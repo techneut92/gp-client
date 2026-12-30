@@ -1257,6 +1257,8 @@ fn capture(text: &Arc<dyn PlatformTextSystem>, case: &Case, scale: f32, png: &Pa
   if let Some(dir) = png.parent() {
     std::fs::create_dir_all(dir)?;
   }
+  // The window is opaque, and the goldens are copies that stay in git.
+  let image = image::DynamicImage::from(image).into_rgb8();
   image.save(png).with_context(|| format!("writing {}", png.display()))
 }
 
