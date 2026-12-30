@@ -351,12 +351,7 @@ mod tests {
       let Size { width, height } = surface.size().map(f32::from);
       (width, height)
     });
-    let whole = if cfg!(any(windows, feature = "windows-design")) {
-      [(345., 618.), (534., 600.), (498., 600.)]
-    } else {
-      [(406., 721.), (616., 672.), (574., 679.)]
-    };
-    assert_eq!(drawn, whole);
+    assert_eq!(drawn, [(406., 721.), (616., 672.), (574., 679.)]);
   }
 
   #[test]

@@ -64,13 +64,6 @@ jobs:
           LANGUAGE: en
         run: cargo test -p gp-client --features capture --locked
 
-      # Windows has a smaller design. This draws it here, without goldens: every text of every language has to
-      # fit in it too.
-      - name: cargo test --features windows-design
-        env:
-          LANGUAGE: en
-        run: cargo test -p gp-client --features windows-design --locked
-
       # It compiles the fixtures of the captures and the views of the app in a program of its own.
       - name: Build the demo
         run: cargo build -p gp-client --features demo --bin demo --locked
@@ -80,9 +73,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: capture
-          path: |
-            target/capture
-            target/capture-windows
+          path: target/capture
           overwrite: true
 
   windows:

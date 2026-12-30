@@ -66,6 +66,6 @@ mod tests {
     assert_eq!(line_carry(&[30.45, 18.125]), 1.0);
     assert_eq!(line_carry(&[30.45, 16.0]), 0.0);
     assert_eq!(line_carry(&[30.45, 20.15]), 1.0);
-    assert_eq!(line_carry(&[24.2875, 15.95]), 0.0, "the hero on Windows");
+    assert_eq!(line_carry(&[24.2875, 15.95]), 0.0);
   }
 }

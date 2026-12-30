@@ -1,8 +1,6 @@
 //! Golden tests (design 7.5): runs the `capture` binary over every case in `golden/cases/`, compares each
 //! capture with its committed golden, checks the overflow pass of every language, and writes
-//! `target/capture/report.html` with golden, capture and difference side by side. The goldens are of the
-//! design of Linux: with the feature `windows-design` the captures are of that of Windows, and only their
-//! texts are checked. They go to `target/capture-windows`. A case marked
+//! `target/capture/report.html` with golden, capture and difference side by side. A case marked
 //! `pending_review` waits in the report for the owner, and the release check fails until no case is
 //! pending. Its golden may be committed before that review and is compared like any other; a case
 //! without a golden fails unless it is pending.
@@ -15,7 +13,6 @@ use image::{Rgba, RgbaImage};
 use serde::Deserialize;
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
-const WINDOWS_DESIGN: bool = cfg!(feature = "windows-design");
 /// Mesa's software drivers, the first present one picked when the caller chose none: every machine
 /// renders alike, and the tests never touch the desktop's GPU. Fedora names the lavapipe ICD with the
 /// architecture, Debian and Ubuntu without.
@@ -270,8 +267,7 @@ fn golden_path(file: &str, name: &str) -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR")).join(golden(file, name))
 }
 
-/// The verdict on a case, with its golden or on its texts only.
-fn judge<'a>(entry: &'a Entry, out: &Path, with_golden: bool) -> Row<'a> {
+fn judge<'a>(entry: &'a Entry, out: &Path) -> Row<'a> {
   let clipped: Vec<&Clip> = entry
     .overflow
     .iter()
@@ -279,7 +275,7 @@ fn judge<'a>(entry: &'a Entry, out: &Path, with_golden: bool) -> Row<'a> {
     .collect();
   let mut row = Row {
     entry,
-    verdict: if with_golden && entry.pending_review.is_some() {
+    verdict: if entry.pending_review.is_some() {
       Verdict::Pending
     } else {
       Verdict::Pass
@@ -292,9 +288,6 @@ fn judge<'a>(entry: &'a Entry, out: &Path, with_golden: bool) -> Row<'a> {
   if let Some(error) = &entry.error {
     row.verdict = Verdict::Fail(error.clone());
     return row;
-  }
-  if !with_golden {
-    return finish(row);
   }
   let path = golden_path(&entry.file, &entry.name);
   if !path.exists() {
@@ -474,7 +467,7 @@ fn capture_dir() -> PathBuf {
     .parent()
     .and_then(Path::parent)
     .expect("the capture binary sits in target/<profile>")
-    .join(if WINDOWS_DESIGN { "capture-windows" } else { "capture" })
+    .join("capture")
 }
 
 fn capture_command() -> Command {
@@ -511,7 +504,7 @@ fn every_case_matches_its_golden_and_every_translation_fits() {
     serde_json::from_slice(&std::fs::read(out.join("manifest.json")).expect("the capture wrote its manifest"))
       .expect("the manifest parses");
   let cases = manifest.cases.iter();
-  let rows: Vec<Row<'_>> = cases.map(|e| judge(e, &out, !WINDOWS_DESIGN)).collect();
+  let rows: Vec<Row<'_>> = cases.map(|e| judge(e, &out)).collect();
   report(&rows, &out).expect("the report is written");
   let pending: Vec<String> = rows
     .iter()
@@ -738,7 +731,7 @@ fn a_case_fails_without_a_golden_unless_it_is_pending_and_with_a_wrong_one_eithe
     faults: Vec::new(),
   };
   let out = tempfile::tempdir().unwrap();
-  let judged = |entry: &Entry| judge(entry, out.path(), true).verdict;
+  let judged = |entry: &Entry| judge(entry, out.path()).verdict;
   assert!(matches!(judged(&entry("no-golden", false)), Verdict::Fail(why) if why.contains("pending_review")));
   assert_eq!(judged(&entry("no-golden", true)), Verdict::Pending);
 
@@ -747,6 +740,14 @@ fn a_case_fails_without_a_golden_unless_it_is_pending_and_with_a_wrong_one_eithe
   std::fs::copy(golden_path("main", "idle"), &capture).unwrap();
   assert_eq!(judged(&entry("idle", false)), Verdict::Pass);
   assert_eq!(judged(&entry("idle", true)), Verdict::Pending);
+  let mut short = entry("idle", false);
+  short.faults.push(Fault {
+    locale: "de".into(),
+    what: "shortened".into(),
+    rect: [0.0; 4],
+  });
+  assert!(matches!(judged(&short), Verdict::Fail(_)));
+
   let (width, height) = image::image_dimensions(&capture).unwrap();
   image(width, height, [0; 3]).save(&capture).unwrap();
   for pending in [false, true] {
@@ -755,22 +756,11 @@ fn a_case_fails_without_a_golden_unless_it_is_pending_and_with_a_wrong_one_eithe
       "pending: {pending}"
     );
   }
-
-  // The other design has no goldens, but a text that does not fit fails there too.
-  let texts = |entry: &Entry| judge(entry, out.path(), false).verdict;
-  let mut short = entry("idle", false);
-  assert_eq!(texts(&short), Verdict::Pass);
-  short.faults.push(Fault {
-    locale: "de".into(),
-    what: "shortened".into(),
-    rect: [0.0; 4],
-  });
-  assert!(matches!(texts(&short), Verdict::Fail(_)));
 }
 
 #[test]
 fn a_size_mismatch_is_reported() {
-  let error = compare(&image(345, 618, [0; 3]), &image(460, 824, [0; 3]), GOLDEN_LIMITS, &[]).unwrap_err();
+  let error = compare(&image(406, 721, [0; 3]), &image(460, 824, [0; 3]), GOLDEN_LIMITS, &[]).unwrap_err();
   assert!(error.contains("(460, 824)"), "{error}");
 }
 

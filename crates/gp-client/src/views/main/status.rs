@@ -58,7 +58,7 @@ impl MainView {
         self.identity_card(app, banner.is_some(), cx),
         manage_link().into_any_element(),
       ],
-      2 | 4 => self.connected_card(conn, banner.is_some(), cx),
+      2 | 4 => self.connected_card(conn, cx),
       _ => challenge.into_iter().collect(),
     };
     ScrollArea::new("main", &self.scroll)
@@ -101,11 +101,8 @@ impl MainView {
       }
     });
     let chips = self.chips(&selected);
-    // What has no room for rows of the usual height. A refused script takes two lines.
-    let tight = match DESIGN {
-      Design::Linux => chips.len() > if banner { 3 } else { 4 },
-      Design::Windows => banner || selected.vpnc_script_rejected || chips.len() > 4,
-    };
+    // What has no room for rows of the usual height.
+    let tight = chips.len() > if banner { 3 } else { 4 };
     card::card()
       .child(card::label(i18n::main_identity()))
       .child(
@@ -190,21 +187,18 @@ impl MainView {
   }
 
   /// The tiles and the detail card of a connection (ui-main 7.4) with the session row and the
-  /// Details link (1.18). `banner` says that the update banner is above it.
-  fn connected_card(&self, conn: &ConnSnapshot, banner: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+  /// Details link (1.18).
+  fn connected_card(&self, conn: &ConnSnapshot, cx: &mut Context<Self>) -> Vec<AnyElement> {
     let info = conn.connected.as_deref();
     let ip = info
       .and_then(|i| i.tunnel.ipv4.as_ref().or(i.tunnel.ipv6.as_ref()))
       .map_or_else(|| DASH.to_owned(), |a| a.address.clone());
     let interface = info.map_or_else(|| DASH.to_owned(), |i| or_dash(&i.tunnel.interface));
     let notice = self.skipped_notice(info, cx);
-    // With both of these the texts of the design of Windows leave a little too little of the window.
-    let tight = DESIGN == Design::Windows && banner && notice.is_some();
-    let gap = |size: f32, less: f32| px(if tight { less } else { size });
     let tiles = div()
       .flex()
       .gap(px(10.))
-      .mb(gap(12., 8.))
+      .mb(px(12.))
       .child(card::tile(i18n::main_your_ip(), ip, TILE_IP_VALUE))
       .child(card::tile(i18n::main_interface(), interface, TEXT));
     let portal = info.map_or_else(|| DASH.to_owned(), |i| or_dash(&i.portal));
@@ -214,7 +208,6 @@ impl MainView {
       card::detail_row(DetailRow::new(i18n::main_gateway(), gateway)),
       self.session_row(info, cx),
     ];
-    let rows = rows.map(|row| row.when(tight, |row| row.py(px(8.))));
     let open = self.act(cx, |this, _, cx| {
       this.store.update(cx, |store, cx| {
         store.ui.main_route = MainRoute::Details;
@@ -223,7 +216,7 @@ impl MainView {
       store::core(cx).set_details_open(true);
     });
     let mut card: Vec<AnyElement> = notice
-      .map(|notice| notice.py(gap(10., 7.)).mb(gap(12., 7.)).into_any_element())
+      .map(|notice| notice.py(px(10.)).mb(px(12.)).into_any_element())
       .into_iter()
       .collect();
     card.extend([
@@ -232,7 +225,7 @@ impl MainView {
       div()
         .flex()
         .justify_end()
-        .mt(gap(4., 0.))
+        .mt(px(4.))
         .child(
           Button::new("details", Kind::Link)
             .label(i18n::main_details())

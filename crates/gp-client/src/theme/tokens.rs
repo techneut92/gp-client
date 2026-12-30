@@ -21,23 +21,6 @@ pub const fn hexa(rgb: u32, a: f32) -> Rgba {
   }
 }
 
-/// How much smaller than the full design, that of 1.6.1, the app is (`super::size`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Design {
-  /// Halfway between the full design and that of Windows.
-  Linux,
-  /// Three quarters of the full design, with texts that shrink less.
-  Windows,
-}
-
-/// The design of the system that the app is made for; nothing else decides this. The feature
-/// `windows-design` is there to check on Linux what Windows draws.
-pub const DESIGN: Design = if cfg!(any(windows, feature = "windows-design")) {
-  Design::Windows
-} else {
-  Design::Linux
-};
-
 /// The greys of the texts. Those of 1.6.1 were darker and fall below the WCAG minimum in places; these meet
 /// it everywhere (`tests/contrast.rs`), as the texts are smaller now.
 pub const TEXT_GREYS: [Rgba; 6] = [MUTED, FAINT, HINT, TEXT_PILL, TEXT_SUBTLE, TEXT_HELP];
@@ -202,21 +185,12 @@ pub fn tabular_nums() -> FontFeatures {
   FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
-/// Window content boxes (1.8), before the scale of the design, which makes whole pixels of them: Wayland
-/// does not round every half pixel the same way. The editor and the settings are larger than in 1.6.1, as
-/// their texts shrink less than the window, and most on Windows.
-pub const MAIN_SIZE: (f32, f32) = match DESIGN {
-  Design::Linux => (464.0, 824.0),
-  Design::Windows => (460.0, 824.0),
-};
-pub const EDITOR_SIZE: (f32, f32) = match DESIGN {
-  Design::Linux => (704.0, 768.0),
-  Design::Windows => (712.0, 800.0),
-};
-pub const SETTINGS_SIZE: (f32, f32) = match DESIGN {
-  Design::Linux => (656.0, 776.0),
-  Design::Windows => (664.0, 800.0),
-};
+/// Window content boxes (1.8), before the scale, which makes whole pixels of them: Wayland does not round every
+/// half pixel the same way. The editor and the settings are larger than in 1.6.1, as their texts shrink less than
+/// the window.
+pub const MAIN_SIZE: (f32, f32) = (464.0, 824.0);
+pub const EDITOR_SIZE: (f32, f32) = (704.0, 768.0);
+pub const SETTINGS_SIZE: (f32, f32) = (656.0, 776.0);
 
 /// Orb, header dot and tray state colour by `ConnSnapshot::kind()` (`index/App.svelte:29`).
 pub const fn state_color(kind: u8) -> Rgba {

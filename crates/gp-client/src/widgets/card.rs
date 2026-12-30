@@ -59,11 +59,8 @@ impl DetailRow {
   }
 }
 
-/// Above and below the text of a tight row. On Linux four of them fit below the update banner at every scale.
-const TIGHT_PADDING: f32 = match DESIGN {
-  Design::Linux => 7.5,
-  Design::Windows => 8.0,
-};
+/// Above and below the text of a tight row. Four of them fit below the update banner at every scale.
+const TIGHT_PADDING: f32 = 7.5;
 
 /// `.detail-card`: key and value rows with hairlines between them.
 #[derive(IntoElement)]

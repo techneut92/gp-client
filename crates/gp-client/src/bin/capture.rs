@@ -34,8 +34,7 @@
 //! ```
 //!
 //! The golden of a case is `tests/golden/v2/<file>/<name>.png`, a copy of its capture at scale 1.
-//! `--scale 2` draws the captures larger, to look at them or for the screenshots in `docs/`. The goldens
-//! are of the design of Linux. With the feature `windows-design` the program draws that of Windows.
+//! `--scale 2` draws the captures larger, to look at them or for the screenshots in `docs/`.
 //!
 //! Rectangles are logical pixels from the window's top left, as drawn. A fixture that does not exist yet
 //! is added to `common/fixtures.rs`, next to the others.
