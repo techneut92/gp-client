@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use gp_client_core::config::InterfaceSize;
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::protocol::{
   ConnectedInfo, DisconnectReason, Failure, FailureKind, Gateway, SignInUse, SkipReason, SkippedGateway,
@@ -14,7 +15,7 @@ use gp_client_core::session::snapshot::{
 };
 use gp_client_core::system::{BackendGate, InstallOutcome, Release};
 use gp_client_core::{CertInfo, Sent};
-use gpui_kit::{Entity, Modifiers, TestAppContext, TextRun, VisualTestContext, font};
+use gpui_kit::{Entity, Modifiers, Pixels, TestAppContext, TextRun, VisualTestContext, font, size};
 
 use super::{MainView, PinError, Secret, SetupError};
 use crate::i18n::{self, Locale, with_locale};
@@ -24,7 +25,7 @@ use crate::theme::fonts::UI_FAMILY;
 use crate::theme::motion::{RECHECK_RESET, T_RECHECK_ROTATE};
 use crate::theme::tokens::LINE_HEIGHT_TEXT;
 use crate::theme::{exact, text_px, text_size};
-use crate::views::SurfaceView;
+use crate::views::{SurfaceView, pinned};
 use crate::windows::{self, Surface};
 
 fn unlocked() -> AppSnapshot {
@@ -119,6 +120,25 @@ fn open_in(locale: Locale, conn: ConnSnapshot, app: AppSnapshot, cx: &mut TestAp
   let core = start_with(conn, app, cx);
   let vcx = show_in(locale, cx);
   (core, vcx)
+}
+
+/// On the lowest screen that a large size is offered on, on laptops with and without a scale of their own, and on one
+/// where not even the usual size fits.
+#[test]
+fn the_button_to_connect_is_in_sight_in_every_size_on_a_low_screen() {
+  let mut app = unlocked();
+  for (width, height) in [(406., 300.), (1920., 366.), (1092., 566.), (1366., 720.)] {
+    pinned::SCREEN.set(Some(size(exact(width), exact(height))));
+    for step in InterfaceSize::STEPS {
+      app.config.interface_size = step;
+      let (_core, mut vcx) = open(ConnSnapshot::default(), app.clone(), &mut real_text());
+      let window = vcx.update(|window, _| window.viewport_size());
+      let button = vcx.debug_bounds("button-action").expect("the button is drawn");
+      let seen = button.top() >= Pixels::ZERO && button.bottom() <= window.height && button.right() <= window.width;
+      assert!(seen, "{step:?} on {width} x {height}: {button:?} in {window:?}");
+      assert!(window.width <= exact(width) && window.height <= exact(height));
+    }
+  }
 }
 
 /// Shows the main window, re-creating it when it is not active as on Wayland, and draws it.
@@ -322,7 +342,7 @@ fn update() -> AppSnapshot {
   app
 }
 
-/// Beside all the buttons that the header can have, in the design of this system.
+/// Beside all the buttons that the header can have.
 #[test]
 fn no_state_is_cut_in_the_header() {
   let ended = ConnSnapshot {

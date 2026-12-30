@@ -3,6 +3,9 @@
 #[cfg(windows)]
 #[path = "windows/notify.rs"]
 pub mod notify;
+#[cfg(windows)]
+#[path = "windows/place.rs"]
+mod place;
 #[cfg(unix)]
 pub mod x11;
 
@@ -52,6 +55,15 @@ pub fn activate(window: &Window) -> bool {
     window.activate_window();
     true
   }
+}
+
+/// Moves a `window` that was just made larger so that it stays on its screen. The window managers of Linux do that
+/// themselves.
+pub fn keep_on_screen(window: &Window, cx: &App) {
+  #[cfg(unix)]
+  let _ = (window, cx);
+  #[cfg(windows)]
+  place::keep_on_screen(window, cx);
 }
 
 /// The X11 id of `window`; `None` on Wayland and on the test platform.

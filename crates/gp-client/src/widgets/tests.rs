@@ -1206,7 +1206,7 @@ fn art_keeps_its_aspect_ratio_in_any_box() {
   let near = |a: ScaledPixels, b: ScaledPixels| (a.0 - b.0).abs() <= 1.0;
   for ((art, ..), (place, image)) in PLACED.iter().zip(places.iter().zip(drawn)) {
     let place = place.get().scale(scale);
-    let file = icons::asset(&art.path(scale)).expect("the art is served");
+    let file = icons::asset(&art.path_at(scale)).expect("the art is served");
     let (width, height) = image::load_from_memory(&file).expect("a PNG").dimensions();
     let ratio = width as f32 / height as f32;
     let what = format!("{art:?} in {place:?}, drawn at {image:?}");

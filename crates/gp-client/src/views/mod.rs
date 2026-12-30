@@ -38,11 +38,11 @@ impl SurfaceView {
 }
 
 impl Render for SurfaceView {
-  fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let size = self.surface.size();
     let scale = window.scale_factor();
     let device = |logical: gpui_kit::Pixels| (f32::from(logical) * scale).round() as u32;
-    let background = gradient::body_background(device(size.width), device(size.height));
+    let background = gradient::body_background(device(size.width), device(size.height), window, cx);
     theme::text_root(div())
       .relative()
       .flex()
@@ -63,7 +63,15 @@ impl Render for SurfaceView {
 /// What the capture runner pins, so a frame does not depend on when or by which build it is drawn.
 #[cfg(feature = "capture")]
 pub(crate) mod pinned {
+  use std::cell::Cell;
   use std::sync::OnceLock;
+
+  use gpui_kit::{Pixels, Size};
+
+  thread_local! {
+    /// What every screen has room for.
+    pub(crate) static SCREEN: Cell<Option<Size<Pixels>>> = const { Cell::new(None) };
+  }
 
   /// The wall clock, in Unix ms.
   pub(crate) static NOW_MS: OnceLock<u64> = OnceLock::new();

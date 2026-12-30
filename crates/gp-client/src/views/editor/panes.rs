@@ -14,7 +14,7 @@ use crate::i18n;
 use crate::store::{DISCARD_WINDOW, EditorState};
 use crate::theme::motion::{T_IDN_SLIDE, idn_slide};
 use crate::theme::tokens::*;
-use crate::theme::{exact, gradient, px, text_px, usage};
+use crate::theme::{gradient, px, text_px, usage};
 use crate::widgets::button::{Button, Kind};
 use crate::widgets::card;
 use crate::widgets::confirm::ConfirmButton;
@@ -260,7 +260,7 @@ impl Editor {
       .child(
         div()
           .debug_selector(|| "editor-sub".into())
-          .mt(exact(3.))
+          .mt(px(3.5))
           .truncate()
           .text_size(text_px(11.))
           .text_color(usage::BODY_FAINT.text)

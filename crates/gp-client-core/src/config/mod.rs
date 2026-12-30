@@ -89,6 +89,9 @@ impl TrayIcon {
 pub struct InterfaceSize(u16);
 
 impl InterfaceSize {
+  /// What the design is made for.
+  pub const USUAL: Self = Self(100);
+
   /// Those of a browser. The large ones are for people who do not see well.
   pub const STEPS: [Self; 8] = [
     Self(80),
@@ -116,13 +119,13 @@ impl InterfaceSize {
   }
 
   fn is_default(&self) -> bool {
-    *self == Self::default()
+    *self == Self::USUAL
   }
 }
 
 impl Default for InterfaceSize {
   fn default() -> Self {
-    Self(100)
+    Self::USUAL
   }
 }
 

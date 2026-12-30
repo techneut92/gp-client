@@ -46,6 +46,7 @@ png.workspace = true
 tokio.workspace = true
 futures.workspace = true
 zeroize.workspace = true
+raw-window-handle.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -57,12 +58,12 @@ toml = { workspace = true, optional = true }
 ksni.workspace = true
 ashpd.workspace = true
 x11rb.workspace = true
-raw-window-handle.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 tray-icon.workspace = true
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",
+  "Win32_Graphics_Gdi",
   "Win32_Security",
   "Win32_System_Threading",
   "Win32_UI_WindowsAndMessaging",

@@ -4,9 +4,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui_kit::{Background, RenderImage, Rgba, linear_color_stop, linear_gradient};
+use gp_client_core::config::InterfaceSize;
+use gpui_kit::{App, Background, RenderImage, Rgba, Window, linear_color_stop, linear_gradient};
 use image::{Frame, RgbaImage};
 
+use super::interface_size;
 use super::tokens::*;
 
 /// GPUI interpolates without premultiplying, so a transparent end must be the other stop's colour at alpha 0.
@@ -86,24 +88,44 @@ fn channel(v: f32) -> u8 {
   (v * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-/// The body background in device pixels, BGRA as GPUI expects, sampled at pixel centres.
+/// The body background in device pixels, BGRA as GPUI expects, sampled at pixel centres. It is the same on both
+/// sides, and one colour from 44 % of the height down.
 pub fn render_body(width: u32, height: u32) -> RenderImage {
   let (w, h) = (width as f32, height as f32);
-  let mut image = RgbaImage::new(width, height);
-  for (x, y, pixel) in image.enumerate_pixels_mut() {
+  let at = |x: u32, y: u32| {
     let c = body_at(x as f32 + 0.5, y as f32 + 0.5, w, h);
-    pixel.0 = [channel(c.b), channel(c.g), channel(c.r), 255];
+    image::Rgba([channel(c.b), channel(c.g), channel(c.r), 255])
+  };
+  let mut image = RgbaImage::from_pixel(width, height, at(0, height - 1));
+  for y in 0..((0.44 * h).ceil() as u32 + 1).min(height) {
+    for x in 0..width.div_ceil(2) {
+      let pixel = at(x, y);
+      image.put_pixel(x, y, pixel);
+      image.put_pixel(width - 1 - x, y, pixel);
+    }
   }
   RenderImage::new([Frame::new(image)])
 }
 
+/// By their width and height in device pixels.
+type Bodies = HashMap<(u32, u32), Arc<RenderImage>>;
+
 thread_local! {
-  static BODIES: RefCell<HashMap<(u32, u32), Arc<RenderImage>>> = RefCell::default();
+  /// Of one size of the interface, since a large window takes megabytes.
+  static BODIES: RefCell<(InterfaceSize, Bodies)> =
+    RefCell::new((InterfaceSize::USUAL, Bodies::new()));
 }
 
 /// One image per device size; the three windows and any scale factor each render it once.
-pub fn body_background(width: u32, height: u32) -> Arc<RenderImage> {
-  BODIES.with_borrow_mut(|bodies| {
+pub fn body_background(width: u32, height: u32, window: &mut Window, cx: &mut App) -> Arc<RenderImage> {
+  let drawn = interface_size();
+  if BODIES.with_borrow(|(size, _)| *size != drawn) {
+    let (_, old) = BODIES.replace((drawn, Bodies::new()));
+    for image in old.into_values() {
+      cx.drop_image(image, Some(window));
+    }
+  }
+  BODIES.with_borrow_mut(|(_, bodies)| {
     let body = bodies.entry((width, height));
     body.or_insert_with(|| Arc::new(render_body(width, height))).clone()
   })
@@ -134,11 +156,17 @@ mod tests {
   }
 
   #[test]
-  fn rendered_body_is_bgra() {
-    let image = render_body(46, 82);
-    let bytes = image.as_bytes(0).expect("one frame");
-    let top_centre = &bytes[(23 * 4)..(23 * 4 + 4)];
-    let c = body_at(23.5, 0.5, 46.0, 82.0);
-    assert_eq!(top_centre, [channel(c.b), channel(c.g), channel(c.r), 255]);
+  fn rendered_body_is_the_gradient_in_bgra() {
+    for (width, height) in [(46, 82), (325, 577), (1, 1)] {
+      let image = render_body(width, height);
+      let (pixels, _) = image.as_bytes(0).expect("one frame").as_chunks::<4>();
+      assert_eq!(pixels.len(), (width * height) as usize);
+      for (i, pixel) in pixels.iter().enumerate() {
+        let (x, y) = (i as u32 % width, i as u32 / width);
+        let c = body_at(x as f32 + 0.5, y as f32 + 0.5, width as f32, height as f32);
+        let bgra = [channel(c.b), channel(c.g), channel(c.r), 255];
+        assert_eq!(*pixel, bgra, "{x}, {y} of {width}x{height}");
+      }
+    }
   }
 }
