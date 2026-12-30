@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 pub use gp_sso::APP_VERSION;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::MissedTickBehavior;
 
 use crate::handle::CoreHandle;
 #[cfg(windows)]
@@ -40,6 +41,8 @@ use updates::{Lookup, Updates};
 pub const FIRST_BACKEND: &str = "1.7.0";
 /// How long a restart or a self-update waits for the start-up detection.
 const DETECTION_WAIT: Duration = Duration::from_secs(10);
+/// How often a running app looks for new releases by itself.
+const LOOK_EVERY: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemInfo {
@@ -411,6 +414,17 @@ fn release_lookup(bus: &Bus) -> Lookup {
   }
 }
 
+/// Who a check for new releases is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asked {
+  /// The app looks by itself. When that fails, what an earlier check found stays.
+  ByNobody,
+  ByUser {
+    /// Not from the cache.
+    force: bool,
+  },
+}
+
 struct System {
   core: Arc<CoreState>,
   /// The re-check after an install goes to the session actor through the router.
@@ -421,8 +435,8 @@ struct System {
   busy: tokio::sync::Mutex<()>,
 }
 
-/// Detects the host and runs the start's release check beside the commands, which never wait for
-/// either.
+/// Detects the host and looks for new releases, now and every [`LOOK_EVERY`], beside the commands, which never
+/// wait for either.
 async fn run(
   core: Arc<CoreState>,
   mut commands: mpsc::UnboundedReceiver<SystemCommand>,
@@ -438,12 +452,22 @@ async fn run(
     busy: tokio::sync::Mutex::new(()),
   });
   tokio::spawn(Arc::clone(&system).detect());
-  tokio::spawn(Arc::clone(&system).check(false));
-  while let Some(command) = commands.recv().await {
+  tokio::spawn(Arc::clone(&system).check(Asked::ByNobody));
+  let mut look = tokio::time::interval_at(tokio::time::Instant::now() + LOOK_EVERY, LOOK_EVERY);
+  look.set_missed_tick_behavior(MissedTickBehavior::Delay);
+  loop {
+    let command = tokio::select! {
+      command = commands.recv() => command,
+      _ = look.tick() => {
+        tokio::spawn(Arc::clone(&system).check(Asked::ByNobody));
+        continue;
+      }
+    };
+    let Some(command) = command else { return };
     let system = Arc::clone(&system);
     match command {
       SystemCommand::CheckUpdates { force } => {
-        tokio::spawn(system.check(force));
+        tokio::spawn(system.check(Asked::ByUser { force }));
       }
       SystemCommand::InstallBackend { kind, reply } => {
         tokio::spawn(async move {
@@ -489,7 +513,7 @@ impl System {
   }
 
   /// One lookup at a time; a request while one runs is answered by that one.
-  async fn check(self: Arc<Self>, force: bool) {
+  async fn check(self: Arc<Self>, asked: Asked) {
     let started = self
       .core
       .app
@@ -497,15 +521,23 @@ impl System {
     if !started {
       return;
     }
-    let now = Instant::now();
+    let now = tokio::time::Instant::now().into_std();
+    let force = asked == Asked::ByUser { force: true };
     let (app, backend) = tokio::join!(
       self.updates.latest(&updates::APP, force, now),
       self.updates.latest(&updates::BACKEND, force, now)
     );
+    let tells = |known: &Option<Result<Release, _>>, answer: &Result<Release, _>| {
+      answer.is_ok() || asked != Asked::ByNobody || !matches!(known, Some(Ok(_)))
+    };
     self.core.app.send_modify(|s| {
       s.updates.checking = false;
-      s.updates.app = Some(app);
-      record_backend(s, backend);
+      if tells(&s.updates.app, &app) {
+        s.updates.app = Some(app);
+      }
+      if tells(&s.updates.backend, &backend) {
+        record_backend(s, backend);
+      }
     });
   }
 
@@ -771,7 +803,7 @@ fn argv(words: &[&str]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-  use std::sync::atomic::{AtomicU16, Ordering as AtomicOrdering};
+  use std::sync::atomic::{AtomicBool, AtomicU16, Ordering as AtomicOrdering};
 
   use super::script::{PROLOGUE, SHELL};
   use super::test_support::{Answer, Call, FakeHost, Reply, Served, bundle, fedora, flatpak, serve};
@@ -1051,6 +1083,43 @@ mod tests {
       (&unreachable, &unreachable)
     );
     assert_eq!(snapshot.backend_install_version(), FIRST_BACKEND);
+  }
+
+  #[tokio::test]
+  async fn a_running_app_looks_again_every_half_hour_and_says_nothing_of_a_failure() {
+    let (offline, released) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let server = serve({
+      let (offline, released) = (Arc::clone(&offline), Arc::clone(&released));
+      move |path| match path {
+        _ if offline.load(AtomicOrdering::SeqCst) => Reply::Json(500, String::new()),
+        _ if released.load(AtomicOrdering::SeqCst) || path.contains(updates::BACKEND.slug) => releases(path),
+        _ => Reply::Json(200, stub::listing(&updates::APP, &[&format!("v{APP_VERSION}")])),
+      }
+    })
+    .await;
+    let running = Served::start(fedora("/usr/bin/gp-client"), &server.url(), Duration::from_secs(10));
+    let core = &running.core;
+    let first = settle(core, |s| s.updates.app.is_some() && !s.updates.checking).await;
+    assert_eq!(first.app_update(), None);
+
+    let half_an_hour = async || {
+      let mut app = core.app();
+      app.borrow_and_update();
+      tokio::time::pause();
+      tokio::time::advance(LOOK_EVERY).await;
+      tokio::time::resume();
+      app.changed().await.unwrap();
+      settle(core, |s| !s.updates.checking).await
+    };
+    offline.store(true, AtomicOrdering::SeqCst);
+    let hits = server.hits();
+    assert_eq!(half_an_hour().await.updates, first.updates);
+    assert!(server.hits() > hits, "it asked");
+
+    offline.store(false, AtomicOrdering::SeqCst);
+    released.store(true, AtomicOrdering::SeqCst);
+    let version = half_an_hour().await.app_update().map(|r| r.version.clone());
+    assert_eq!(version, Some(newer_app()));
   }
 
   /// Backend 1.7.2 is the newest the app can use, and [`newer_app`] the newest GP Client.

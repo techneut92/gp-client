@@ -67,6 +67,7 @@ windows-sys = { workspace = true, features = [
 gp-client-core = { path = ".", features = ["test-support"] }
 gp-mock-service = { path = "../gp-mock-service" }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]

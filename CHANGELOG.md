@@ -21,6 +21,9 @@ versions **independently** of the backend (which the GUI updates from
   ([#72](https://github.com/techneut92/gp-client/issues/72)).
 
 ### Changed
+- GP Client looks for a new version of itself and of the backend every half hour while it runs.
+  It did so when it started and in About only
+  ([#73](https://github.com/techneut92/gp-client/issues/73)).
 - On Windows the app is as large as on Linux. Its windows and texts were smaller
   ([#72](https://github.com/techneut92/gp-client/issues/72)).
 
