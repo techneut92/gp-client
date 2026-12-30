@@ -12,6 +12,14 @@ versions **independently** of the backend (which the GUI updates from
 
 ## [Unreleased]
 
+### Added
+- **The size of the interface is yours to choose**, from 80 to 200 %, in the settings under
+  General or with Ctrl and +, - or 0 in every window. All windows follow at once, and GP
+  Client keeps the size. When the screen has no room for a size it is not offered, and on a
+  smaller screen GP Client uses the largest one that fits until there is room again. As
+  before, 100 % is the usual size
+  ([#72](https://github.com/techneut92/gp-client/issues/72)).
+
 ### Changed
 - On Windows the app is as large as on Linux. Its windows and texts were smaller
   ([#72](https://github.com/techneut92/gp-client/issues/72)).

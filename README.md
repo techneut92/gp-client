@@ -66,6 +66,9 @@ tunnel itself runs in the separate `gpservice` backend of
 - **Backend install and updates** from inside the app, for dnf, rpm-ostree,
   apt, pacman, zypper and apk systems, and update checks for GP Client itself.
   On Windows one installer brings both, and the app updates each of them.
+- **The size you choose**, from 80 to 200 %, for texts and windows: under
+  Settings, General, or with Ctrl and +, - or 0 in every window. A size that
+  the screen has no room for is not offered.
 - **Fifteen languages**, from English, German and Spanish to Frisian and Welsh;
   see [Translations](#translations).
 
@@ -369,8 +372,9 @@ Xvfb instances and a mock backend.
 `cargo test -p gp-client --features capture --locked` draws every window
 without a display and compares it with its picture in
 `crates/gp-client/tests/golden/v2`; the report is
-`target/capture/report.html`. On a workstation, `scripts/cargo-serial` runs one
-cargo build at a time.
+`target/capture/report.html`. It also draws every window in each of the other
+sizes and says which text does not fit there. On a workstation,
+`scripts/cargo-serial` runs one cargo build at a time.
 
 [`docs/packaging.md`](docs/packaging.md) describes the packages and the release,
 [`docs/testing-sso.md`](docs/testing-sso.md) the sign-in checks on real systems,
