@@ -86,6 +86,7 @@ x11rb::atom_manager! {
         _GTK_FRAME_EXTENTS,
         _GTK_EDGE_CONSTRAINTS,
         _NET_CLIENT_LIST_STACKING,
+        _NET_WORKAREA,
     }
 }
 
@@ -847,7 +848,7 @@ impl X11WindowState {
                 )?;
             }
 
-            let display = Rc::new(X11Display::new(xcb, scale_factor, x_screen_index)?);
+            let display = Rc::new(X11Display::new(xcb, atoms, scale_factor, x_screen_index)?);
 
             Ok(Self {
                 parent,
@@ -1496,6 +1497,13 @@ impl PlatformWindow for X11Window {
         // The window manager holds the window to its size hints, so they change first.
         if let Some(limits) = state.size_limits.update((size.width.0, size.height.0)) {
             set_size_hints(&self.0.xcb, self.0.x_window, limits).log_err();
+        }
+        // The window manager sizes it now, and gives it back the size that the hints allow.
+        let sized_by_manager =
+            state.fullscreen || state.maximized_vertical || state.maximized_horizontal;
+        if sized_by_manager && !state.size_limits.resizable() {
+            xcb_flush(&self.0.xcb);
+            return;
         }
 
         check_reply(

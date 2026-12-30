@@ -1,3 +1,5 @@
+// Modified for GP Client, see PATCHES.md.
+
 use std::{
     cell::{RefCell, RefMut},
     hash::Hash,
@@ -68,6 +70,7 @@ use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
 use wayland_protocols::xdg::system_bell::v1::client::xdg_system_bell_v1;
+use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
 use wayland_protocols::{
     wp::cursor_shape::v1::client::{wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1},
     xdg::dialog::v1::client::xdg_wm_dialog_v1::{self, XdgWmDialogV1},
@@ -254,6 +257,7 @@ pub struct Globals {
     pub fractional_scale_manager:
         Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
     pub decoration_manager: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
+    pub output_manager: Option<zxdg_output_manager_v1::ZxdgOutputManagerV1>,
     pub layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
     pub kde_blur_manager: Option<org_kde_kwin_blur_manager::OrgKdeKwinBlurManager>,
     pub background_effects_manager:
@@ -267,6 +271,11 @@ pub struct Globals {
 }
 
 impl Globals {
+    fn xdg_output(&self, output: &wl_output::WlOutput) -> Option<zxdg_output_v1::ZxdgOutputV1> {
+        let manager = self.output_manager.as_ref()?;
+        Some(manager.get_xdg_output(output, &self.qh, output.id()))
+    }
+
     fn new(
         globals: GlobalList,
         executor: ForegroundExecutor,
@@ -306,6 +315,7 @@ impl Globals {
             viewporter: globals.bind(&qh, 1..=1, ()).ok(),
             fractional_scale_manager: globals.bind(&qh, 1..=1, ()).ok(),
             decoration_manager: globals.bind(&qh, 1..=1, ()).ok(),
+            output_manager: globals.bind(&qh, 1..=3, ()).ok(),
             layer_shell: globals.bind(&qh, 1..=5, ()).ok(),
             kde_blur_manager: globals.bind(&qh, 1..=1, ()).ok(),
             background_effects_manager: globals.bind(&qh, 1..=1, ()).ok(),
@@ -326,6 +336,7 @@ pub struct InProgressOutput {
     scale: Option<i32>,
     position: Option<Point<DevicePixels>>,
     size: Option<Size<DevicePixels>>,
+    logical_size: Option<Size<Pixels>>,
     subpixel: Option<wl_output::Subpixel>,
     refresh_interval: Option<Duration>,
 }
@@ -338,6 +349,7 @@ impl InProgressOutput {
                 name: self.name.clone(),
                 scale,
                 bounds: Bounds::new(position, size),
+                logical_size: self.logical_size,
                 subpixel: self.subpixel,
                 refresh_interval: self.refresh_interval,
             })
@@ -352,8 +364,29 @@ pub struct Output {
     pub name: Option<String>,
     pub scale: i32,
     pub bounds: Bounds<DevicePixels>,
+    /// The size in the compositor's coordinates: with a fractional scale and the rotation, which
+    /// `scale` and `bounds` leave out. `None` without xdg-output.
+    pub logical_size: Option<Size<Pixels>>,
     pub subpixel: Option<wl_output::Subpixel>,
     pub refresh_interval: Option<Duration>,
+}
+
+impl Output {
+    /// The display that this output is. `room` is what the compositor last gave a window on it, less
+    /// its panels.
+    pub(crate) fn display(&self, id: ObjectId, room: Option<Size<Pixels>>) -> WaylandDisplay {
+        let mut bounds = self.bounds.to_pixels(self.scale as f32);
+        if let Some(size) = self.logical_size {
+            bounds.size = size;
+        }
+        WaylandDisplay {
+            id,
+            name: self.name.clone(),
+            bounds,
+            room: room.map_or(bounds.size, |room| room.min(&bounds.size)),
+            refresh_interval: self.refresh_interval,
+        }
+    }
 }
 
 pub(crate) struct WaylandClientState {
@@ -382,6 +415,7 @@ pub(crate) struct WaylandClientState {
     // changed before the next one.
     in_progress_outputs: FxHashMap<ObjectId, InProgressOutput>,
     wl_outputs: FxHashMap<ObjectId, wl_output::WlOutput>,
+    xdg_outputs: FxHashMap<ObjectId, zxdg_output_v1::ZxdgOutputV1>,
     // Registry global names of the outputs, for `global_remove`.
     output_globals: FxHashMap<u32, ObjectId>,
     keyboard_layout: LinuxKeyboardLayout,
@@ -580,6 +614,23 @@ impl WaylandClientStatePtr {
         self.0
             .upgrade()
             .expect("The pointer should always be valid when dispatching in wayland")
+    }
+
+    /// Takes over what the compositor told of an output, once it has told everything.
+    fn finish_output(&self, id: &ObjectId) {
+        let client = self.get_client();
+        let mut state = client.borrow_mut();
+        let in_progress = state.in_progress_outputs.get(id);
+        let Some(complete) = in_progress.and_then(InProgressOutput::complete) else {
+            return;
+        };
+        state.outputs.insert(id.clone(), complete.clone());
+        let windows = state.windows.values().cloned().collect::<Vec<_>>();
+        drop(state);
+        for window in windows {
+            window.handle_output_changed(id, &complete);
+        }
+        self.report_displays_changed();
     }
 
     /// Reports that the outputs may have changed. The client state and
@@ -1048,6 +1099,11 @@ impl WaylandConnection {
             frame_ping,
         )
         .context("failed to bind required Wayland globals")?;
+        #[allow(clippy::mutable_key_type)]
+        let xdg_outputs = wl_outputs
+            .values()
+            .filter_map(|output| Some((output.id(), globals.xdg_output(output)?)))
+            .collect();
 
         let data_device = globals
             .data_device_manager
@@ -1083,6 +1139,7 @@ impl WaylandConnection {
             in_progress_outputs,
             output_globals,
             wl_outputs,
+            xdg_outputs,
             windows: FxHashMap::default(),
             common,
             keyboard_layout: LinuxKeyboardLayout::new(UNKNOWN_KEYBOARD_LAYOUT_NAME),
@@ -1264,17 +1321,17 @@ impl WaylandConnection {
     }
 
     pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
-        self.0
-            .borrow()
+        let state = self.0.borrow();
+        state
             .outputs
             .iter()
             .map(|(id, output)| {
-                Rc::new(WaylandDisplay {
-                    id: id.clone(),
-                    name: output.name.clone(),
-                    bounds: output.bounds.to_pixels(output.scale as f32),
-                    refresh_interval: output.refresh_interval,
-                }) as Rc<dyn PlatformDisplay>
+                let rooms = state
+                    .windows
+                    .values()
+                    .filter_map(|window| window.room_on(id));
+                let room = rooms.reduce(|a, b| a.min(&b));
+                Rc::new(output.display(id.clone(), room)) as Rc<dyn PlatformDisplay>
             })
             .collect()
     }
@@ -1652,6 +1709,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                         .in_progress_outputs
                         .insert(output.id(), InProgressOutput::default());
                     state.output_globals.insert(name, output.id());
+                    if let Some(xdg_output) = state.globals.xdg_output(&output) {
+                        state.xdg_outputs.insert(output.id(), xdg_output);
+                    }
                     state.wl_outputs.insert(output.id(), output);
                 }
                 _ => {}
@@ -1662,6 +1722,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                 };
                 let was_complete = state.outputs.remove(&id).is_some();
                 state.in_progress_outputs.remove(&id);
+                if let Some(xdg_output) = state.xdg_outputs.remove(&id) {
+                    xdg_output.destroy();
+                }
                 if let Some(output) = state.wl_outputs.remove(&id)
                     && output.version() >= wl_output::REQ_RELEASE_SINCE
                 {
@@ -1690,6 +1753,7 @@ delegate_noop!(WaylandClientStatePtr: ignore wl_buffer::WlBuffer);
 delegate_noop!(WaylandClientStatePtr: ignore wl_region::WlRegion);
 delegate_noop!(WaylandClientStatePtr: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
 delegate_noop!(WaylandClientStatePtr: ignore zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
+delegate_noop!(WaylandClientStatePtr: ignore zxdg_output_manager_v1::ZxdgOutputManagerV1);
 delegate_noop!(WaylandClientStatePtr: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 delegate_noop!(WaylandClientStatePtr: ignore xdg_positioner::XdgPositioner);
 delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur_manager::OrgKdeKwinBlurManager);
@@ -1799,18 +1863,33 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
                 }
             }
             wl_output::Event::Done => {
-                let Some(complete) = in_progress_output.complete() else {
-                    return;
-                };
-                let id = output.id();
-                state.outputs.insert(id.clone(), complete.clone());
-                let windows = state.windows.values().cloned().collect::<Vec<_>>();
                 drop(state);
-                for window in windows {
-                    window.handle_output_changed(&id, &complete);
-                }
-                this.report_displays_changed();
+                this.finish_output(&output.id());
             }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zxdg_output_v1::ZxdgOutputV1, ObjectId> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        _: &zxdg_output_v1::ZxdgOutputV1,
+        event: zxdg_output_v1::Event,
+        output_id: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zxdg_output_v1::Event::LogicalSize { width, height } => {
+                let client = this.get_client();
+                let mut state = client.borrow_mut();
+                if let Some(output) = state.in_progress_outputs.get_mut(output_id) {
+                    output.logical_size = Some(size(px(width as f32), px(height as f32)));
+                }
+            }
+            // From version 3 on it is `wl_output.done` that says so.
+            zxdg_output_v1::Event::Done => this.finish_output(output_id),
             _ => {}
         }
     }

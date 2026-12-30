@@ -1,3 +1,5 @@
+// Modified for GP Client, see PATCHES.md.
+
 use std::{
     fmt::Debug,
     hash::{Hash, Hasher},
@@ -8,7 +10,7 @@ use anyhow::Context as _;
 use uuid::Uuid;
 use wayland_backend::client::ObjectId;
 
-use gpui::{Bounds, DisplayId, Pixels, PlatformDisplay, refresh_interval_from_hz};
+use gpui::{Bounds, DisplayId, Pixels, PlatformDisplay, Size, refresh_interval_from_hz};
 
 #[derive(Debug, Clone)]
 pub(crate) struct WaylandDisplay {
@@ -16,6 +18,8 @@ pub(crate) struct WaylandDisplay {
     pub id: ObjectId,
     pub name: Option<String>,
     pub bounds: Bounds<Pixels>,
+    /// What it has room for beside the panels of the compositor.
+    pub room: Size<Pixels>,
     pub refresh_interval: Option<Duration>,
 }
 
@@ -40,6 +44,11 @@ impl PlatformDisplay for WaylandDisplay {
 
     fn bounds(&self) -> Bounds<Pixels> {
         self.bounds
+    }
+
+    // The compositor does not say where on the output the room is.
+    fn visible_bounds(&self) -> Bounds<Pixels> {
+        Bounds::new(self.bounds.origin, self.room)
     }
 
     fn refresh_interval(&self) -> Option<Duration> {
