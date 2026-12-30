@@ -207,7 +207,9 @@ fn what_the_user_needs_is_in_sight_in_every_size_on_a_low_screen() {
       // On a lower one the card is there, with a part of it out of sight.
       let usable = window.height >= px(LEAST_HEIGHT);
       for (question, asks) in questions().into_iter().filter(|_| usable) {
-        view(&mut vcx).update(&mut vcx, |view, _| view.scroll.set_offset(point(exact(0.), exact(-9999.))));
+        view(&mut vcx).update(&mut vcx, |view, _| {
+          view.scroll.set_offset(point(exact(0.), exact(-9999.)))
+        });
         core.conn.send_replace(challenge(question));
         draw(&mut vcx);
         in_page(&mut vcx, asks);

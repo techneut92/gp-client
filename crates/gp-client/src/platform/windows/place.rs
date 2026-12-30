@@ -25,7 +25,10 @@ pub fn resize(window: &mut Window, size: Size<Pixels>, cx: &App) {
   cx.spawn(async move |_| set_size(window as HWND, size)).detach();
 }
 
-#[expect(unsafe_code, reason = "GetWindowRect, GetClientRect, GetMonitorInfoW and SetWindowPos")]
+#[expect(
+  unsafe_code,
+  reason = "GetWindowRect, GetClientRect, GetMonitorInfoW and SetWindowPos"
+)]
 fn set_size(window: HWND, size: Size<DevicePixels>) {
   let (mut outer, mut content) = (RECT::default(), RECT::default());
   let mut screen = MONITORINFO {
