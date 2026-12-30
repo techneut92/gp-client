@@ -1,5 +1,5 @@
 //! The look as Rust (design 1.9): dark only, one token set. The sizes that the code and its comments name
-//! are those of 1.6.1, the full design. What is drawn is smaller ([`px`], [`text_px`]).
+//! are those of 1.6.1, the full design. What is drawn has another size ([`px`], [`text_px`]).
 
 pub mod fonts;
 pub mod gradient;
@@ -14,7 +14,7 @@ use gpui_kit::{Pixels, Styled, relative};
 
 #[cfg(all(test, feature = "capture"))]
 pub use size::drawn;
-pub use size::{exact, px, text_px, text_size};
+pub use size::{exact, interface_size, px, px_in, set_interface_size, text_px, text_size, zoom};
 use tokens::{FONT_SIZE_BASE, LINE_HEIGHT_CONTROL, LINE_HEIGHT_TEXT, TEXT};
 
 /// The body defaults every window root sets: the bundled family, the base size, line height 1.45, `--text`.
@@ -66,6 +66,6 @@ mod tests {
     assert_eq!(line_carry(&[30.45, 18.125]), 1.0);
     assert_eq!(line_carry(&[30.45, 16.0]), 0.0);
     assert_eq!(line_carry(&[30.45, 20.15]), 1.0);
-    assert_eq!(line_carry(&[24.2875, 15.95]), 0.0, "the hero on Windows");
+    assert_eq!(line_carry(&[24.2875, 15.95]), 0.0);
   }
 }

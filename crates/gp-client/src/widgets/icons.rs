@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use gpui_kit::{Div, ObjectFit, ParentElement, Rgba, SharedString, Styled, StyledImage, Svg, Window, div, img, svg};
 
-use crate::theme::px;
+use crate::theme::{px, zoom};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
@@ -382,9 +382,8 @@ pub fn icon(icon: Icon, size: f32, stroke: f32, color: Rgba) -> Svg {
   }
 }
 
-/// The multi-colour art of 1.6.1 (gpui-capabilities Q13): PNG at 1x and 2x, and the tray style
-/// previews of the General tab as their 1.6.1 SVG (`GeneralTab.svelte:53-63`), which have no text and
-/// which GPUI rasterizes at twice their size.
+/// The multi-colour art of 1.6.1 (gpui-capabilities Q13): PNG at 1x, 2x and 4x, and the tray style
+/// previews of the General tab as their 1.6.1 SVG (`GeneralTab.svelte:53-63`), which have no text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Art {
   Kofi,
@@ -404,32 +403,57 @@ pub enum Art {
 }
 
 enum Data {
-  Png(&'static [u8], &'static [u8]),
+  Png([&'static [u8]; 3]),
+  /// The shapes of an SVG.
   Svg(&'static str),
 }
 
+impl Data {
+  /// The files there are: up to how many pixels for a length of 1 each is sharp, and the end of its name.
+  /// GPUI rasterizes an SVG at twice its own size, and draws that at any other.
+  fn files(&self) -> &'static [(f32, &'static str)] {
+    match self {
+      Data::Png(_) => &[(1.0, ".png"), (2.0, "@2x.png"), (4.0, "@4x.png")],
+      Data::Svg(_) => &[(2.0, ".svg"), (4.0, "@2x.svg")],
+    }
+  }
+
+  /// The bytes of the file at `index` of [`Data::files`].
+  fn file(&self, index: usize) -> Cow<'static, [u8]> {
+    match self {
+      Data::Png(files) => Cow::Borrowed(files[index]),
+      Data::Svg(shapes) => {
+        let side = TRAY_SIDE * (index + 1);
+        let svg = format!(
+          r#"<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}" viewBox="0 0 24 24" fill="none">{shapes}</svg>"#
+        );
+        Cow::Owned(svg.into_bytes())
+      }
+    }
+  }
+}
+
+const TRAY_SIDE: usize = 26;
+
 macro_rules! png {
+  (@file $name:literal, $end:literal) => {
+    include_bytes!(concat!(
+      env!("CARGO_MANIFEST_DIR"),
+      "/../../assets/art/",
+      $name,
+      $end,
+      ".png"
+    ))
+    .as_slice()
+  };
   ($name:literal) => {
-    Data::Png(
-      include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/art/", $name, ".png")).as_slice(),
-      include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/art/",
-        $name,
-        "@2x.png"
-      ))
-      .as_slice(),
-    )
+    Data::Png([png!(@file $name, ""), png!(@file $name, "@2x"), png!(@file $name, "@4x")])
   };
 }
 
 macro_rules! tray {
   ($($shapes:tt)+) => {
-    Data::Svg(concat!(
-      r#"<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none">"#,
-      $($shapes)+,
-      "</svg>"
-    ))
+    Data::Svg($($shapes)+)
   };
 }
 
@@ -515,34 +539,36 @@ impl Art {
     }
   }
 
-  /// A PNG's 2x file above a scale factor of 1, else its 1x file; an SVG at any scale.
-  pub fn path(self, scale_factor: f32) -> SharedString {
-    match self.data() {
-      Data::Png(..) => {
-        let suffix = if scale_factor > 1.0 { "@2x" } else { "" };
-        format!("{ART_PREFIX}{}{suffix}.png", self.name()).into()
-      }
-      Data::Svg(_) => format!("{ART_PREFIX}{}.svg", self.name()).into(),
-    }
+  /// The file for the screen of `window` and the size of the interface.
+  pub fn path(self, window: &Window) -> SharedString {
+    self.path_at(window.scale_factor() * zoom()).into()
+  }
+
+  /// The smallest file that is sharp with `density` pixels for a length of 1, else the largest.
+  pub(super) fn path_at(self, density: f32) -> String {
+    let files = self.data().files();
+    let sharp = files.iter().find(|(limit, _)| density <= *limit);
+    self.named(sharp.unwrap_or(&files[files.len() - 1]).1)
+  }
+
+  fn named(self, end: &str) -> String {
+    format!("{ART_PREFIX}{}{end}", self.name())
   }
 
   /// The bytes served at `path`, when it is one of this art's paths.
-  fn served(self, path: &str) -> Option<&'static [u8]> {
-    match self.data() {
-      Data::Png(single, _) if self.path(1.0) == path => Some(single),
-      Data::Png(_, double) if self.path(2.0) == path => Some(double),
-      Data::Svg(svg) if self.path(1.0) == path => Some(svg.as_bytes()),
-      _ => None,
-    }
+  fn served(self, path: &str) -> Option<Cow<'static, [u8]>> {
+    let data = self.data();
+    let index = data.files().iter().position(|(_, end)| self.named(end) == path)?;
+    Some(data.file(index))
   }
 }
 
-/// Multi-colour art (S19): the file for the window's scale, drawn whole and centred in the box the
+/// Multi-colour art (S19): the file for [`Art::path`], drawn whole and centred in the box the
 /// caller gives the returned element, in its own aspect ratio. Out of the flow, as in it GPUI sizes an
 /// image by its aspect ratio, past a box of another shape.
 pub fn art(art: Art, window: &Window) -> Div {
   div().relative().flex_none().child(
-    img(art.path(window.scale_factor()))
+    img(art.path(window))
       .absolute()
       .top_0()
       .left_0()
@@ -559,7 +585,7 @@ pub fn asset(path: &str) -> Option<Cow<'static, [u8]>> {
     return Some(Cow::Owned(Icon::from_name(name)?.svg(stroke).into_bytes()));
   }
   path.strip_prefix(ART_PREFIX)?;
-  Art::ALL.into_iter().find_map(|art| art.served(path)).map(Cow::Borrowed)
+  Art::ALL.into_iter().find_map(|art| art.served(path))
 }
 
 #[cfg(test)]
@@ -676,17 +702,29 @@ mod tests {
   #[test]
   fn art_is_served_at_every_scale() {
     for art in Art::ALL {
-      let (single, double) = (art.path(1.0), art.path(2.0));
-      let one = asset(&single).unwrap_or_else(|| panic!("{single} is served"));
-      let two = asset(&double).unwrap_or_else(|| panic!("{double} is served"));
+      let paths = [1.0, 1.75, 2.0, 2.5, 4.0, 6.0].map(|density| art.path_at(density));
+      let files = paths.each_ref().map(|path| match asset(path) {
+        Some(file) => file,
+        None => panic!("{path} is served"),
+      });
+      let [single, _, double, _, fourfold, _] = &files;
+      assert_eq!((&files[1], &files[3], &files[5]), (double, fourfold, fourfold));
       match art.data() {
-        Data::Png(..) => {
-          assert!(one.starts_with(b"\x89PNG") && two.starts_with(b"\x89PNG"), "{single}");
-          assert_ne!(one, two, "{single} has its own 2x file");
+        Data::Png(_) => {
+          let [one, two, four] = [single, double, fourfold].map(|file| {
+            let picture = image::load_from_memory(file).expect("a PNG");
+            assert!(file.starts_with(b"\x89PNG"), "{art:?}");
+            [picture.width(), picture.height()]
+          });
+          for side in 0..2 {
+            assert!(two[side].abs_diff(2 * one[side]) <= 1, "{art:?}: {one:?} {two:?}");
+            assert_eq!(four[side], 2 * two[side], "{art:?}: {two:?} {four:?}");
+          }
         }
         Data::Svg(_) => {
-          assert_eq!(single, double, "an SVG serves every scale");
-          assert!(one.starts_with(b"<svg xmlns="), "{single}");
+          assert_eq!(single, double, "GPUI draws an SVG at twice its size");
+          assert!(single.starts_with(b"<svg xmlns="), "{art:?}");
+          assert_ne!(double, fourfold, "{art:?}");
         }
       }
     }
@@ -697,7 +735,7 @@ mod tests {
 
   #[test]
   fn the_tray_previews_keep_their_1_6_1_colours() {
-    let svg = |art: Art| String::from_utf8(asset(&art.path(1.0)).unwrap().into_owned()).unwrap();
+    let svg = |art: Art| String::from_utf8(asset(&art.path_at(1.0)).unwrap().into_owned()).unwrap();
     for (art, fill) in [
       (Art::TrayShieldIdle, "#6b7286"),
       (Art::TrayShieldBusy, "#fbbf24"),

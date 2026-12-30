@@ -347,11 +347,13 @@ impl RenderOnce for Button {
     // A field has more than its share of the height, for its text. The button beside it takes the height of
     // their row.
     let stretches = matches!(self.kind, Kind::Soft | Kind::Icon | Kind::Detect);
-    // On Linux the line of the text beside it: its own put the text of the button a pixel higher.
-    let line: DefiniteLength = match DESIGN {
-      Design::Linux if self.in_line => relative(LINE_HEIGHT_TEXT),
-      Design::Linux if stretches => field::line_height().into(),
-      _ => control_line_height(look.size).into(),
+    // The line of the text beside it: its own put the text of the button a pixel higher.
+    let line: DefiniteLength = if self.in_line {
+      relative(LINE_HEIGHT_TEXT)
+    } else if stretches {
+      field::line_height().into()
+    } else {
+      control_line_height(look.size).into()
     };
     let selector = format!("button-{}", self.id);
     let text = look.text;

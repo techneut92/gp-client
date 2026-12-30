@@ -4,8 +4,9 @@
 //!
 //! Keyboard (Q20, S12): Up or Down opens a closed dropdown; in a menu Up, Down, Home, End, Page Up and
 //! Page Down move the highlight, Enter picks (Space too without a search field) and Escape or Tab
-//! closes. The tab rail and the gateway list select an entry with Up, Down, Home and End. Buttons,
-//! rows and menu items show the field ring on keyboard focus (1.9).
+//! closes. The tab rail and the gateway list select an entry with Up, Down, Home and End. A stepper
+//! changes with the arrow keys, + and -. Buttons, rows and menu items show the field ring on keyboard
+//! focus (1.9).
 
 pub mod button;
 pub mod card;
@@ -25,6 +26,7 @@ pub mod language;
 pub mod menu;
 pub mod rail;
 pub mod scroll;
+pub mod stepper;
 pub mod switch;
 pub mod toast;
 pub mod tooltip;
@@ -84,6 +86,7 @@ pub mod marks {
 pub fn init(cx: &mut App) {
   menu::init(cx);
   rail::init(cx);
+  stepper::init(cx);
 }
 
 /// `:focus-visible`: focused, and the last input was the keyboard.

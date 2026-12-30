@@ -5,15 +5,16 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use gp_client_core::APP_ID;
+use gp_client_core::config::InterfaceSize;
 use gpui_kit::{
-  AnyWindowHandle, App, Bounds, Global, Size, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-  WindowId, WindowKind, WindowOptions, size,
+  AnyWindowHandle, App, Bounds, Global, KeyBinding, Pixels, PlatformDisplay, Size, Window, WindowBackgroundAppearance,
+  WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, size,
 };
 use image::{ImageFormat, RgbaImage};
 
 use crate::store::{self, EditorState, SettingsTab};
-use crate::theme::px;
 use crate::theme::tokens::{EDITOR_SIZE, MAIN_SIZE, SETTINGS_SIZE};
+use crate::theme::{self, exact, px, px_in};
 use crate::views::SurfaceView;
 use crate::{i18n, platform};
 
@@ -25,14 +26,26 @@ pub(crate) enum Surface {
 }
 
 impl Surface {
-  /// The content box, which is also the surface and the minimum size (1.8).
-  pub(crate) fn size(self) -> Size<gpui_kit::Pixels> {
+  /// The content box, which is also the surface (1.8), in whole pixels: the parts of a Wayland window do not
+  /// all round a half one the same way.
+  pub(crate) fn size(self) -> Size<Pixels> {
     let (w, h) = match self {
       Surface::Main => MAIN_SIZE,
       Surface::Editor => EDITOR_SIZE,
       Surface::Settings => SETTINGS_SIZE,
     };
-    size(px(w), px(h))
+    size(px(w).ceil(), px(h).ceil())
+  }
+
+  /// The size it gets on a screen with `room`. In a window that is lower than its page, the page scrolls.
+  pub(crate) fn size_in(self, room: Option<Size<Pixels>>) -> Size<Pixels> {
+    room.map_or(self.size(), |room| self.size().min(&room))
+  }
+
+  /// Whether `window` is lower than its page. It is as large as whole pixels of the screen make it, which can be a part
+  /// of one less.
+  pub(crate) fn is_cut(self, window: &Window) -> bool {
+    window.viewport_size().height + exact(1.) < self.size().height
   }
 
   pub(crate) fn title(self) -> &'static str {
@@ -55,11 +68,7 @@ static ICON: LazyLock<Arc<RgbaImage>> = LazyLock::new(|| {
   Arc::new(icon.into_rgba8())
 });
 
-/// `bounds` is smaller than the surface on a screen that is too low for it.
-pub(crate) fn options(surface: Surface, bounds: Bounds<gpui_kit::Pixels>) -> WindowOptions {
-  // Windows keeps a window at its smallest size even where that is larger than the screen, and then the
-  // button at the bottom is out of sight.
-  let smallest = if cfg!(windows) { bounds.size } else { surface.size() };
+pub(crate) fn options(bounds: Bounds<Pixels>) -> WindowOptions {
   WindowOptions {
     window_bounds: Some(WindowBounds::Windowed(bounds)),
     titlebar: None,
@@ -69,7 +78,8 @@ pub(crate) fn options(surface: Surface, bounds: Bounds<gpui_kit::Pixels>) -> Win
     is_resizable: false,
     window_background: WindowBackgroundAppearance::Opaque,
     app_id: Some(APP_ID.to_owned()),
-    window_min_size: Some(smallest),
+    // Windows would hold the window to it when it has to become smaller.
+    window_min_size: None,
     window_decorations: Some(WindowDecorations::Client),
     inactive_frame_interval: None,
     icon: Some(ICON.clone()),
@@ -87,6 +97,10 @@ struct Shown {
   /// From opening until the window is first active, for at most [`FIRST_FOCUS`]: Wayland marks a
   /// window active only once the compositor has focused it, so a reveal in that time keeps it.
   arriving: bool,
+  /// What its screen has room for, once the system has told on which screen it is.
+  room: Option<Size<Pixels>>,
+  /// The size the window was last given. It is not given again where the window manager made something else of it.
+  size: Size<Pixels>,
 }
 
 /// The open windows. GPUI on Linux cannot hide a window, so "hidden" means "not open".
@@ -97,12 +111,144 @@ impl Global for Windows {}
 
 pub(crate) fn init(cx: &mut App) {
   cx.set_global(Windows::default());
+  bind_keys(cx);
   cx.on_window_closed(|cx, id| {
     cx.global_mut::<Windows>()
       .0
       .retain(|_, shown| shown.handle.is_none_or(|handle| handle.window_id() != id));
   })
   .detach();
+  cx.observe_displays(|_, cx| {
+    for (surface, handle) in opened(cx) {
+      let _ = handle.update(cx, |_, window, cx| measure(surface, window, cx));
+    }
+    fit(cx);
+  })
+  .detach();
+}
+
+fn opened(cx: &App) -> Vec<(Surface, AnyWindowHandle)> {
+  let windows = cx.global::<Windows>().0.iter();
+  windows
+    .filter_map(|(surface, shown)| Some((*surface, shown.handle?)))
+    .collect()
+}
+
+/// The height, in the full design, below which the page between the header and the button to connect is too low
+/// to use.
+pub(crate) const LEAST_HEIGHT: f32 = 366.0;
+
+/// What a screen has room for beside its panels.
+fn room_of(screen: &dyn PlatformDisplay) -> Size<Pixels> {
+  let room = screen.visible_bounds().size;
+  #[cfg(feature = "capture")]
+  let room = crate::views::pinned::SCREEN.get().unwrap_or(room);
+  room.map(|side| side.floor())
+}
+
+/// That of the screen where a window opens. Wayland tells of none before the window is on it.
+fn first_room(cx: &App) -> Option<Size<Pixels>> {
+  cx.primary_display().map(|screen| room_of(&*screen))
+}
+
+/// The rooms of all open windows, else that of the screen where the first one opens.
+fn rooms(cx: &App) -> Vec<Size<Pixels>> {
+  let windows = cx.global::<Windows>().0.values();
+  let rooms: Vec<_> = windows.filter_map(|shown| shown.room).collect();
+  if rooms.is_empty() {
+    return first_room(cx).into_iter().collect();
+  }
+  rooms
+}
+
+/// Whether the windows can be used when the interface is `drawn` that large: the widest one is not cut off, and none
+/// is so low that its page is out of reach. The usual size is not refused, as the app had only that one.
+pub(crate) fn has_room(drawn: InterfaceSize, cx: &App) -> bool {
+  let fits =
+    |room: Size<Pixels>| px_in(EDITOR_SIZE.0, drawn) <= room.width && px_in(LEAST_HEIGHT, drawn) <= room.height;
+  drawn <= InterfaceSize::USUAL || rooms(cx).into_iter().all(fits)
+}
+
+gpui_kit::actions!(gp_size, [Larger, Smaller, Usual]);
+
+/// Those of a browser, with `=` for the plus that needs Shift. On Linux the plus and the minus of the number pad have
+/// names of their own.
+fn bind_keys(cx: &mut App) {
+  cx.bind_keys([
+    KeyBinding::new("ctrl-+", Larger, None),
+    KeyBinding::new("ctrl-=", Larger, None),
+    KeyBinding::new("ctrl-add", Larger, None),
+    KeyBinding::new("ctrl--", Smaller, None),
+    KeyBinding::new("ctrl-subtract", Smaller, None),
+    KeyBinding::new("ctrl-0", Usual, None),
+  ]);
+  cx.on_action(|_: &Larger, cx| choose(larger(cx), cx));
+  cx.on_action(|_: &Smaller, cx| choose(theme::interface_size().smaller(), cx));
+  cx.on_action(|_: &Usual, cx| choose(Some(InterfaceSize::USUAL), cx));
+}
+
+/// The next size up from what is drawn, when there is one and the screens have room for it.
+pub(crate) fn larger(cx: &App) -> Option<InterfaceSize> {
+  let next = theme::interface_size().larger()?;
+  has_room(next, cx).then_some(next)
+}
+
+/// Keeps `size` as the choice of the user. The windows follow when core has it.
+pub(crate) fn choose(size: Option<InterfaceSize>, cx: &App) {
+  if let Some(size) = size {
+    store::core(cx).set_interface_size(size);
+  }
+}
+
+/// Draws the interface in the size that the user chose, or in the largest one below it that the screens have room
+/// for. The choice itself stays, for when a larger screen is there again.
+pub(crate) fn fit(cx: &mut App) {
+  let chosen = store::entity(cx).read(cx).app.config.interface_size;
+  draw_in(chosen, cx);
+}
+
+/// Gives every window the size that belongs to `wanted`, or to the largest size of the interface below it that fits.
+fn draw_in(wanted: InterfaceSize, cx: &mut App) {
+  let fitting = std::iter::successors(Some(wanted), |size| size.smaller()).find(|size| has_room(*size, cx));
+  let drawn = fitting.unwrap_or(wanted);
+  theme::set_interface_size(drawn);
+  cx.refresh_windows();
+  for (surface, handle) in opened(cx) {
+    let _ = handle.update(cx, |_, window, cx| {
+      let Some(shown) = cx.global_mut::<Windows>().0.get_mut(&surface) else {
+        return;
+      };
+      let size = surface.size_in(shown.room);
+      if shown.size != size {
+        // Windows gives a minimized window no other size, so that one gets it when it is back.
+        if window.is_visible() {
+          shown.size = size;
+        }
+        platform::resize(window, size, cx);
+      }
+    });
+  }
+}
+
+/// Reads what the screen of `window` has room for, and whether that is something else than before.
+fn measure(surface: Surface, window: &Window, cx: &mut App) -> bool {
+  let room = window.display(cx).map(|screen| room_of(&*screen));
+  let shown = cx.global_mut::<Windows>().0.get_mut(&surface);
+  match shown {
+    Some(shown) if room.is_some() && shown.room != room => {
+      shown.room = room;
+      true
+    }
+    _ => false,
+  }
+}
+
+/// `window` moved, or its screen changed. The interface only becomes smaller here: at the edge of two screens it
+/// would go up and down with every step of the mouse. It is as large as the user chose again when a window opens.
+fn moved(surface: Surface, window: &Window, cx: &mut App) {
+  if measure(surface, window, cx) {
+    cx.defer(|cx| draw_in(theme::interface_size(), cx));
+  }
 }
 
 /// The window `id` has arrived: a reveal from now on treats it as any other open window.
@@ -124,7 +270,7 @@ pub(crate) fn is_open(surface: Surface, cx: &App) -> bool {
 /// 1.6.1 did (gpui-capabilities 7.4); elsewhere it is opened anew, because COSMIC drops an activation
 /// without a token (G11). A closed window opens centred.
 pub(crate) fn show(surface: Surface, cx: &mut App) {
-  if let Some(Shown { handle, arriving }) = cx.global::<Windows>().0.get(&surface).copied() {
+  if let Some(Shown { handle, arriving, .. }) = cx.global::<Windows>().0.get(&surface).copied() {
     let Some(handle) = handle else { return };
     let kept = handle.update(cx, |_, window, _| {
       if arriving || window.is_window_active() || platform::activate(window) {
@@ -134,11 +280,19 @@ pub(crate) fn show(surface: Surface, cx: &mut App) {
       false
     });
     if matches!(kept, Ok(true)) {
+      cx.defer(fit);
       return;
     }
     cx.global_mut::<Windows>().0.remove(&surface);
   }
-  let options = options(surface, Bounds::centered(None, surface.size(), cx));
+  fit(cx);
+  let rooms = rooms(cx).into_iter().chain(first_room(cx));
+  let room = rooms.reduce(|a, b| a.min(&b));
+  let size = surface.size_in(room);
+  let options = options(Bounds {
+    size,
+    ..Bounds::centered(None, size, cx)
+  });
   #[cfg(feature = "demo")]
   let options = crate::views::pinned::unseen(options);
   let opened = gpui_kit::open_window(options, cx, move |window, cx| {
@@ -157,12 +311,25 @@ pub(crate) fn show(surface: Surface, cx: &mut App) {
         }
       })
       .detach();
+      cx.observe_window_bounds(window, move |_, window, cx| moved(surface, window, cx))
+        .detach();
+      cx.observe_window_display(window, move |_, window, cx| moved(surface, window, cx))
+        .detach();
+      cx.observe_window_visibility(window, move |_, visibility, _, cx| {
+        if visibility.is_visible() {
+          cx.defer(|cx| draw_in(theme::interface_size(), cx));
+        }
+      })
+      .detach();
     });
+    moved(surface, window, cx);
     view
   });
   let opening = Shown {
     handle: None,
     arriving: true,
+    room: None,
+    size,
   };
   cx.global_mut::<Windows>().0.insert(surface, opening);
   cx.spawn(async move |cx| {
@@ -171,11 +338,11 @@ pub(crate) fn show(surface: Surface, cx: &mut App) {
       let windows = &mut cx.global_mut::<Windows>().0;
       match opened {
         Ok((handle, _)) => {
-          let shown = Shown {
-            handle: Some(handle),
-            arriving: true,
-          };
-          windows.insert(surface, shown);
+          if let Some(shown) = windows.get_mut(&surface) {
+            shown.handle = Some(handle);
+          }
+          // What changed while it opened could not reach it yet.
+          draw_in(theme::interface_size(), cx);
           Some(handle)
         }
         Err(e) => {
@@ -287,13 +454,7 @@ pub(crate) fn quit(cx: &mut App) {
 
 /// After a locale switch: new window titles and a re-render of every window, nothing re-created.
 pub(crate) fn relocalize(cx: &mut App) {
-  let open: Vec<(Surface, AnyWindowHandle)> = cx
-    .global::<Windows>()
-    .0
-    .iter()
-    .filter_map(|(s, w)| Some((*s, w.handle?)))
-    .collect();
-  for (surface, handle) in open {
+  for (surface, handle) in opened(cx) {
     let _ = handle.update(cx, |_, window, _| window.set_window_title(surface.title()));
   }
   cx.refresh_windows();
@@ -307,6 +468,9 @@ pub(crate) fn relocalize(cx: &mut App) {
 mod size_limits;
 
 #[cfg(test)]
+const SURFACES: [Surface; 3] = [Surface::Main, Surface::Editor, Surface::Settings];
+
+#[cfg(test)]
 mod tests {
   use gpui_kit::point;
 
@@ -314,49 +478,42 @@ mod tests {
 
   #[test]
   fn options_follow_1_8_with_the_app_icon() {
-    for (surface, (w, h)) in [
-      (Surface::Main, MAIN_SIZE),
-      (Surface::Editor, EDITOR_SIZE),
-      (Surface::Settings, SETTINGS_SIZE),
-    ] {
-      let bounds = Bounds {
-        origin: point(px(10.), px(20.)),
-        size: surface.size(),
-      };
-      let o = options(surface, bounds);
-      assert_eq!(o.window_min_size, Some(size(px(w), px(h))), "{surface:?}");
-      assert_eq!(o.window_bounds, Some(WindowBounds::Windowed(bounds)));
-      assert!(o.titlebar.is_none());
-      assert_eq!(o.window_decorations, Some(WindowDecorations::Client));
-      assert_eq!(o.window_background, WindowBackgroundAppearance::Opaque);
-      assert!(!o.is_resizable);
-      assert_eq!(o.kind, WindowKind::Normal);
-      assert_eq!(o.app_id.as_deref(), Some("io.github.techneut92.GPClient"));
-      assert_eq!(o.inactive_frame_interval, None);
-      assert_eq!(o.icon.as_deref().map(RgbaImage::dimensions), Some((128, 128)));
-    }
-    let low = Bounds {
-      origin: point(px(0.), px(0.)),
-      size: size(px(MAIN_SIZE.0), px(MAIN_SIZE.1 - 70.)),
+    let bounds = Bounds {
+      origin: point(px(10.), px(20.)),
+      size: Surface::Main.size(),
     };
-    let smallest = options(Surface::Main, low).window_min_size;
-    let kept = if cfg!(windows) { low.size } else { Surface::Main.size() };
-    assert_eq!(smallest, Some(kept));
+    let o = options(bounds);
+    assert_eq!(o.window_min_size, None);
+    assert_eq!(o.window_bounds, Some(WindowBounds::Windowed(bounds)));
+    assert!(o.titlebar.is_none());
+    assert_eq!(o.window_decorations, Some(WindowDecorations::Client));
+    assert_eq!(o.window_background, WindowBackgroundAppearance::Opaque);
+    assert!(!o.is_resizable);
+    assert_eq!(o.kind, WindowKind::Normal);
+    assert_eq!(o.app_id.as_deref(), Some("io.github.techneut92.GPClient"));
+    assert_eq!(o.inactive_frame_interval, None);
+    assert_eq!(o.icon.as_deref().map(RgbaImage::dimensions), Some((128, 128)));
   }
 
-  /// The parts of a Wayland window do not all round a half pixel the same way.
   #[test]
-  fn every_window_is_whole_pixels() {
-    let drawn = [Surface::Main, Surface::Editor, Surface::Settings].map(|surface| {
-      let Size { width, height } = surface.size().map(f32::from);
-      (width, height)
-    });
-    let whole = if cfg!(any(windows, feature = "windows-design")) {
-      [(345., 618.), (534., 600.), (498., 600.)]
-    } else {
-      [(406., 721.), (616., 672.), (574., 679.)]
+  fn every_window_is_whole_pixels_in_every_size() {
+    let sizes = |drawn| {
+      theme::set_interface_size(drawn);
+      SURFACES.map(|surface| {
+        let Size { width, height } = surface.size().map(f32::from);
+        (width, height)
+      })
     };
-    assert_eq!(drawn, whole);
+    for drawn in InterfaceSize::STEPS {
+      for (width, height) in sizes(drawn) {
+        assert_eq!((width.fract(), height.fract()), (0., 0.), "{drawn:?}");
+      }
+    }
+    let [smallest, .., largest] = InterfaceSize::STEPS;
+    assert_eq!(sizes(smallest), [(325., 577.), (493., 538.), (460., 544.)]);
+    assert_eq!(sizes(largest), [(812., 1442.), (1232., 1344.), (1148., 1358.)]);
+    let usual = sizes(InterfaceSize::USUAL);
+    assert_eq!(usual, [(406., 721.), (616., 672.), (574., 679.)]);
   }
 
   #[test]
@@ -376,13 +533,14 @@ pub(crate) mod headless {
 
   use gpui_kit::{
     AnyView, AnyWindowHandle, AppContext, Context, EntityId, IntoElement, ParentElement, Render, StyleRefinement,
-    Styled, TestAppContext, VisualTestContext, base, div, point,
+    Styled, TestAppContext, VisualTestContext, WindowVisibility, base, div, point,
   };
 
   use super::*;
   use crate::i18n::{Locale, with_locale};
-  use crate::store::headless::{english, start};
+  use crate::store::headless::{Core, english, start};
   use crate::store::{MainRoute, StoreEvent};
+  use crate::views::pinned;
 
   fn handle(surface: Surface, cx: &App) -> Option<AnyWindowHandle> {
     cx.global::<Windows>().0.get(&surface).and_then(|shown| shown.handle)
@@ -518,8 +676,7 @@ pub(crate) mod headless {
         store.ui.editor.dirty = true;
       })
     });
-    let surfaces = [Surface::Main, Surface::Editor, Surface::Settings];
-    let windows = surfaces.map(|surface| open(surface, cx));
+    let windows = SURFACES.map(|surface| open(surface, cx));
     let views = windows.map(|window| root(window, cx));
     let rendered = windows.map(|window| probe(window, cx));
     cx.run_until_parked();
@@ -536,7 +693,7 @@ pub(crate) mod headless {
     assert_eq!(i18n::current(), Locale::Nl);
     assert_eq!(sorted(cx.windows()), sorted(windows.to_vec()));
     assert_eq!(windows.map(|window| root(window, cx)), views);
-    for (surface, window) in surfaces.into_iter().zip(windows) {
+    for (surface, window) in SURFACES.into_iter().zip(windows) {
       let title = VisualTestContext::from_window(window, cx).window_title();
       assert_eq!(title.as_deref(), Some(with_locale(Locale::Nl, || surface.title())));
     }
@@ -559,6 +716,193 @@ pub(crate) mod headless {
       assert_eq!(ui.editor.identity.as_deref(), Some("work"));
       assert!(ui.editor.dirty);
     });
+  }
+
+  fn screen(width: f32, height: f32) {
+    pinned::SCREEN.set(Some(size(exact(width), exact(height))));
+  }
+
+  /// The width and height of each open window, in the order of [`SURFACES`].
+  fn sizes(cx: &mut TestAppContext) -> Vec<(f32, f32)> {
+    let shown = |cx: &mut TestAppContext| SURFACES.map(|surface| cx.update(|cx| handle(surface, cx)));
+    let windows = shown(cx).into_iter().flatten();
+    windows
+      .map(|window| {
+        let bounds = window
+          .update(cx, |_, window, _| window.bounds())
+          .expect("the window is open");
+        (f32::from(bounds.size.width), f32::from(bounds.size.height))
+      })
+      .collect()
+  }
+
+  fn choose(percent: u16, core: &Core, cx: &mut TestAppContext) {
+    let chosen = InterfaceSize::STEPS.into_iter().find(|step| step.percent() == percent);
+    core
+      .app
+      .send_modify(|app| app.config.interface_size = chosen.expect("a step"));
+    cx.run_until_parked();
+  }
+
+  #[gpui_kit::test]
+  fn the_keys_of_a_browser_change_the_size_in_every_window(cx: &mut TestAppContext) {
+    let mut core = start(english(), cx);
+    screen(2560., 1600.);
+    for surface in SURFACES {
+      let window = open(surface, cx);
+      while core.sent.try_next().is_some() {}
+      let mut window = VisualTestContext::from_window(window, cx);
+      for (keys, percent) in [
+        ("ctrl-+", 110),
+        ("ctrl-=", 110),
+        ("ctrl-add", 110),
+        ("ctrl--", 90),
+        ("ctrl-subtract", 90),
+        ("ctrl-0", 100),
+      ] {
+        window.simulate_keystrokes(keys);
+        let sent = core.sent.try_next_detail();
+        assert_eq!(
+          sent,
+          Some(format!("set_interface_size {percent}")),
+          "{keys} in {surface:?}"
+        );
+        assert_eq!(core.sent.try_next(), None);
+      }
+    }
+    choose(80, &core, cx);
+    let window = open(Surface::Main, cx);
+    while core.sent.try_next().is_some() {}
+    VisualTestContext::from_window(window, cx).simulate_keystrokes("ctrl--");
+    assert_eq!(core.sent.try_next(), None, "80 % is the smallest");
+  }
+
+  /// The windows have moved to another screen, or a panel comes or goes.
+  fn screens_changed(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+      for (surface, handle) in opened(cx) {
+        let _ = handle.update(cx, |_, window, cx| moved(surface, window, cx));
+      }
+    });
+    cx.run_until_parked();
+  }
+
+  #[gpui_kit::test]
+  fn every_open_window_follows_the_size_at_once(cx: &mut TestAppContext) {
+    let core = start(english(), cx);
+    screen(2560., 1600.);
+    let windows = SURFACES.map(|surface| open(surface, cx));
+    let views = windows.map(|window| root(window, cx));
+    let rendered = windows.map(|window| probe(window, cx));
+    cx.run_until_parked();
+    assert_eq!(sizes(cx), [(406., 721.), (616., 672.), (574., 679.)]);
+    let before = rendered.each_ref().map(|r| r.borrow().len());
+
+    choose(200, &core, cx);
+    assert_eq!(theme::interface_size().percent(), 200);
+    assert_eq!(sizes(cx), [(812., 1442.), (1232., 1344.), (1148., 1358.)]);
+    assert_eq!(windows.map(|window| root(window, cx)), views);
+    for (rendered, before) in rendered.iter().zip(before) {
+      assert!(rendered.borrow().len() > before, "every window draws again");
+    }
+
+    choose(80, &core, cx);
+    assert_eq!(sizes(cx), [(325., 577.), (493., 538.), (460., 544.)]);
+    choose(100, &core, cx);
+    assert_eq!(sizes(cx), [(406., 721.), (616., 672.), (574., 679.)]);
+  }
+
+  #[gpui_kit::test]
+  fn a_minimized_window_gets_its_size_when_it_is_back(cx: &mut TestAppContext) {
+    let core = start(english(), cx);
+    screen(2560., 1600.);
+    let window = open(Surface::Main, cx);
+    cx.simulate_window_visibility_change(window, WindowVisibility::Hidden);
+    choose(150, &core, cx);
+    // What Windows makes of it.
+    cx.simulate_window_resize(window, size(exact(406.), exact(721.)));
+    assert_eq!(sizes(cx), [(406., 721.)]);
+    cx.simulate_window_visibility_change(window, WindowVisibility::Visible);
+    cx.run_until_parked();
+    assert_eq!(sizes(cx), [(609., 1082.)]);
+  }
+
+  #[gpui_kit::test]
+  fn a_window_that_opens_later_has_the_size_too(cx: &mut TestAppContext) {
+    let mut app = english();
+    app.config.interface_size = InterfaceSize::STEPS[5];
+    let _core = start(app, cx);
+    screen(2560., 1600.);
+    open(Surface::Settings, cx);
+    assert_eq!(theme::interface_size().percent(), 150);
+    assert_eq!(sizes(cx), [(861., 1019.)]);
+  }
+
+  /// A laptop of 1366 x 768 with and without a screen scale of 125 %, less a panel.
+  #[gpui_kit::test]
+  fn a_window_is_no_larger_than_the_screen_and_the_choice_comes_back(cx: &mut TestAppContext) {
+    let core = start(english(), cx);
+    screen(1366., 720.);
+    for surface in SURFACES {
+      open(surface, cx);
+    }
+    choose(200, &core, cx);
+    assert_eq!(theme::interface_size().percent(), 200);
+    assert_eq!(sizes(cx), [(812., 720.), (1232., 720.), (1148., 720.)]);
+
+    screen(1092., 566.);
+    screens_changed(cx);
+    assert_eq!(
+      theme::interface_size().percent(),
+      175,
+      "200 % is too wide for the editor"
+    );
+    assert_eq!(sizes(cx), [(711., 566.), (1078., 566.), (1005., 566.)]);
+    let kept = cx.update(|cx| store::entity(cx).read(cx).app.config.interface_size);
+    assert_eq!(kept.percent(), 200);
+
+    screen(2560., 1600.);
+    screens_changed(cx);
+    assert_eq!(
+      theme::interface_size().percent(),
+      175,
+      "it does not grow under the mouse"
+    );
+    open(Surface::Settings, cx);
+    cx.run_until_parked();
+    assert_eq!(theme::interface_size().percent(), 200);
+    assert_eq!(sizes(cx), [(812., 1442.), (1232., 1344.), (1148., 1358.)]);
+  }
+
+  #[gpui_kit::test]
+  fn the_usual_size_is_never_refused_and_a_larger_one_is_only_offered_where_it_fits(cx: &mut TestAppContext) {
+    let core = start(english(), cx);
+    let offered = |cx: &mut TestAppContext| -> Vec<u16> {
+      let steps = InterfaceSize::STEPS.into_iter();
+      cx.update(|cx| {
+        steps
+          .filter(|step| has_room(*step, cx))
+          .map(InterfaceSize::percent)
+          .collect()
+      })
+    };
+    screen(600., 300.);
+    assert_eq!(offered(cx), [80, 90, 100]);
+    choose(125, &core, cx);
+    open(Surface::Main, cx);
+    assert_eq!(theme::interface_size().percent(), 100);
+    assert_eq!(sizes(cx), [(406., 300.)]);
+    for (width, height, largest) in [
+      (1092., 566., 175),
+      (1280., 672., 200),
+      (1366., 720., 200),
+      (1536., 816., 200),
+      (1920., 500., 150),
+    ] {
+      screen(width, height);
+      screens_changed(cx);
+      assert_eq!(offered(cx).last(), Some(&largest), "{width} x {height}");
+    }
   }
 
   #[gpui_kit::test]

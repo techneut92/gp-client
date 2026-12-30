@@ -3,10 +3,13 @@
 #[cfg(windows)]
 #[path = "windows/notify.rs"]
 pub mod notify;
+#[cfg(windows)]
+#[path = "windows/place.rs"]
+mod place;
 #[cfg(unix)]
 pub mod x11;
 
-use gpui_kit::{App, Window};
+use gpui_kit::{App, Pixels, Size, Window};
 #[cfg(unix)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -52,6 +55,18 @@ pub fn activate(window: &Window) -> bool {
     window.activate_window();
     true
   }
+}
+
+/// Gives an open `window` another size. It stays on its screen, and behind the windows that are before it, which the
+/// window managers of Linux see to themselves.
+pub fn resize(window: &mut Window, size: Size<Pixels>, cx: &App) {
+  #[cfg(unix)]
+  {
+    let _ = cx;
+    window.resize(size);
+  }
+  #[cfg(windows)]
+  place::resize(window, size, cx);
 }
 
 /// The X11 id of `window`; `None` on Wayland and on the test platform.

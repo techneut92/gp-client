@@ -3,7 +3,7 @@
 
 Name:           gp-client
 # packaging/rpm/srpm.sh sets prerelease for an rc tag: 2.0.0~rc.1 sorts before 2.0.0, and its programs say 2.0.0-rc.1.
-Version:        2.2.1%{?prerelease:~%{prerelease}}
+Version:        2.3.0%{?prerelease:~%{prerelease}}
 Release:        1%{?dist}
 Summary:        GlobalProtect-compatible VPN client
 
@@ -87,6 +87,11 @@ test "$(%{buildroot}%{_bindir}/gp-client --version)" = "gp-client $(echo '%{vers
 %{_datadir}/icons/hicolor/256x256/apps/io.github.techneut92.GPClient.png
 
 %changelog
+* Wed Dec 30 2026 Dylan Westra <dylanwestra@gmail.com> - 2.3.0-1
+- The size of the interface can be chosen, from 80 to 200 %.
+- Looks for a new version every half hour.
+- zbus 5.19.2, for RUSTSEC-2026-0724.
+
 * Mon Dec 28 2026 Dylan Westra <dylanwestra@gmail.com> - 2.2.1-1
 - On Windows the About tab installs a newer backend too.
 - zbus 6.9.0, for RUSTSEC-2026-0724.

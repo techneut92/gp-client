@@ -32,7 +32,7 @@ use super::switch::{self as switch_mod, CheckRow, OptinRow, Switch, SwitchRow};
 use super::toast::{Toast, ToastState};
 use crate::i18n::Locale;
 use crate::theme::tokens::{
-  BG, DESIGN, DISABLED_BG, Design, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
+  BG, DISABLED_BG, HINT, MAIN_SIZE, MUTED, PLACEHOLDER_UA, RAISE, RING_WIDTH, SWITCH_OFF, TEXT, WHITE,
 };
 use crate::theme::{drawn, exact, motion, px};
 
@@ -577,8 +577,8 @@ fn every_language_can_be_reached_with_the_wheel_and_the_keys(cx: &mut TestAppCon
     let trigger = bounds(&mut vcx, "dropdown-language");
     click(&mut vcx, "dropdown-language");
     let menu = bounds(&mut vcx, "language-menu");
-    // Its parts are each drawn in whole pixels, and those of Linux can be one more together.
-    let more = exact(if DESIGN == Design::Linux { 0.5 } else { 0. });
+    // Its parts are each drawn in whole pixels, and can be one more together.
+    let more = exact(0.5);
     assert!(
       menu.top() >= px(menu::WINDOW_MARGIN) - more && menu.bottom() <= px(height - menu::WINDOW_MARGIN) + more,
       "{menu:?} in a window of {height}"
@@ -1206,7 +1206,7 @@ fn art_keeps_its_aspect_ratio_in_any_box() {
   let near = |a: ScaledPixels, b: ScaledPixels| (a.0 - b.0).abs() <= 1.0;
   for ((art, ..), (place, image)) in PLACED.iter().zip(places.iter().zip(drawn)) {
     let place = place.get().scale(scale);
-    let file = icons::asset(&art.path(scale)).expect("the art is served");
+    let file = icons::asset(&art.path_at(scale)).expect("the art is served");
     let (width, height) = image::load_from_memory(&file).expect("a PNG").dimensions();
     let ratio = width as f32 / height as f32;
     let what = format!("{art:?} in {place:?}, drawn at {image:?}");

@@ -250,7 +250,7 @@ fn qr(id: &'static str, code: Art, alt: &'static str, caption: &'static str, win
     .items_center()
     .gap(px(8.))
     .child(
-      img(code.path(window.scale_factor()))
+      img(code.path(window))
         .id(id)
         .aria_label(alt)
         .size(px(150.))

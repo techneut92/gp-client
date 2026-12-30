@@ -4,7 +4,7 @@
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use zeroize::Zeroizing;
 
-use crate::config::{ConfigError, LocaleChoice, SettingsForm};
+use crate::config::{ConfigError, InterfaceSize, LocaleChoice, SettingsForm};
 use crate::identity::Identity;
 use crate::import::ImportError;
 use crate::pkcs11::{self, CertInfo};
@@ -65,6 +65,7 @@ pub(crate) enum StoreCommand {
     reply: Reply<Result<(), ConfigError>>,
   },
   SetLocale(LocaleChoice),
+  SetInterfaceSize(InterfaceSize),
   SetTrayOnline(bool),
   ImportGpgui {
     reply: Reply<Result<usize, ImportError>>,
@@ -248,6 +249,10 @@ impl CoreHandle {
     self.send(Command::Store(StoreCommand::SetLocale(choice)));
   }
 
+  pub fn set_interface_size(&self, size: InterfaceSize) {
+    self.send(Command::Store(StoreCommand::SetInterfaceSize(size)));
+  }
+
   /// The tray's watcher came or went; decides whether closing the main window hides or quits.
   pub fn set_tray_online(&self, online: bool) {
     self.send(Command::Store(StoreCommand::SetTrayOnline(online)));
@@ -315,7 +320,8 @@ impl Sent {
   }
 
   /// Like [`Sent::try_next`], followed by what sets two commands of one method apart and is no secret:
-  /// the kind of an answer, its gateway, and the flag of `set_details_open`.
+  /// the kind of an answer, its gateway, the flag of `set_details_open`, and the percentage of
+  /// `set_interface_size`.
   pub fn try_next_detail(&mut self) -> Option<String> {
     self.next_held().map(|held| match held.0.detail() {
       Some(detail) => format!("{} {detail}", held.name()),
@@ -423,6 +429,7 @@ impl Command {
         ChallengeAnswer::Cancel => "cancel".into(),
       }),
       Command::Session(SessionCommand::SetDetailsOpen(open)) => Some(open.to_string()),
+      Command::Store(StoreCommand::SetInterfaceSize(size)) => Some(size.percent().to_string()),
       _ => None,
     }
   }
@@ -441,6 +448,7 @@ impl Command {
         StoreCommand::ScanCerts { .. } => "scan_certs",
         StoreCommand::SaveSettings { .. } => "save_settings",
         StoreCommand::SetLocale(_) => "set_locale",
+        StoreCommand::SetInterfaceSize(_) => "set_interface_size",
         StoreCommand::SetTrayOnline(_) => "set_tray_online",
         StoreCommand::ImportGpgui { .. } => "import_gpgui",
         StoreCommand::RemovePredecessor { .. } => "remove_predecessor",
@@ -522,6 +530,10 @@ mod tests {
         Box::new(move |c| drop(c.save_settings(settings.clone()))),
       ),
       ("set_locale", Box::new(|c| c.set_locale(LocaleChoice::System))),
+      (
+        "set_interface_size",
+        Box::new(|c| c.set_interface_size(InterfaceSize::default())),
+      ),
       ("set_tray_online", Box::new(|c| c.set_tray_online(true))),
       ("check_updates", Box::new(|c| c.check_updates(true))),
       (

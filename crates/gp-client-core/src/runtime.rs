@@ -707,6 +707,15 @@ async fn store(state: Arc<CoreState>, mut commands: mpsc::UnboundedReceiver<Stor
           })
           .await;
       }
+      StoreCommand::SetInterfaceSize(size) => {
+        state
+          .blocking(move |s| {
+            if let Err(e) = s.update_config(|c| c.interface_size = size) {
+              tracing::warn!("size of the interface not saved: {e:?}");
+            }
+          })
+          .await;
+      }
       StoreCommand::SetTrayOnline(online) => {
         state
           .app
@@ -812,7 +821,7 @@ mod tests {
   use std::time::Duration;
 
   use super::*;
-  use crate::config::TrayIcon;
+  use crate::config::{InterfaceSize, TrayIcon};
   use crate::vault::format;
 
   /// Counts the reads of the stored PIN and the probes; the probe answers `available`. A read waits
@@ -996,11 +1005,14 @@ mod tests {
     assert!(!autostart_entry(root.path()).exists());
     assert_eq!(app.borrow().config.tray_icon(), TrayIcon::Ring);
 
+    let large = InterfaceSize::STEPS[5];
     core.set_locale(LocaleChoice::Fixed("fy".into()));
+    core.set_interface_size(large);
     core.set_tray_online(true);
-    settle(&mut app, |s| s.tray_online && s.config.locale.as_deref() == Some("fy")).await;
+    settle(&mut app, |s| s.tray_online && s.config.interface_size == large).await;
     let saved = ConfigStore::load(root.path().join("gp-client/config.json"));
     assert_eq!(saved.config().locale.as_deref(), Some("fy"));
+    assert_eq!(saved.config().interface_size, large);
 
     core.reset_vault().await.unwrap().unwrap();
     assert!(!root.path().join("gp-client/identities.enc").exists());

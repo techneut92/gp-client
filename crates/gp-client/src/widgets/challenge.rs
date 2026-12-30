@@ -289,14 +289,8 @@ pub type OnSelect = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 /// The most that the list of gateways takes, and the space above and below the texts of a row. The line above
 /// the list may take two lines, and the card still fits in the window. The list ends below the name of the
 /// fourth gateway, which shows that there are more.
-const LIST_MAX_HEIGHT: f32 = match DESIGN {
-  Design::Linux => 220.0,
-  Design::Windows => 216.0,
-};
-const ROW_PADDING: f32 = match DESIGN {
-  Design::Linux => 11.0,
-  Design::Windows => 9.0,
-};
+const LIST_MAX_HEIGHT: f32 = 220.0;
+const ROW_PADDING: f32 = 11.0;
 
 /// `.gw-list`: a radio group; a click or an arrow key chooses a row.
 #[derive(IntoElement)]

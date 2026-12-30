@@ -10,6 +10,29 @@ Client, where the GUI and the `gpservice` backend were released in lockstep. Fro
 versions **independently** of the backend (which the GUI updates from
 [GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)).
 
+## [Unreleased]
+
+### Added
+- **The size of the interface is yours to choose**, from 80 to 200 %, in the settings under
+  General or with Ctrl and +, - or 0 in every window. All windows follow at once, and GP
+  Client keeps the size. When the screen has no room for a size it is not offered, and on a
+  smaller screen GP Client uses the largest one that fits until there is room again. As
+  before, 100 % is the usual size
+  ([#72](https://github.com/techneut92/gp-client/issues/72)).
+
+### Changed
+- GP Client looks for a new version of itself and of the backend every half hour while it runs.
+  It did so when it started and in About only
+  ([#73](https://github.com/techneut92/gp-client/issues/73)).
+- On Windows the app is as large as on Linux. Its windows and texts were smaller
+  ([#72](https://github.com/techneut92/gp-client/issues/72)).
+- The installer for Windows brings backend 1.9.2.
+
+### Security
+- The libraries for portals, the keyring and screen readers have the fix for
+  [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724) too, with zbus 5.19.2.
+  Another program of the same user could end their connection with D-Bus.
+
 ## [2.2.1] - 2026-12-28
 
 This release is for Windows 11. On Linux only the library for D-Bus changes.

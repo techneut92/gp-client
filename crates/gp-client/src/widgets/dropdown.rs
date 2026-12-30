@@ -629,6 +629,17 @@ fn check(size: f32) -> impl IntoElement {
   icons::icon(Icon::Check, size, 2.4, ACCENT)
 }
 
+/// A line of a row, which ends in an ellipsis where it does not fit. It is as high as the letters, so an accent on
+/// a capital can reach a pixel over it: `truncate`, which also hides what is outside the line, would cut that off.
+fn row_line(size: f32, text: SharedString) -> gpui_kit::Div {
+  div()
+    .whitespace_nowrap()
+    .text_ellipsis()
+    .text_size(text_px(size))
+    .line_height(control_line_height(size))
+    .child(text)
+}
+
 fn select_row(
   row: gpui_kit::Stateful<gpui_kit::Div>,
   choice: &Choice,
@@ -649,23 +660,9 @@ fn select_row(
         .flex()
         .flex_col()
         .gap(px(2.))
-        .child(
-          div()
-            .truncate()
-            .text_size(text_px(13.))
-            .line_height(control_line_height(13.))
-            .text_color(MENU_OPTION_TEXT)
-            .child(choice.label.clone()),
-        )
+        .child(row_line(13., choice.label.clone()).text_color(MENU_OPTION_TEXT))
         .when_some(choice.sub.clone(), |this, sub| {
-          this.child(
-            div()
-              .truncate()
-              .text_size(text_px(11.))
-              .line_height(control_line_height(11.))
-              .text_color(TEXT_HELP)
-              .child(sub),
-          )
+          this.child(row_line(11., sub).text_color(TEXT_HELP))
         }),
     )
     .when(chosen, |this| this.child(check(14.)))
@@ -704,24 +701,9 @@ fn identity_row(
       div()
         .flex_1()
         .min_w_0()
-        .child(
-          div()
-            .truncate()
-            .text_size(text_px(13.))
-            .line_height(control_line_height(13.))
-            .font_weight(W560)
-            .child(choice.label.clone()),
-        )
+        .child(row_line(13., choice.label.clone()).font_weight(W560))
         .when_some(choice.sub.clone(), |this, sub| {
-          this.child(
-            div()
-              .mt(px(1.))
-              .truncate()
-              .text_size(text_px(11.))
-              .line_height(control_line_height(11.))
-              .text_color(FAINT)
-              .child(sub),
-          )
+          this.child(row_line(11., sub).mt(px(1.)).text_color(FAINT))
         }),
     )
 }
@@ -743,15 +725,7 @@ fn certificate_row(
       div()
         .flex_1()
         .min_w_0()
-        .child(
-          div()
-            .truncate()
-            .text_size(text_px(12.5))
-            .line_height(control_line_height(12.5))
-            .font_weight(W600)
-            .text_color(TEXT)
-            .child(choice.label.clone()),
-        )
+        .child(row_line(12.5, choice.label.clone()).font_weight(W600).text_color(TEXT))
         .when_some(choice.sub.clone(), |this, sub| {
           this.child(certificate_sub(sub).line_height(control_line_height(11.)))
         }),

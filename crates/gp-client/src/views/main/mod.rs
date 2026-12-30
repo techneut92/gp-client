@@ -13,6 +13,8 @@ mod vault;
 #[cfg(all(test, feature = "capture"))]
 mod tests;
 
+use std::mem::{Discriminant, discriminant};
+
 use gp_client_core::CertInfo;
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::session::snapshot::{AppSnapshot, Challenge, IdentitySummary};
@@ -22,7 +24,7 @@ use gpui_kit::base::input::InputEvent;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   AnyElement, AnyView, App, AppContext as _, Context, ElementId, Entity, InteractiveElement, IntoElement,
-  ParentElement, Render, RenderOnce, Rgba, ScrollHandle, SharedString, Styled, Subscription, Task, Window, div,
+  ParentElement, Point, Render, RenderOnce, Rgba, ScrollHandle, SharedString, Styled, Subscription, Task, Window, div,
 };
 use zeroize::Zeroizing;
 
@@ -34,6 +36,7 @@ use crate::widgets::dropdown::{DropdownEvent, DropdownState};
 use crate::widgets::field::{self, FieldState};
 use crate::widgets::language;
 use crate::widgets::{Mark as _, focus_handle, focus_ring, keyboard_focused};
+use crate::windows::Surface;
 
 /// The surface's view inside its window frame.
 pub(crate) fn view(window: &mut Window, cx: &mut App) -> Option<AnyView> {
@@ -185,6 +188,7 @@ struct Seen {
   kind: u8,
   pin: bool,
   mfa: Option<(u64, u64)>,
+  question: Option<Discriminant<Challenge>>,
 }
 
 pub(crate) struct MainView {
@@ -415,6 +419,11 @@ impl MainView {
     let reread = (kind == 2 && self.seen.kind != 2) || (self.seen.pin && !pin);
     let rescan = reread || identity != self.seen.identity;
     let refocus = mfa.is_some() && mfa != self.seen.mfa;
+    let question = conn.challenge.as_ref().map(discriminant);
+    // It is in sight, however far the page before it was scrolled.
+    if question.is_some() && question != self.seen.question {
+      self.scroll.set_offset(Point::default());
+    }
     // The card of the identity went in after all.
     let chosen = self.local.pin_error == Some(PinError::PickCert)
       && store.ui.prompt.chosen_cert(conn.challenge.as_ref()).is_some();
@@ -429,6 +438,7 @@ impl MainView {
       kind,
       pin,
       mfa,
+      question,
     };
     if rescan {
       self.scan_chips(reread, cx);
@@ -508,7 +518,8 @@ impl MainView {
 }
 
 impl Render for MainView {
-  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let low = Surface::Main.is_cut(window);
     let (conn, app) = {
       let store = self.store.read(cx);
       (store.conn.clone(), store.app.clone())
@@ -524,7 +535,7 @@ impl Render for MainView {
       Screen::BackendTooNew => self.too_new(&app, cx),
       Screen::Setup => self.setup(&app, cx),
       Screen::Lock => self.lock(&app, cx),
-      Screen::Unlocked => self.unlocked(&conn, &app, cx),
+      Screen::Unlocked => self.unlocked(&conn, &app, low, cx),
     };
     let footer = (screen == Screen::Unlocked).then(|| self.footer(&conn, &app, cx));
     div()
@@ -532,7 +543,17 @@ impl Render for MainView {
       .flex()
       .flex_col()
       .child(header)
-      .child(div().flex_1().min_h_0().w_full().child(body))
+      .child(
+        div()
+          .debug_selector(|| "page".into())
+          .flex_1()
+          .min_h_0()
+          .w_full()
+          // Nothing of a page may lie over the footer, whose button ends the connection. In a window of full height
+          // the light of the orb reaches into the header.
+          .when(low, |page| page.overflow_hidden())
+          .child(body),
+      )
       .children(footer)
   }
 }

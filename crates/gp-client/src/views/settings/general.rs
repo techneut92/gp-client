@@ -2,24 +2,30 @@
 //! the whole form; the toast shows once core has written it, and a failed write shows its error (S10).
 //! The error and the toast go through the store, so a re-created window keeps them.
 
-use gp_client_core::config::{ConfigError, SettingsForm, TrayIcon};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gp_client_core::config::{ConfigError, InterfaceSize, SettingsForm, TrayIcon};
 use gp_client_core::session::snapshot::AppSnapshot;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Styled, Subscription, Window, div,
+  AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement, Pixels, ScrollHandle,
+  SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div,
 };
 
 use super::{SettingsView, footnote, handler, pressable};
 use crate::i18n;
 use crate::store;
 use crate::theme::tokens::*;
-use crate::theme::{gradient, px, shadow, text_px};
+use crate::theme::{self, gradient, px, shadow, text_px};
 use crate::widgets::card::{self, Status};
 use crate::widgets::dropdown::{DropdownEvent, DropdownState};
-use crate::widgets::focus_ring;
 use crate::widgets::icons::{self, Art, Icon};
 use crate::widgets::language;
+use crate::widgets::stepper::{Stepper, Value};
 use crate::widgets::switch::{Switch, SwitchRow};
+use crate::widgets::{Handler, focus_ring, tooltip};
 use crate::windows::{self, Surface};
 
 pub(super) struct General {
@@ -27,6 +33,8 @@ pub(super) struct General {
   /// The form as the user last set it, shown until core answers that save.
   pending: Option<(u64, SettingsForm)>,
   saves: u64,
+  /// Where the control of the size of the interface was in the last frame of the window.
+  size_at: Rc<Cell<Option<Pixels>>>,
 }
 
 impl General {
@@ -41,8 +49,17 @@ impl General {
       language,
       pending: None,
       saves: 0,
+      size_at: Rc::default(),
     };
     (general, subscription)
+  }
+
+  /// How far below the top of the pane the control of the size is, when it is in sight. There it stays when the
+  /// size changes, so that the next step is not out of reach.
+  pub(super) fn size_below(&self, pane: &ScrollHandle) -> Pixels {
+    let pane = pane.bounds();
+    let at = self.size_at.get().filter(|y| (pane.top()..pane.bottom()).contains(y));
+    at.map_or(Pixels::ZERO, |y| y - pane.top())
   }
 
   /// A saved form shows until the config core publishes carries it.
@@ -156,46 +173,17 @@ impl SettingsView {
       |form, on| form.remember_unlock = on,
     )
     .disabled(!keyring);
-    let language_row = div()
-      .flex()
-      .items_center()
-      .justify_between()
-      .gap(px(14.))
-      .py(px(11.))
-      .border_b_1()
-      .border_color(WHITE_A04)
-      .child(
-        div()
-          .flex_1()
-          .min_w_0()
-          .child(
-            div()
-              .flex()
-              .items_center()
-              .text_size(text_px(13.))
-              .font_weight(W500)
-              .text_color(TEXT_SOFT)
-              .child(
-                div()
-                  .mr(px(6.))
-                  .child(icons::icon(Icon::GlobeLanguage, 14., 1.8, TEXT_SOFT)),
-              )
-              .child(i18n::language_label()),
-          )
-          .child(
-            div()
-              .mt(px(2.))
-              .text_size(text_px(11.5))
-              .text_color(FAINT)
-              .child(i18n::language_sub()),
-          ),
-      )
-      .child(
-        div()
-          .flex_none()
-          .w(px(180.))
-          .child(language::dropdown(&self.general.language, cx)),
-      );
+    let language_row = row(
+      Some(Icon::GlobeLanguage),
+      i18n::language_label(),
+      i18n::language_sub(),
+      div()
+        .w(px(CONTROL_WIDTH))
+        .child(language::dropdown(&self.general.language, cx)),
+    );
+    let size_at = self.general.size_at.clone();
+    let size_row = size_row(app.config.interface_size, window, cx)
+      .on_prepaint(move |bounds, _, _| size_at.set(Some(bounds.center().y)));
     let notices = app
       .config_unreadable
       .then(|| {
@@ -217,6 +205,9 @@ impl SettingsView {
           .border_t_1()
           .border_color(LINE2)
           .pt(px(6.))
+          // Nothing to click is above it, or below its buttons in the row that follows: the page moves too when the
+          // interface gets another size.
+          .child(size_row)
           .child(SwitchRow::new(run, i18n::settings_run_at_startup()).desc(i18n::settings_run_at_startup_desc()))
           .child(
             SwitchRow::new(minimized, i18n::settings_start_minimized()).desc(i18n::settings_start_minimized_desc()),
@@ -248,6 +239,90 @@ impl SettingsView {
       .child(footnote(i18n::settings_tray_help()))
       .into_any_element()
   }
+}
+
+/// The width of a control on the right. A mouse that stays still while the interface gets another size is at another
+/// place of the page. In a narrower stepper the minus came below it after a click on the plus.
+const CONTROL_WIDTH: f32 = 180.0;
+
+/// A title with a line below it, and a control on the right.
+fn row(icon: Option<Icon>, title: &'static str, sub: impl IntoElement, control: impl IntoElement) -> Div {
+  let icon = icon.map(|icon| div().mr(px(6.)).child(icons::icon(icon, 14., 1.8, TEXT_SOFT)));
+  div()
+    .flex()
+    .items_center()
+    .justify_between()
+    .gap(px(14.))
+    .py(px(11.))
+    .border_b_1()
+    .border_color(WHITE_A04)
+    .child(
+      div()
+        .flex_1()
+        .min_w_0()
+        .child(
+          div()
+            .flex()
+            .items_center()
+            .text_size(text_px(13.))
+            .font_weight(W500)
+            .text_color(TEXT_SOFT)
+            .children(icon)
+            .child(title),
+        )
+        .child(div().mt(px(2.)).text_size(text_px(11.5)).text_color(FAINT).child(sub)),
+    )
+    .child(div().flex_none().child(control))
+}
+
+/// The size of the interface. It shows what is drawn, which is less than `chosen` on a screen that is too small.
+fn size_row(chosen: InterfaceSize, window: &mut Window, cx: &mut App) -> Div {
+  let drawn = theme::interface_size();
+  let larger = windows::larger(cx);
+  let no_room = larger.is_none() && drawn.larger().is_some();
+  let step = |size: Option<InterfaceSize>| -> Option<Handler> {
+    size.map(|size| -> Handler { Rc::new(move |_, cx| windows::choose(Some(size), cx)) })
+  };
+  let [least, .., most] = InterfaceSize::STEPS.map(InterfaceSize::percent);
+  let value = Value {
+    number: drawn.percent(),
+    text: i18n::settings_size_percent(drawn.percent()).into(),
+  };
+  let text = if no_room {
+    i18n::settings_size_no_room()
+  } else {
+    i18n::settings_size_desc()
+  };
+  let control = div()
+    .flex()
+    .items_center()
+    .gap(px(6.))
+    .children((chosen != InterfaceSize::USUAL).then(|| usual_size(window, cx)))
+    .child(
+      div().w(px(CONTROL_WIDTH)).child(
+        Stepper::new("settings-size", i18n::settings_size(), value, [least, most])
+          .less(step(drawn.smaller()))
+          .more(step(larger)),
+      ),
+    );
+  let sub = div().debug_selector(move || format!("settings-size-{}", if no_room { "no-room" } else { "desc" }));
+  row(None, i18n::settings_size(), sub.child(text), control)
+}
+
+/// The way back to the usual size.
+fn usual_size(window: &mut Window, cx: &mut App) -> AnyElement {
+  let text: SharedString = i18n::settings_size_reset().into();
+  let (button, ring) = pressable("settings-size-reset", text.clone(), window, cx);
+  button
+    .flex_none()
+    .size(px(30.))
+    .rounded(px(8.))
+    .hover(|style| style.bg(WHITE_A08))
+    .tooltip(tooltip::build(text))
+    .on_click(|_, _, cx| windows::choose(Some(InterfaceSize::USUAL), cx))
+    .child(icons::icon(Icon::Refresh, 14., 1.8, MUTED))
+    .when(ring, |this| this.child(focus_ring(8., 0.)))
+    .into_any_element()
 }
 
 /// `.tray-card`: the three tray states of one icon set, its name and the check when selected.

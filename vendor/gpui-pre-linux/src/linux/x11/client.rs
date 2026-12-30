@@ -1,3 +1,5 @@
+// Modified for GP Client, see PATCHES.md.
+
 use anyhow::{Context as _, anyhow};
 use ashpd::WindowIdentifier;
 use calloop::{
@@ -1661,7 +1663,13 @@ impl X11Client {
             .enumerate()
             .filter_map(|(root_id, _)| {
                 Some(Rc::new(
-                    X11Display::new(&state.xcb_connection, state.scale_factor, root_id).ok()?,
+                    X11Display::new(
+                        &state.xcb_connection,
+                        &state.atoms,
+                        state.scale_factor,
+                        root_id,
+                    )
+                    .ok()?,
                 ) as Rc<dyn PlatformDisplay>)
             })
             .collect()
@@ -1671,6 +1679,7 @@ impl X11Client {
         let state = self.0.borrow();
         X11Display::new(
             &state.xcb_connection,
+            &state.atoms,
             state.scale_factor,
             state.x_root_index,
         )

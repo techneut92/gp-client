@@ -35,7 +35,7 @@ use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
 use crate::linux::size_limits::{Extent, Logical, Placement, SizeLimits, configured_size};
-use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
+use crate::linux::wayland::serial::SerialKind;
 use crate::linux::{Globals, Output, PendingActivation, WaylandClientStatePtr, get_window};
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
@@ -136,6 +136,8 @@ pub struct WaylandWindowState {
     /// client inset, which `window_bounds` is not while the compositor sizes the window.
     own_size: Size<Pixels>,
     size_limits: SizeLimits,
+    /// The largest window geometry that the compositor says fits on the output, less its panels.
+    room: Option<Size<Pixels>>,
     client: WaylandClientStatePtr,
     handle: AnyWindowHandle,
     active: bool,
@@ -146,6 +148,7 @@ pub struct WaylandWindowState {
     in_progress_configure: Option<InProgressConfigure>,
     resize_throttle: bool,
     in_progress_window_controls: Option<WindowControls>,
+    in_progress_room: Option<Option<Size<Pixels>>>,
     window_controls: WindowControls,
     client_inset: Option<Pixels>,
     client_corner_radii: Corners<Pixels>,
@@ -639,6 +642,7 @@ impl WaylandWindowState {
             // Until a client inset is set, the window geometry is the whole surface.
             own_size: options.bounds.size,
             size_limits,
+            room: None,
             in_progress_configure: None,
             resize_throttle: false,
             client,
@@ -650,6 +654,7 @@ impl WaylandWindowState {
             presentation: PresentationState::Unpresented,
             pending_frame_callback: None,
             in_progress_window_controls: None,
+            in_progress_room: None,
             window_controls: WindowControls::default(),
             client_inset: None,
             client_corner_radii: Corners::default(),
@@ -707,6 +712,7 @@ impl WaylandWindowState {
 
     pub fn primary_output_scale(&mut self) -> i32 {
         let mut scale = 1;
+        let previous = self.display.as_ref().map(|(id, _)| id.clone());
         // Keep the display the surface last left only while it is on no
         // other output.
         let mut current_output = self
@@ -724,7 +730,17 @@ impl WaylandWindowState {
             scale = scale.max(output.scale);
         }
         self.display = current_output;
+        // Its room is that of the output it was placed on, and need not be sent again for this one.
+        if previous.is_some() && previous.as_ref() != self.display.as_ref().map(|(id, _)| id) {
+            self.room = None;
+        }
         scale
+    }
+
+    /// The output the window is on. The compositor only names it after mapping the window. With one
+    /// output the window can only be there, so don't wait for `enter`.
+    fn output(&self) -> Option<(ObjectId, Output)> {
+        self.display.clone().or_else(|| self.client.sole_output())
     }
 
     pub fn inset(&self) -> Pixels {
@@ -1160,6 +1176,17 @@ impl WaylandWindowStatePtr {
                     }
                 }
             }
+            // Before the size: the window may take another one that fits.
+            {
+                let mut state = self.state.borrow_mut();
+                if let Some(room) = state.in_progress_room.take()
+                    && room != state.room
+                {
+                    state.room = room;
+                    drop(state);
+                    self.report_moved();
+                }
+            }
             {
                 let mut state = self.state.borrow_mut();
 
@@ -1214,11 +1241,7 @@ impl WaylandWindowStatePtr {
                     }
                     // Same-size mode changes skip the resize callback, so report them as a move.
                     if mode_changed && !resized && !fullscreen_changed {
-                        let callback = self.callbacks.borrow_mut().moved.take();
-                        if let Some(mut fun) = callback {
-                            fun();
-                            self.callbacks.borrow_mut().moved = Some(fun);
-                        }
+                        self.report_moved();
                     }
                 }
             }
@@ -1396,6 +1419,13 @@ impl WaylandWindowStatePtr {
 
                 let mut state = self.state.borrow_mut();
                 state.in_progress_window_controls = Some(window_controls);
+                false
+            }
+            // Zero stands for unknown.
+            xdg_toplevel::Event::ConfigureBounds { width, height } => {
+                let room =
+                    (width > 0 && height > 0).then(|| size(px(width as f32), px(height as f32)));
+                self.state.borrow_mut().in_progress_room = Some(room);
                 false
             }
             _ => false,
@@ -1703,6 +1733,23 @@ impl WaylandWindowStatePtr {
         }
     }
 
+    /// What the compositor has room for on the output `id`, when the window is there.
+    pub(crate) fn room_on(&self, id: &ObjectId) -> Option<Size<Pixels>> {
+        let state = self.state.try_borrow().ok()?;
+        let room = state.room?;
+        // `output` would ask the client, whose state is in use here.
+        let elsewhere = state.display.as_ref().is_some_and(|(shown, _)| shown != id);
+        (!elsewhere).then_some(room)
+    }
+
+    fn report_moved(&self) {
+        let callback = self.callbacks.borrow_mut().moved.take();
+        if let Some(mut fun) = callback {
+            fun();
+            self.callbacks.borrow_mut().moved = Some(fun);
+        }
+    }
+
     fn report_display_changed(&self) {
         let callback = self.callbacks.borrow_mut().display_changed.take();
         if let Some(mut callback) = callback {
@@ -1854,7 +1901,12 @@ impl PlatformWindow for WaylandWindow {
             return;
         }
 
-        state.own_size = pixels(state.placement().geometry_size(logical(size)));
+        let placement = state.placement();
+        state.own_size = pixels(placement.geometry_size(logical(size)));
+        // The compositor sizes it now; the first configure after that brings its own size.
+        if placement.sized_by_compositor() && !state.size_limits.resizable() {
+            return;
+        }
 
         // Keep window geometry consistent with configure handling. On Wayland, window geometry is
         // surface-local: resizing should not attempt to translate the window; the compositor
@@ -1886,18 +1938,8 @@ impl PlatformWindow for WaylandWindow {
 
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
         let state = self.borrow();
-        // The compositor only names the window's output after mapping it. With
-        // one output the window can only be there, so don't wait for `enter`.
-        let (id, display) = state
-            .display
-            .clone()
-            .or_else(|| state.client.sole_output())?;
-        Some(Rc::new(WaylandDisplay {
-            id,
-            name: display.name.clone(),
-            bounds: display.bounds.to_pixels(state.scale),
-            refresh_interval: display.refresh_interval,
-        }))
+        let (id, output) = state.output()?;
+        Some(Rc::new(output.display(id, state.room)))
     }
 
     fn mouse_position(&self) -> Point<Pixels> {

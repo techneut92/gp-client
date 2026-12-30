@@ -152,6 +152,8 @@ settings_ph_default sco technical term
 settings_rekey_default sco technical term
 settings_running_flatpak all product name
 settings_saved sco same word in Scots
+settings_size sco same word in Scots
+settings_size_percent cy,fy,ga,gd,nl,pt,sco a number and its sign
 settings_sso_browser sco technical term
 settings_sso_method sco technical term
 settings_system_section cy,da,de,nb,nn,sco,sv the word is the same there

@@ -714,8 +714,12 @@ impl Store {
 
   fn set_app(&mut self, app: AppSnapshot, cx: &mut Context<Self>) {
     let relocalized = i18n::apply(app.config.locale.as_deref());
+    let resized = self.app.config.interface_size != app.config.interface_size;
     self.ui.on_app(&app);
     self.app = app;
+    if resized {
+      cx.defer(windows::fit);
+    }
     if relocalized {
       i18n::share_sso_strings();
       windows::relocalize(cx);

@@ -289,9 +289,16 @@ impl Render for SettingsView {
       SettingsTab::About => self.about_tab(&app, &run, window, cx),
     };
     let handle = self.scroll.get(&tab).cloned().unwrap_or_default();
-    // The footnote of the identities has a margin of its own. With less below it, a list that just fits gets
+    let still = match tab {
+      SettingsTab::General => self.general.size_below(&handle),
+      _ => Pixels::ZERO,
+    };
+    // The footnote at the end of these has a margin of its own. With less below it, a page that just fits gets
     // no scroll bar for empty space.
-    let bottom = if tab == SettingsTab::Identities { 6. } else { 28. };
+    let bottom = match tab {
+      SettingsTab::Identities | SettingsTab::General => 6.,
+      SettingsTab::Support | SettingsTab::About => 28.,
+    };
     let pane = div()
       .relative()
       .flex_1()
@@ -302,6 +309,7 @@ impl Render for SettingsView {
           ElementId::Name(format!("settings-pane-{}", tab_value(tab)).into()),
           &handle,
         )
+        .still(still)
         .child(div().px(px(22.)).pt(px(20.)).pb(px(bottom)).child(content)),
       )
       .child(Toast::new("settings-saved", &self.toast));
