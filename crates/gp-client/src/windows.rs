@@ -218,12 +218,11 @@ fn draw_in(wanted: InterfaceSize, cx: &mut App) {
       };
       let size = surface.size_in(shown.room);
       if shown.size != size {
-        // Windows forgets the size that a minimized window is given, so that one gets it again when it is back.
+        // Windows gives a minimized window no other size, so that one gets it when it is back.
         if window.is_visible() {
           shown.size = size;
         }
-        window.resize(size);
-        platform::keep_on_screen(window, cx);
+        platform::resize(window, size, cx);
       }
     });
   }

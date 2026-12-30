@@ -9,7 +9,7 @@ mod place;
 #[cfg(unix)]
 pub mod x11;
 
-use gpui_kit::{App, Window};
+use gpui_kit::{App, Pixels, Size, Window};
 #[cfg(unix)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -57,13 +57,16 @@ pub fn activate(window: &Window) -> bool {
   }
 }
 
-/// Moves a `window` that was just made larger so that it stays on its screen. The window managers of Linux do that
-/// themselves.
-pub fn keep_on_screen(window: &Window, cx: &App) {
+/// Gives an open `window` another size. It stays on its screen, and behind the windows that are before it, which the
+/// window managers of Linux see to themselves.
+pub fn resize(window: &mut Window, size: Size<Pixels>, cx: &App) {
   #[cfg(unix)]
-  let _ = (window, cx);
+  {
+    let _ = cx;
+    window.resize(size);
+  }
   #[cfg(windows)]
-  place::keep_on_screen(window, cx);
+  place::resize(window, size, cx);
 }
 
 /// The X11 id of `window`; `None` on Wayland and on the test platform.

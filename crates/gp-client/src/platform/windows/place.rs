@@ -1,53 +1,71 @@
-//! The place of a window on the screen, which GPUI only sets when it opens one.
+//! The size of an open window. GPUI's own way puts the window before all others and gives it the keyboard, so with two
+//! windows open the one of the settings could end behind the other.
 
 use std::ptr::null_mut;
 
-use gpui_kit::{App, Window};
+use gpui_kit::{App, DevicePixels, Pixels, Size, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-  GetWindowRect, IsIconic, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+  GetClientRect, GetWindowRect, IsIconic, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
 };
 
-/// See [`super::keep_on_screen`].
-pub fn keep_on_screen(window: &Window, cx: &App) {
-  let Ok(RawWindowHandle::Win32(handle)) = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) else {
+/// See [`super::resize`].
+pub fn resize(window: &mut Window, size: Size<Pixels>, cx: &App) {
+  let handle = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw());
+  let Ok(RawWindowHandle::Win32(handle)) = handle else {
+    // One of a test.
+    window.resize(size);
     return;
   };
+  let size = size.to_device_pixels(window.scale_factor());
   let window = handle.hwnd.get();
-  // GPUI resizes a window on a later turn of the same queue.
-  cx.spawn(async move |_| move_inside(window as HWND)).detach();
+  // Windows reports the new size to GPUI at once, which must not be busy with the window then.
+  cx.spawn(async move |_| set_size(window as HWND, size)).detach();
 }
 
-#[expect(unsafe_code, reason = "GetWindowRect, GetMonitorInfoW and SetWindowPos")]
-fn move_inside(window: HWND) {
-  let mut rect = RECT::default();
+#[expect(unsafe_code, reason = "GetWindowRect, GetClientRect, GetMonitorInfoW and SetWindowPos")]
+fn set_size(window: HWND, size: Size<DevicePixels>) {
+  let (mut outer, mut content) = (RECT::default(), RECT::default());
   let mut screen = MONITORINFO {
     cbSize: size_of::<MONITORINFO>() as u32,
     ..MONITORINFO::default()
   };
-  // SAFETY: `rect` and `screen` are live locals, and `screen` says its size. A window that is gone makes the second
-  // call fail. A minimized one is not on the screen.
+  // SAFETY: the three are live locals, and `screen` says its size. A window that is gone makes the second call fail. A
+  // minimized one has no place on the screen, and gets its size when it is back.
   let known = unsafe {
     IsIconic(window) == 0
-      && GetWindowRect(window, &raw mut rect) != 0
+      && GetWindowRect(window, &raw mut outer) != 0
+      && GetClientRect(window, &raw mut content) != 0
       && GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &raw mut screen) != 0
   };
-  let (left, top) = inside(rect, screen.rcWork);
-  if known && (left, top) != (rect.left, rect.top) {
-    // SAFETY: the call takes no pointers but the window, which it checks.
-    unsafe {
-      SetWindowPos(
-        window,
-        null_mut(),
-        left,
-        top,
-        0,
-        0,
-        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-      )
-    };
+  if !known {
+    return;
+  }
+  let outer = resized(outer, content, size);
+  let (left, top) = inside(outer, screen.rcWork);
+  let (width, height) = (outer.right - outer.left, outer.bottom - outer.top);
+  // SAFETY: the call takes no pointers but the window, which it checks.
+  unsafe {
+    SetWindowPos(
+      window,
+      null_mut(),
+      left,
+      top,
+      width,
+      height,
+      SWP_NOZORDER | SWP_NOACTIVATE,
+    )
+  };
+}
+
+/// `window` with room for `size` in place of `content`, which starts at zero, and the same frame around it.
+fn resized(window: RECT, content: RECT, size: Size<DevicePixels>) -> RECT {
+  RECT {
+    right: window.right + size.width.0 - content.right,
+    bottom: window.bottom + size.height.0 - content.bottom,
+    ..window
   }
 }
 
@@ -64,14 +82,29 @@ fn inside(window: RECT, area: RECT) -> (i32, i32) {
 mod tests {
   use super::*;
 
-  #[test]
-  fn a_window_that_grew_over_the_edge_comes_back() {
-    let rect = |left, top, right, bottom| RECT {
+  fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+    RECT {
       left,
       top,
       right,
       bottom,
+    }
+  }
+
+  #[test]
+  fn the_frame_stays_around_a_window_that_gets_another_size() {
+    let size = |width, height| Size {
+      width: DevicePixels(width),
+      height: DevicePixels(height),
     };
+    let sides = |window: RECT| (window.left, window.top, window.right, window.bottom);
+    let (window, content) = (rect(100, 50, 522, 779), rect(0, 0, 406, 721));
+    assert_eq!(sides(resized(window, content, size(812, 1442))), (100, 50, 928, 1500));
+    assert_eq!(sides(resized(window, content, size(325, 577))), (100, 50, 441, 635));
+  }
+
+  #[test]
+  fn a_window_that_grew_over_the_edge_comes_back() {
     let area = rect(0, 0, 1920, 1032);
     assert_eq!(inside(rect(700, 100, 1106, 821), area), (700, 100));
     assert_eq!(inside(rect(1600, 700, 2410, 1100), area), (1110, 632));
