@@ -27,6 +27,8 @@ pub struct Config {
   /// The code of a language, such as `"en"`; absent follows the system.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub locale: Option<String>,
+  #[serde(skip_serializing_if = "InterfaceSize::is_default")]
+  pub interface_size: InterfaceSize,
   /// The identity picked in the main window (Q24).
   #[serde(skip_serializing_if = "Option::is_none")]
   pub selected_identity: Option<String>,
@@ -48,6 +50,7 @@ impl Default for Config {
       remember_unlock: false,
       conn_migrated_to_identity: false,
       locale: None,
+      interface_size: InterfaceSize::default(),
       selected_identity: None,
       sso_graphics: SsoGraphics::Default,
       allowed_adapters: Vec::new(),
@@ -77,6 +80,63 @@ impl TrayIcon {
       Self::Shield => "shield",
       Self::Ring => "ring",
     }
+  }
+}
+
+/// How large the app draws its windows, in percent of the usual size: one of [`InterfaceSize::STEPS`]. Anything
+/// else in the file reads as the usual size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InterfaceSize(u16);
+
+impl InterfaceSize {
+  /// Those of a browser. The large ones are for people who do not see well.
+  pub const STEPS: [Self; 8] = [
+    Self(80),
+    Self(90),
+    Self(100),
+    Self(110),
+    Self(125),
+    Self(150),
+    Self(175),
+    Self(200),
+  ];
+
+  pub fn percent(self) -> u16 {
+    self.0
+  }
+
+  /// The next step up, if there is one.
+  pub fn larger(self) -> Option<Self> {
+    Self::STEPS.into_iter().find(|step| *step > self)
+  }
+
+  /// The next step down, if there is one.
+  pub fn smaller(self) -> Option<Self> {
+    Self::STEPS.into_iter().rev().find(|step| *step < self)
+  }
+
+  fn is_default(&self) -> bool {
+    *self == Self::default()
+  }
+}
+
+impl Default for InterfaceSize {
+  fn default() -> Self {
+    Self(100)
+  }
+}
+
+impl Serialize for InterfaceSize {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_u16(self.0)
+  }
+}
+
+impl<'de> Deserialize<'de> for InterfaceSize {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    let percent = Value::deserialize(deserializer)?.as_u64();
+    let step = Self::STEPS.into_iter().find(|step| Some(u64::from(step.0)) == percent);
+    Ok(step.unwrap_or_default())
   }
 }
 
@@ -245,7 +305,7 @@ mod tests {
   #[test]
   fn unknown_keys_are_carried_and_new_fields_round_trip() {
     let text = r#"{"tray_icon":"ring","url":"vpn.example.com","mtu":1300,"future":[1],
-      "locale":"fy","selected_identity":"Work","sso_graphics":"forceShm","allowed_adapters":["ROOT\\NET\\0000"]}"#;
+      "locale":"fy","interface_size":150,"selected_identity":"Work","sso_graphics":"forceShm","allowed_adapters":["ROOT\\NET\\0000"]}"#;
     let config: Config = serde_json::from_str(text).unwrap();
     assert_eq!(config.tray_icon(), TrayIcon::Ring);
     assert_eq!(config.sso_graphics, SsoGraphics::ForceShm);
@@ -257,6 +317,7 @@ mod tests {
       "mtu",
       "future",
       "locale",
+      "interface_size",
       "selected_identity",
       "sso_graphics",
       "allowed_adapters",
@@ -269,6 +330,42 @@ mod tests {
   fn an_unknown_graphics_mode_reads_as_default() {
     let config: Config = serde_json::from_str(r#"{"sso_graphics":"vulkan"}"#).unwrap();
     assert_eq!(config.sso_graphics, SsoGraphics::Default);
+  }
+
+  #[test]
+  fn what_is_not_a_size_of_the_interface_reads_as_the_usual_one() {
+    let read = |size: &str| -> Config {
+      let text = format!(r#"{{"tray_icon":"ring","interface_size":{size}}}"#);
+      serde_json::from_str(&text).unwrap()
+    };
+    assert_eq!(read("125").interface_size.percent(), 125);
+    for nonsense in [
+      "120",
+      "0",
+      "-90",
+      "1e9",
+      "125.5",
+      "\"125\"",
+      "\"large\"",
+      "null",
+      "[125]",
+      "{}",
+    ] {
+      let config = read(nonsense);
+      assert_eq!(config.interface_size, InterfaceSize::default(), "{nonsense}");
+      assert_eq!(config.tray_icon(), TrayIcon::Ring, "{nonsense}");
+    }
+    assert_eq!(Config::default().interface_size.percent(), 100);
+  }
+
+  #[test]
+  fn the_sizes_of_the_interface_are_steps_with_two_ends() {
+    let walk = |next: fn(InterfaceSize) -> Option<InterfaceSize>| -> Vec<u16> {
+      let steps = std::iter::successors(Some(InterfaceSize::default()), |step| next(*step));
+      steps.map(InterfaceSize::percent).collect()
+    };
+    assert_eq!(walk(InterfaceSize::larger), [100, 110, 125, 150, 175, 200]);
+    assert_eq!(walk(InterfaceSize::smaller), [100, 90, 80]);
   }
 
   #[test]

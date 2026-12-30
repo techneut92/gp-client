@@ -4,7 +4,7 @@
 mod fixtures;
 
 use fixtures::{copy, json_file, key_of, plaintext};
-use gp_client_core::config::{ConfigStore, SsoGraphics};
+use gp_client_core::config::{ConfigStore, InterfaceSize, SsoGraphics};
 use gp_client_core::identity::{AuthMethod, GatewayModeSetting, Identity, NumericField};
 use gp_client_core::protocol::IpPreference;
 use gp_client_core::vault::Vault;
@@ -20,6 +20,7 @@ fn every_config_fixture_loads_and_round_trips() {
     let config = store.config().clone();
     assert_eq!((config.locale, config.selected_identity), (None, None), "{name}");
     assert_eq!(config.sso_graphics, SsoGraphics::Default, "{name}");
+    assert_eq!(config.interface_size, InterfaceSize::default(), "{name}");
 
     store.update(|c| c.start_minimized = !c.start_minimized).unwrap();
     store.update(|c| c.start_minimized = !c.start_minimized).unwrap();

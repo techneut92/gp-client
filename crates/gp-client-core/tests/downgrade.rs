@@ -7,7 +7,7 @@ mod fixtures;
 mod v161;
 
 use fixtures::{copy, key_of, plaintext};
-use gp_client_core::config::{ConfigStore, SsoGraphics};
+use gp_client_core::config::{ConfigStore, InterfaceSize, SsoGraphics};
 use gp_client_core::identity::{LastCert, StoredGateway};
 use gp_client_core::protocol::Secret;
 use gp_client_core::vault::{Vault, format};
@@ -119,6 +119,7 @@ fn a_downgraded_1_6_1_reads_the_config_2_0_writes() {
   store
     .update(|c| {
       c.locale = Some("fy".into());
+      c.interface_size = InterfaceSize::STEPS[7];
       c.selected_identity = Some("Work".into());
       c.sso_graphics = SsoGraphics::ForceShm;
       c.tray_icon = "ring".into();
@@ -130,6 +131,7 @@ fn a_downgraded_1_6_1_reads_the_config_2_0_writes() {
   let text = std::fs::read_to_string(&path).unwrap();
   let written: Value = serde_json::from_str(&text).unwrap();
   assert_eq!(written["sso_graphics"], "forceShm");
+  assert_eq!(written["interface_size"], 200);
   let old: v161::Config = serde_json::from_str(&text).expect("1.6.1 decodes the config 2.0 wrote");
   assert_eq!(
     (old.tray_icon.as_str(), old.mtu, old.os.as_str()),

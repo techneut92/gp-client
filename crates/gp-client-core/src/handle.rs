@@ -4,7 +4,7 @@
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use zeroize::Zeroizing;
 
-use crate::config::{ConfigError, LocaleChoice, SettingsForm};
+use crate::config::{ConfigError, InterfaceSize, LocaleChoice, SettingsForm};
 use crate::identity::Identity;
 use crate::import::ImportError;
 use crate::pkcs11::{self, CertInfo};
@@ -65,6 +65,7 @@ pub(crate) enum StoreCommand {
     reply: Reply<Result<(), ConfigError>>,
   },
   SetLocale(LocaleChoice),
+  SetInterfaceSize(InterfaceSize),
   SetTrayOnline(bool),
   ImportGpgui {
     reply: Reply<Result<usize, ImportError>>,
@@ -246,6 +247,10 @@ impl CoreHandle {
 
   pub fn set_locale(&self, choice: LocaleChoice) {
     self.send(Command::Store(StoreCommand::SetLocale(choice)));
+  }
+
+  pub fn set_interface_size(&self, size: InterfaceSize) {
+    self.send(Command::Store(StoreCommand::SetInterfaceSize(size)));
   }
 
   /// The tray's watcher came or went; decides whether closing the main window hides or quits.
@@ -441,6 +446,7 @@ impl Command {
         StoreCommand::ScanCerts { .. } => "scan_certs",
         StoreCommand::SaveSettings { .. } => "save_settings",
         StoreCommand::SetLocale(_) => "set_locale",
+        StoreCommand::SetInterfaceSize(_) => "set_interface_size",
         StoreCommand::SetTrayOnline(_) => "set_tray_online",
         StoreCommand::ImportGpgui { .. } => "import_gpgui",
         StoreCommand::RemovePredecessor { .. } => "remove_predecessor",
@@ -522,6 +528,10 @@ mod tests {
         Box::new(move |c| drop(c.save_settings(settings.clone()))),
       ),
       ("set_locale", Box::new(|c| c.set_locale(LocaleChoice::System))),
+      (
+        "set_interface_size",
+        Box::new(|c| c.set_interface_size(InterfaceSize::default())),
+      ),
       ("set_tray_online", Box::new(|c| c.set_tray_online(true))),
       ("check_updates", Box::new(|c| c.check_updates(true))),
       (
