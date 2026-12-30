@@ -10,7 +10,7 @@ Client, where the GUI and the `gpservice` backend were released in lockstep. Fro
 versions **independently** of the backend (which the GUI updates from
 [GlobalProtect-Service](https://github.com/techneut92/GlobalProtect-Service)).
 
-## [Unreleased]
+## [2.3.0] - 2026-12-30
 
 ### Added
 - **The size of the interface is yours to choose**, from 80 to 200 %, in the settings under
