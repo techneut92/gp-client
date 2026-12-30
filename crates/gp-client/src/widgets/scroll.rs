@@ -7,12 +7,12 @@ use gpui_kit::base::{ElementExt as _, Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle,
-  StatefulInteractiveElement, Styled, Window, div,
+  StatefulInteractiveElement, Styled, Window, div, point,
 };
 
 use super::Mark as _;
-use crate::theme::px;
 use crate::theme::tokens::{SCROLL_THUMB, SCROLL_THUMB_HOVER};
+use crate::theme::{px, zoom};
 
 pub const TRACK: f32 = 9.0;
 pub const THUMB: f32 = 5.0;
@@ -25,6 +25,7 @@ pub struct ScrollArea {
   handle: ScrollHandle,
   max_h: Option<Pixels>,
   gap: f32,
+  still: Pixels,
   children: Vec<AnyElement>,
 }
 
@@ -35,12 +36,20 @@ impl ScrollArea {
       handle: handle.clone(),
       max_h: None,
       gap: 0.0,
+      still: Pixels::ZERO,
       children: Vec::new(),
     }
   }
 
   pub fn max_h(mut self, max_h: Pixels) -> Self {
     self.max_h = Some(max_h);
+    self
+  }
+
+  /// How far below its top the content stays where it is when the interface gets another size. It is the top
+  /// itself without this.
+  pub fn still(mut self, still: Pixels) -> Self {
+    self.still = still;
     self
   }
 
@@ -68,6 +77,15 @@ impl RenderOnce for ScrollArea {
     let key = ElementId::NamedChild(Arc::new(self.id.clone()), "gutter".into());
     let gutter = window.use_keyed_state(key, cx, |_, _| false);
     let shown = *gutter.read(cx);
+    let key = ElementId::NamedChild(Arc::new(self.id.clone()), "zoom".into());
+    let drawn = window.use_keyed_state(key, cx, |_, _| zoom());
+    let grown = zoom() / *drawn.read(cx);
+    if grown != 1.0 {
+      let offset = self.handle.offset();
+      let y = self.still - (self.still - offset.y) * grown;
+      self.handle.set_offset(point(offset.x, y));
+      drawn.write(cx, zoom());
+    }
     let handle = self.handle.clone();
     let name = self.id.to_string();
     let bar_id = ElementId::NamedChild(Arc::new(self.id.clone()), "bar".into());

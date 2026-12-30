@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gp_client_core::config::{ConfigError, LocaleChoice, TrayIcon};
+use gp_client_core::config::{ConfigError, InterfaceSize, LocaleChoice, TrayIcon};
 use gp_client_core::identity::AuthMethod;
 use gp_client_core::session::snapshot::{AppSnapshot, IdentitySummary, Phase};
 use gp_client_core::system::test_support::{
@@ -24,7 +24,9 @@ use gp_client_core::system::{
   APP_VERSION, BackendGate, BackendInfo, InstallKind, InstallOutcome, Release, RestartKind, RunningAs,
   SelfUpdateOutcome,
 };
-use gpui_kit::{Entity, Font, FontWeight, Modifiers, TestAppContext, TextRun, VisualTestContext, base, font, point};
+use gpui_kit::{
+  Entity, Font, FontWeight, Modifiers, TestAppContext, TextRun, VisualTestContext, base, font, point, size,
+};
 
 use super::SettingsView;
 use super::about::{self, run_message};
@@ -34,8 +36,8 @@ use crate::store::headless::{Core, english, real_text, start};
 use crate::store::{self, SettingsTab, Store, UiState, UpdateRun, UpdateStep};
 use crate::theme::fonts::UI_FAMILY;
 use crate::theme::tokens::{LINE_HEIGHT_TEXT, W600};
-use crate::theme::{drawn, exact, motion, px, text_px, text_size};
-use crate::views::SurfaceView;
+use crate::theme::{self, drawn, exact, motion, px, text_px, text_size};
+use crate::views::{SurfaceView, pinned};
 use crate::windows::{self, Surface};
 
 const METHODS: [AuthMethod; 5] = [
@@ -531,6 +533,91 @@ fn the_language_picker_sends_the_choice_to_core(cx: &mut TestAppContext) {
   click(&mut w, "dropdown-language");
   click(&mut w, "language-option-3");
   assert_eq!(sent(&mut w), ["set_locale"]);
+}
+
+/// From the click to the file and back, with the mouse, on the control itself and with the keys of the whole app.
+#[gpui_kit::test]
+fn the_size_changes_with_the_mouse_and_the_keys(cx: &mut TestAppContext) {
+  pinned::SCREEN.set(Some(size(exact(2560.), exact(1600.))));
+  let served = releases(APP_VERSION.into(), "v1.7.0");
+  let mut w = open_served(fedora("/usr/bin/gp-client"), served, SettingsTab::General, cx);
+  let follows = |w: &mut Window<Live>, percent: u16| {
+    settle(w, "the size", |store, _| {
+      store.app.config.interface_size.percent() == percent
+    });
+    assert_eq!(theme::interface_size().percent(), percent);
+    assert_eq!(
+      shown(w, "button-settings-size-reset"),
+      percent != 100,
+      "the way back at {percent} %"
+    );
+  };
+  follows(&mut w, 100);
+  click(&mut w, "stepper-settings-size-more");
+  follows(&mut w, 110);
+  click(&mut w, "stepper-settings-size-more");
+  follows(&mut w, 125);
+  click(&mut w, "stepper-settings-size-less");
+  follows(&mut w, 110);
+  for (keys, percent) in [
+    ("up", 125),
+    ("+", 150),
+    ("left", 125),
+    ("ctrl-=", 150),
+    ("ctrl--", 125),
+    ("ctrl-0", 100),
+  ] {
+    w.vcx.simulate_keystrokes(keys);
+    follows(&mut w, percent);
+  }
+  w.vcx.simulate_keystrokes("-");
+  follows(&mut w, 90);
+  click(&mut w, "button-settings-size-reset");
+  follows(&mut w, 100);
+}
+
+#[gpui_kit::test]
+fn a_size_that_the_screen_has_no_room_for_is_off_and_says_why(cx: &mut TestAppContext) {
+  pinned::SCREEN.set(Some(size(exact(1092.), exact(566.))));
+  let mut app = up_to_date();
+  let [.., below, largest] = InterfaceSize::STEPS;
+  app.config.interface_size = below;
+  let mut w = open(app, SettingsTab::General, cx);
+  assert!(shown(&mut w, "settings-size-no-room"));
+  click(&mut w, "stepper-settings-size-more");
+  w.vcx.simulate_keystrokes("up ctrl-+");
+  assert!(sent(&mut w).is_empty());
+
+  // The step above fits on the next screen, and is the last one.
+  pinned::SCREEN.set(Some(size(exact(1366.), exact(720.))));
+  w.backing.app.send_modify(|app| app.config.interface_size = largest);
+  re_create(&mut w);
+  assert_eq!(theme::interface_size(), largest);
+  assert!(!shown(&mut w, "settings-size-no-room"));
+  click(&mut w, "stepper-settings-size-more");
+  assert!(sent(&mut w).is_empty());
+}
+
+/// The rows above and below the one of the size move away from it.
+#[gpui_kit::test]
+fn the_row_of_the_size_stays_in_its_place_when_the_page_grows(cx: &mut TestAppContext) {
+  pinned::SCREEN.set(Some(size(exact(2560.), exact(400.))));
+  let mut app = up_to_date();
+  let [.., below, largest] = InterfaceSize::STEPS;
+  app.config.interface_size = below;
+  let mut w = open(app, SettingsTab::General, cx);
+  scroll_to(&mut w, SettingsTab::General, -400.);
+  draw(&mut w.vcx);
+  let place = |w: &mut Window<Core>| {
+    let mut at = |mark| w.vcx.debug_bounds(mark).expect("the page is drawn");
+    f32::from(at("stepper-settings-size").center().y - at("settings-pane-general").top())
+  };
+  let before = place(&mut w);
+  w.backing.app.send_modify(|app| app.config.interface_size = largest);
+  draw(&mut w.vcx);
+  draw(&mut w.vcx);
+  let after = place(&mut w);
+  assert!((after - before).abs() < 2., "{before} and then {after}");
 }
 
 #[gpui_kit::test]
