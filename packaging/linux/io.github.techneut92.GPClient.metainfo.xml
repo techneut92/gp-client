@@ -380,6 +380,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="2.3.0" date="2026-12-30">
+      <description>
+        <p>The size of the interface can be chosen, from 80 to 200 %, in the settings or with Ctrl and +, - or 0. On Windows the app is as large as on Linux. While it runs, GP Client looks for a new version every half hour. Requires backend 1.7.0; a proxy and the choice when keys are renewed need 1.8.0.</p>
+      </description>
+    </release>
     <release version="2.2.1" date="2026-12-28">
       <description>
         <p>On Windows GP Client now also finds a newer backend and installs it from the About tab, as it does on Linux. On Linux only the library for D-Bus changes. Requires backend 1.7.0; a proxy and the choice when keys are renewed need 1.8.0.</p>
