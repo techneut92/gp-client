@@ -477,7 +477,7 @@
   "settings_running_source": "Togail on chòd thùsail",
   "settings_saved": "Air a shàbhaladh",
   "settings_size": "Meud",
-  "settings_size_desc": "Teacsa is uinneagan. Cuideachd le Ctrl is + no -.",
+  "settings_size_desc": "Cuideachd le Ctrl is + no -.",
   "settings_size_no_room": "Chan eil rùm air an sgrìn seo airson meud nas motha.",
   "settings_size_percent": "{percent}%",
   "settings_size_reset": "Air ais gu 100%",

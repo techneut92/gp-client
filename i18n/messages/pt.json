@@ -477,7 +477,7 @@
   "settings_running_source": "Código-fonte compilado",
   "settings_saved": "Guardado",
   "settings_size": "Tamanho",
-  "settings_size_desc": "Texto e janelas. Também com Ctrl e + ou -.",
+  "settings_size_desc": "Também com Ctrl e + ou -.",
   "settings_size_no_room": "Um tamanho maior não cabe neste ecrã.",
   "settings_size_percent": "{percent}%",
   "settings_size_reset": "Voltar a 100%",

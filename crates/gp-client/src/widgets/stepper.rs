@@ -79,7 +79,7 @@ fn end(name: String, icon: Icon, step: Option<Handler>) -> impl IntoElement {
     .id(ElementId::Name(name.clone().into()))
     .mark(name)
     .flex_none()
-    .w(px(38.))
+    .w(px(36.))
     .h_full()
     .flex()
     .items_center()

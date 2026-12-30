@@ -477,7 +477,7 @@
   "settings_running_source": "Käännetty lähdekoodista",
   "settings_saved": "Tallennettu",
   "settings_size": "Koko",
-  "settings_size_desc": "Teksti ja ikkunat. Myös Ctrl ja + tai -.",
+  "settings_size_desc": "Myös Ctrl ja + tai -.",
   "settings_size_no_room": "Suurempi ei mahdu tälle näytölle.",
   "settings_size_percent": "{percent} %",
   "settings_size_reset": "Palauta 100 %",

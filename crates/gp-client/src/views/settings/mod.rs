@@ -293,9 +293,12 @@ impl Render for SettingsView {
       SettingsTab::General => self.general.size_below(&handle),
       _ => Pixels::ZERO,
     };
-    // The footnote of the identities has a margin of its own. With less below it, a list that just fits gets
+    // The footnote at the end of these has a margin of its own. With less below it, a page that just fits gets
     // no scroll bar for empty space.
-    let bottom = if tab == SettingsTab::Identities { 6. } else { 28. };
+    let bottom = match tab {
+      SettingsTab::Identities | SettingsTab::General => 6.,
+      SettingsTab::Support | SettingsTab::About => 28.,
+    };
     let pane = div()
       .relative()
       .flex_1()

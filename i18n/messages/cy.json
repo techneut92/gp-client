@@ -477,7 +477,7 @@
   "settings_running_source": "Adeiladwyd o'r cod",
   "settings_saved": "Cadwyd",
   "settings_size": "Maint",
-  "settings_size_desc": "Testun a ffenestri. Hefyd gyda Ctrl a + neu -.",
+  "settings_size_desc": "Hefyd gyda Ctrl a + neu -.",
   "settings_size_no_room": "Nid yw maint mwy yn ffitio ar y sgrin hon.",
   "settings_size_percent": "{percent}%",
   "settings_size_reset": "Yn ôl i 100%",

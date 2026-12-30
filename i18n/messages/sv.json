@@ -477,7 +477,7 @@
   "settings_running_source": "Källkodsbygge",
   "settings_saved": "Sparat",
   "settings_size": "Storlek",
-  "settings_size_desc": "Text och fönster. Även med Ctrl och + eller -.",
+  "settings_size_desc": "Även med Ctrl och + eller -.",
   "settings_size_no_room": "Större får inte plats på skärmen.",
   "settings_size_percent": "{percent} %",
   "settings_size_reset": "Tillbaka till 100 %",

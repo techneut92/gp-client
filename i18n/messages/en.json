@@ -477,7 +477,7 @@
   "settings_running_source": "Source build",
   "settings_saved": "Saved",
   "settings_size": "Size",
-  "settings_size_desc": "Text and windows. Also with Ctrl and + or -.",
+  "settings_size_desc": "Also with Ctrl and + or -.",
   "settings_size_no_room": "Larger does not fit on this screen.",
   "settings_size_percent": "{percent}%",
   "settings_size_reset": "Back to 100%",

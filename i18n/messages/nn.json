@@ -477,7 +477,7 @@
   "settings_running_source": "Bygd frå kjeldekode",
   "settings_saved": "Lagra",
   "settings_size": "Storleik",
-  "settings_size_desc": "Tekst og vindauge. Også med Ctrl og + eller -.",
+  "settings_size_desc": "Også med Ctrl og + eller -.",
   "settings_size_no_room": "Større er det ikkje plass til på skjermen.",
   "settings_size_percent": "{percent} %",
   "settings_size_reset": "Tilbake til 100 %",

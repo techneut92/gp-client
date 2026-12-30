@@ -477,7 +477,7 @@
   "settings_running_source": "Tógtha ón gcód foinseach",
   "settings_saved": "Sábháilte",
   "settings_size": "Méid",
-  "settings_size_desc": "Téacs agus fuinneoga. Le Ctrl agus + nó - freisin.",
+  "settings_size_desc": "Le Ctrl agus + nó - freisin.",
   "settings_size_no_room": "Níl spás ar an scáileán seo do mhéid níos mó.",
   "settings_size_percent": "{percent}%",
   "settings_size_reset": "Ar ais go 100%",

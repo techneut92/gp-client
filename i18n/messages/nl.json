@@ -477,7 +477,7 @@
   "settings_running_source": "Build uit broncode",
   "settings_saved": "Opgeslagen",
   "settings_size": "Grootte",
-  "settings_size_desc": "Tekst en vensters. Ook met Ctrl en + of -.",
+  "settings_size_desc": "Ook met Ctrl en + of -.",
   "settings_size_no_room": "Groter past niet op dit scherm.",
   "settings_size_percent": "{percent}%",
   "settings_size_reset": "Terug naar 100%",

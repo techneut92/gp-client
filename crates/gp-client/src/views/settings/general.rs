@@ -177,7 +177,9 @@ impl SettingsView {
       Some(Icon::GlobeLanguage),
       i18n::language_label(),
       i18n::language_sub(),
-      language::dropdown(&self.general.language, cx),
+      div()
+        .w(px(CONTROL_WIDTH))
+        .child(language::dropdown(&self.general.language, cx)),
     );
     let size_at = self.general.size_at.clone();
     let size_row = size_row(app.config.interface_size, window, cx)
@@ -203,12 +205,14 @@ impl SettingsView {
           .border_t_1()
           .border_color(LINE2)
           .pt(px(6.))
+          // Nothing to click is above it, or below its buttons in the row that follows: the page moves too when the
+          // interface gets another size.
+          .child(size_row)
           .child(SwitchRow::new(run, i18n::settings_run_at_startup()).desc(i18n::settings_run_at_startup_desc()))
           .child(
             SwitchRow::new(minimized, i18n::settings_start_minimized()).desc(i18n::settings_start_minimized_desc()),
           )
           .child(language_row)
-          .child(size_row)
           .child(
             div()
               .debug_selector(move || {
@@ -237,8 +241,12 @@ impl SettingsView {
   }
 }
 
+/// The width of a control on the right. A mouse that stays still while the interface gets another size is at another
+/// place of the page. In a narrower stepper the minus came below it after a click on the plus.
+const CONTROL_WIDTH: f32 = 180.0;
+
 /// A title with a line below it, and a control on the right.
-fn row(icon: Option<Icon>, title: &'static str, sub: &'static str, control: impl IntoElement) -> Div {
+fn row(icon: Option<Icon>, title: &'static str, sub: impl IntoElement, control: impl IntoElement) -> Div {
   let icon = icon.map(|icon| div().mr(px(6.)).child(icons::icon(icon, 14., 1.8, TEXT_SOFT)));
   div()
     .flex()
@@ -264,7 +272,7 @@ fn row(icon: Option<Icon>, title: &'static str, sub: &'static str, control: impl
         )
         .child(div().mt(px(2.)).text_size(text_px(11.5)).text_color(FAINT).child(sub)),
     )
-    .child(div().flex_none().w(px(180.)).child(control))
+    .child(div().flex_none().child(control))
 }
 
 /// The size of the interface. It shows what is drawn, which is less than `chosen` on a screen that is too small.
@@ -280,7 +288,7 @@ fn size_row(chosen: InterfaceSize, window: &mut Window, cx: &mut App) -> Div {
     number: drawn.percent(),
     text: i18n::settings_size_percent(drawn.percent()).into(),
   };
-  let sub = if no_room {
+  let text = if no_room {
     i18n::settings_size_no_room()
   } else {
     i18n::settings_size_desc()
@@ -288,18 +296,17 @@ fn size_row(chosen: InterfaceSize, window: &mut Window, cx: &mut App) -> Div {
   let control = div()
     .flex()
     .items_center()
-    .justify_end()
     .gap(px(6.))
     .children((chosen != InterfaceSize::USUAL).then(|| usual_size(window, cx)))
     .child(
-      div().w(px(138.)).child(
+      div().w(px(CONTROL_WIDTH)).child(
         Stepper::new("settings-size", i18n::settings_size(), value, [least, most])
           .less(step(drawn.smaller()))
           .more(step(larger)),
       ),
     );
-  row(None, i18n::settings_size(), sub, control)
-    .when(no_room, |row| row.debug_selector(|| "settings-size-no-room".into()))
+  let sub = div().debug_selector(move || format!("settings-size-{}", if no_room { "no-room" } else { "desc" }));
+  row(None, i18n::settings_size(), sub.child(text), control)
 }
 
 /// The way back to the usual size.

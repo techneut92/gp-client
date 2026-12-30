@@ -25,7 +25,8 @@ use gp_client_core::system::{
   SelfUpdateOutcome,
 };
 use gpui_kit::{
-  Entity, Font, FontWeight, Modifiers, TestAppContext, TextRun, VisualTestContext, base, font, point, size,
+  Bounds, Entity, Font, FontWeight, Modifiers, Pixels, TestAppContext, TextRun, VisualTestContext, base, font, point,
+  size,
 };
 
 use super::SettingsView;
@@ -600,6 +601,99 @@ fn a_size_that_the_screen_has_no_room_for_is_off_and_says_why(cx: &mut TestAppCo
   assert!(sent(&mut w).is_empty());
 }
 
+/// Chooses `step` and draws the window in it, as large as the app makes it.
+fn draw_in(w: &mut Window<Core>, step: InterfaceSize) {
+  w.backing.app.send_modify(|app| app.config.interface_size = step);
+  w.vcx.run_until_parked();
+  // The windows of the tests do not report a size that the app gives them.
+  let size = w.vcx.update(|window, _| window.bounds().size);
+  w.vcx.simulate_resize(size);
+  // The second frame has the scroll bar that the first one asks for.
+  draw(&mut w.vcx);
+  draw(&mut w.vcx);
+  sent(w);
+}
+
+/// The place of a window stays as it is when it grows, so the page moves away from under a mouse that stays still. A
+/// second click at the same place may do nothing, but it does not take back the first one or change something else.
+/// `notices` are the boxes that can be above the rows.
+#[test]
+fn a_second_click_on_the_size_hits_nothing_else() {
+  const LESS: &str = "stepper-settings-size-less";
+  const MORE: &str = "stepper-settings-size-more";
+  let others = [
+    "button-settings-size-reset",
+    "switch-settings-run-at-startup",
+    "switch-settings-start-minimized",
+    "dropdown-language",
+    "switch-settings-remember-unlock",
+  ];
+  let places = |w: &mut Window<Core>, step| {
+    draw_in(w, step);
+    let mut place = |mark| w.vcx.debug_bounds(mark);
+    let [less, more] = [LESS, MORE].map(|mark| place(mark).expect("the button"));
+    let rest = others.map(place);
+    assert!(rest[1..].iter().all(Option::is_some), "{rest:?}");
+    (less, more, rest)
+  };
+  let missed = |clicked: Bounds<Pixels>, opposite, rest: [Option<_>; 5], what: &str| {
+    for other in rest.into_iter().flatten().chain([opposite]) {
+      assert!(!clicked.intersects(&other), "{what}: {clicked:?} on {other:?}");
+    }
+  };
+  // Each language in one of the four: with and without notices, on a high screen and on a low one.
+  let turns = [(false, 1600.), (true, 1600.), (false, 720.), (true, 720.)];
+  for (locale, (notices, height)) in Locale::ALL.into_iter().zip(turns.into_iter().cycle()) {
+    with_locale(locale, || {
+      pinned::SCREEN.set(Some(size(exact(2560.), exact(height))));
+      let mut app = up_to_date();
+      app.config_unreadable = notices;
+      let ui = UiState {
+        settings_save_error: notices.then(|| ConfigError::Autostart { detail: String::new() }),
+        ..UiState::default()
+      };
+      let mut w = open_with(app, ui, SettingsTab::General, &mut real_text());
+      let steps = InterfaceSize::STEPS;
+      let (_, mut clicked, _) = places(&mut w, steps[0]);
+      for step in &steps[1..] {
+        let (less, more, rest) = places(&mut w, *step);
+        missed(clicked, less, rest, &format!("{locale:?} up to {step:?}"));
+        clicked = more;
+      }
+      let (mut clicked, ..) = places(&mut w, steps[steps.len() - 1]);
+      for step in steps[..steps.len() - 1].iter().rev() {
+        let (less, more, rest) = places(&mut w, *step);
+        missed(clicked, more, rest, &format!("{locale:?} down to {step:?}"));
+        clicked = less;
+      }
+    });
+  }
+}
+
+/// With and without the button back to the usual size beside it.
+#[test]
+fn the_page_and_the_line_about_the_keys_fit_in_every_language() {
+  let mut hidden = Vec::new();
+  for locale in Locale::ALL {
+    with_locale(locale, || {
+      let mut w = open(up_to_date(), SettingsTab::General, &mut real_text());
+      draw(&mut w.vcx);
+      let below = read(&mut w, |view| view.scroll[&SettingsTab::General].max_offset().y);
+      if below > Pixels::ZERO {
+        hidden.push((locale, below));
+      }
+      let larger = InterfaceSize::USUAL.larger().expect("a larger one");
+      for step in [InterfaceSize::USUAL, larger] {
+        draw_in(&mut w, step);
+        let line = w.vcx.debug_bounds("settings-size-desc").expect("the line").size.height;
+        let lines = f32::from(line) / (text_size(11.5) * LINE_HEIGHT_TEXT);
+        assert_eq!(lines.round(), 1., "{locale:?} at {step:?}");
+      }
+    });
+  }
+  assert_eq!(hidden, [], "nothing to scroll to in the usual size");
+}
+
 /// The rows above and below the one of the size move away from it.
 #[gpui_kit::test]
 fn the_row_of_the_size_stays_in_its_place_when_the_page_grows(cx: &mut TestAppContext) {
@@ -615,9 +709,7 @@ fn the_row_of_the_size_stays_in_its_place_when_the_page_grows(cx: &mut TestAppCo
     f32::from(at("stepper-settings-size").center().y - at("settings-pane-general").top())
   };
   let before = place(&mut w);
-  w.backing.app.send_modify(|app| app.config.interface_size = largest);
-  draw(&mut w.vcx);
-  draw(&mut w.vcx);
+  draw_in(&mut w, largest);
   let after = place(&mut w);
   assert!((after - before).abs() < 2., "{before} and then {after}");
 }
