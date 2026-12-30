@@ -11,11 +11,12 @@ use gp_client_core::protocol::{
 };
 use gp_client_core::session::ProxyRefusal;
 use gp_client_core::session::snapshot::{
-  AppSnapshot, Challenge, ConnSnapshot, GatewayRow, IdentitySummary, Latency, OtherAdapter, Phase, SmartCardRef,
+  AppSnapshot, Challenge, ConnSnapshot, GatewayRow, GatewaySignInPrompt, HandlerStatus, IdentitySummary, Latency,
+  OtherAdapter, Phase, SmartCardRef,
 };
 use gp_client_core::system::{BackendGate, InstallOutcome, Release};
 use gp_client_core::{CertInfo, Sent};
-use gpui_kit::{Entity, Modifiers, Pixels, TestAppContext, TextRun, VisualTestContext, font, size};
+use gpui_kit::{Entity, Modifiers, Pixels, TestAppContext, TextRun, VisualTestContext, font, point, size};
 
 use super::{MainView, PinError, Secret, SetupError};
 use crate::i18n::{self, Locale, with_locale};
@@ -24,9 +25,9 @@ use crate::store::{GatewayChoice, Install, MainRoute};
 use crate::theme::fonts::UI_FAMILY;
 use crate::theme::motion::{RECHECK_RESET, T_RECHECK_ROTATE};
 use crate::theme::tokens::LINE_HEIGHT_TEXT;
-use crate::theme::{exact, text_px, text_size};
+use crate::theme::{exact, px, text_px, text_size};
 use crate::views::{SurfaceView, pinned};
-use crate::windows::{self, Surface};
+use crate::windows::{self, LEAST_HEIGHT, Surface};
 
 fn unlocked() -> AppSnapshot {
   let mut app = english();
@@ -122,21 +123,110 @@ fn open_in(locale: Locale, conn: ConnSnapshot, app: AppSnapshot, cx: &mut TestAp
   (core, vcx)
 }
 
+/// Each question with the part of its card that asks for something.
+fn questions() -> [(Challenge, &'static str); 6] {
+  let gateway = || Gateway {
+    name: "EU-West".into(),
+    address: "gw1.example.com".into(),
+  };
+  [
+    (
+      Challenge::Pin {
+        card: "YubiKey 5".into(),
+        module: String::new(),
+        preselect: usual_certs().first().map(CertInfo::uri),
+        certs: usual_certs(),
+        missing: false,
+      },
+      "pin-field",
+    ),
+    (
+      Challenge::Mfa {
+        prompt_id: 1,
+        message: "Enter the code of the app on your phone".into(),
+      },
+      "mfa-field",
+    ),
+    (
+      Challenge::Gateway {
+        prompt_id: 2,
+        preferred: String::new(),
+        gateways: vec![GatewayRow {
+          gateway: gateway(),
+          latency: Latency::Pending,
+        }],
+      },
+      "gateway-gw1.example.com",
+    ),
+    (
+      Challenge::GatewaySignIn {
+        prompt_id: 3,
+        gateway: gateway(),
+        prompt: GatewaySignInPrompt::Password {
+          username_label: "Username".into(),
+          password_label: "Password".into(),
+          rejected: false,
+        },
+      },
+      "gw-username",
+    ),
+    (
+      Challenge::BrowserWait {
+        paste_error: false,
+        handler: HandlerStatus::Registered,
+      },
+      "paste-field",
+    ),
+    (adapters(&["Example VPN"]), "button-adapters-connect"),
+  ]
+}
+
 /// On the lowest screen that a large size is offered on, on laptops with and without a scale of their own, and on one
-/// where not even the usual size fits.
+/// where not even the usual size fits. The page is what lies between the header and the footer.
 #[test]
-fn the_button_to_connect_is_in_sight_in_every_size_on_a_low_screen() {
-  let mut app = unlocked();
-  for (width, height) in [(406., 300.), (1920., 366.), (1092., 566.), (1366., 720.)] {
+fn what_the_user_needs_is_in_sight_in_every_size_on_a_low_screen() {
+  let mut app = update();
+  for (width, height) in [(406., 300.), (1920., 366.), (1092., 566.), (1280., 672.), (1366., 720.)] {
     pinned::SCREEN.set(Some(size(exact(width), exact(height))));
     for step in InterfaceSize::STEPS {
       app.config.interface_size = step;
-      let (_core, mut vcx) = open(ConnSnapshot::default(), app.clone(), &mut real_text());
+      let (mut core, mut vcx) = open(ConnSnapshot::default(), app.clone(), &mut real_text());
       let window = vcx.update(|window, _| window.viewport_size());
-      let button = vcx.debug_bounds("button-action").expect("the button is drawn");
+      assert!(window.width <= exact(width) && window.height <= exact(height));
+      let place = |vcx: &mut VisualTestContext, mark| vcx.debug_bounds(mark).unwrap_or_else(|| panic!("no {mark}"));
+      let in_page = |vcx: &mut VisualTestContext, mark| {
+        let (page, part) = (place(vcx, "page"), place(vcx, mark));
+        let seen = part.top() >= page.top() && part.bottom() <= page.bottom();
+        assert!(seen, "{mark} {step:?} on {width} x {height}: {part:?} in {page:?}");
+        part
+      };
+      let button = place(&mut vcx, "button-action");
       let seen = button.top() >= Pixels::ZERO && button.bottom() <= window.height && button.right() <= window.width;
       assert!(seen, "{step:?} on {width} x {height}: {button:?} in {window:?}");
-      assert!(window.width <= exact(width) && window.height <= exact(height));
+
+      // On a lower one the card is there, with a part of it out of sight.
+      let usable = window.height >= px(LEAST_HEIGHT);
+      for (question, asks) in questions().into_iter().filter(|_| usable) {
+        view(&mut vcx).update(&mut vcx, |view, _| view.scroll.set_offset(point(exact(0.), exact(-9999.))));
+        core.conn.send_replace(challenge(question));
+        draw(&mut vcx);
+        in_page(&mut vcx, asks);
+      }
+
+      core.conn.send_replace(connected());
+      draw(&mut vcx);
+      in_page(&mut vcx, "main");
+      core.store.update(&mut vcx, |store, cx| {
+        store.ui.main_route = MainRoute::Details;
+        cx.notify();
+      });
+      draw(&mut vcx);
+      let list = in_page(&mut vcx, "details-view-list");
+      assert!(list.size.height > px(100.), "{step:?} on {width} x {height}: {list:?}");
+      in_page(&mut vcx, "button-details-view-back");
+      sent(&mut core.sent);
+      click(&mut vcx, "button-details-view-back");
+      assert_eq!(sent_detail(&mut core.sent), ["set_details_open false"]);
     }
   }
 }
@@ -688,19 +778,19 @@ fn the_mfa_card_answers_once_per_prompt_and_clears_its_field(cx: &mut TestAppCon
   assert_eq!(sent(&mut core.sent), ["answer"]);
 }
 
-fn other_adapters(names: &[&str]) -> ConnSnapshot {
+fn adapters(names: &[&str]) -> Challenge {
   let adapter = |name: &&str| OtherAdapter {
     id: format!(r"SWD\Wintun\{name}"),
     name: (*name).into(),
   };
-  challenge(Challenge::OtherAdapters {
+  Challenge::OtherAdapters {
     adapters: names.iter().map(adapter).collect(),
-  })
+  }
 }
 
 #[gpui_kit::test]
 fn the_question_about_other_adapters_goes_on_or_cancels(cx: &mut TestAppContext) {
-  let (mut core, mut vcx) = open(other_adapters(&["Example VPN"]), unlocked(), cx);
+  let (mut core, mut vcx) = open(challenge(adapters(&["Example VPN"])), unlocked(), cx);
   sent(&mut core.sent);
   click(&mut vcx, "button-adapters-connect");
   assert_eq!(sent_detail(&mut core.sent), ["answer allow_adapters"]);
@@ -711,7 +801,7 @@ fn the_question_about_other_adapters_goes_on_or_cancels(cx: &mut TestAppContext)
 #[test]
 fn the_question_about_other_adapters_fits_in_every_language() {
   in_every_language(|locale, cx| {
-    let conn = other_adapters(&["Example VPN", "Another VPN with a long name"]);
+    let conn = challenge(adapters(&["Example VPN", "Another VPN with a long name"]));
     let (_core, mut vcx) = open_in(locale, conn, unlocked(), cx);
     assert!(vcx.debug_bounds("link-adapters-cancel").is_some(), "{locale:?}");
     assert_eq!(hidden(&mut vcx), NOTHING, "{locale:?}: nothing to scroll to");

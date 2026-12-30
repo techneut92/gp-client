@@ -14,7 +14,7 @@ use image::{ImageFormat, RgbaImage};
 
 use crate::store::{self, EditorState, SettingsTab};
 use crate::theme::tokens::{EDITOR_SIZE, MAIN_SIZE, SETTINGS_SIZE};
-use crate::theme::{self, px, px_in};
+use crate::theme::{self, exact, px, px_in};
 use crate::views::SurfaceView;
 use crate::{i18n, platform};
 
@@ -40,6 +40,12 @@ impl Surface {
   /// The size it gets on a screen with `room`. In a window that is lower than its page, the page scrolls.
   pub(crate) fn size_in(self, room: Option<Size<Pixels>>) -> Size<Pixels> {
     room.map_or(self.size(), |room| self.size().min(&room))
+  }
+
+  /// Whether `window` is lower than its page. It is as large as whole pixels of the screen make it, which can be a part
+  /// of one less.
+  pub(crate) fn is_cut(self, window: &Window) -> bool {
+    window.viewport_size().height + exact(1.) < self.size().height
   }
 
   pub(crate) fn title(self) -> &'static str {
@@ -130,7 +136,7 @@ fn opened(cx: &App) -> Vec<(Surface, AnyWindowHandle)> {
 
 /// The height, in the full design, below which the page between the header and the button to connect is too low
 /// to use.
-const LEAST_HEIGHT: f32 = 366.0;
+pub(crate) const LEAST_HEIGHT: f32 = 366.0;
 
 /// What a screen has room for beside its panels.
 fn room_of(screen: &dyn PlatformDisplay) -> Size<Pixels> {
@@ -533,7 +539,6 @@ pub(crate) mod headless {
   use crate::i18n::{Locale, with_locale};
   use crate::store::headless::{Core, english, start};
   use crate::store::{MainRoute, StoreEvent};
-  use crate::theme::exact;
   use crate::views::pinned;
 
   fn handle(surface: Surface, cx: &App) -> Option<AnyWindowHandle> {

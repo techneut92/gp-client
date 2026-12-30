@@ -81,6 +81,28 @@ size = 200
 screen = [1366, 720]
 scrolls = ["main"]
 
+# A laptop of 1920x1080 with a scale of 150 %: the details have the window for themselves.
+[[case]]
+name = "size-low-details"
+window = "main"
+conn = "details"
+app = "vault"
+ui = "details"
+size = 200
+screen = [1280, 672]
+scrolls = ["details-view-list"]
+
+# A laptop of 1366x768 with a scale of 125 %: so has a question, also when there is an update.
+[[case]]
+name = "size-low-question"
+window = "main"
+conn = "pin"
+app = "update"
+phase_ms = 300
+size = 175
+screen = [1092, 566]
+scrolls = ["main"]
+
 # A screen of 1366 pixels with a scale of 125 %, like the one above but higher: 200 % does not fit in its width, and the
 # row says so.
 [[case]]

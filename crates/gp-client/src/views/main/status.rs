@@ -34,12 +34,21 @@ const ROUTES_SHOWN: usize = 8;
 const STATISTICS_MAX_AGE_MS: u64 = 4000;
 
 impl MainView {
-  pub(super) fn unlocked(&mut self, conn: &ConnSnapshot, app: &AppSnapshot, cx: &mut Context<Self>) -> AnyElement {
+  /// `low` says that the window is lower than its page.
+  pub(super) fn unlocked(
+    &mut self,
+    conn: &ConnSnapshot,
+    app: &AppSnapshot,
+    low: bool,
+    cx: &mut Context<Self>,
+  ) -> AnyElement {
     let kind = conn.kind();
     let challenge = if kind == 1 { self.challenge(conn, cx) } else { None };
-    let hero = hero(conn, app, challenge.is_some());
-    let banner = banner(app);
     let details = self.store.read(cx).ui.main_route == MainRoute::Details && matches!(kind, 2 | 4);
+    // What the user asked for or has to answer gets a low window for itself. The header has the state too.
+    let alone = low && (details || challenge.is_some());
+    let hero = (!alone).then(|| hero(conn, app, challenge.is_some()));
+    let banner = banner(app).filter(|_| !alone);
     if details {
       return div()
         .size_full()
@@ -49,7 +58,7 @@ impl MainView {
         .pt(px(6.))
         .pb(px(14.))
         .children(banner)
-        .child(hero)
+        .children(hero)
         .child(div().flex_1().min_h_0().child(self.details(conn, cx)))
         .into_any_element();
     }
@@ -72,7 +81,7 @@ impl MainView {
           .flex()
           .flex_col()
           .children(banner)
-          .child(hero)
+          .children(hero)
           .children(body),
       )
       .into_any_element()
