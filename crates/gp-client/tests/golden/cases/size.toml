@@ -1,0 +1,94 @@
+# The size of the interface: the smallest and the largest step, each in the window and the language that leave the
+# least room, and screens that are too low or too narrow for the step that the user chose. All other cases are in
+# the usual size; `every_case_fits_in_every_size_of_the_interface` checks their texts in the other ones.
+
+[[case]]
+name = "size-smallest-connected"
+window = "main"
+conn = "connected"
+app = "vault"
+size = 80
+scrolls = ["main"]
+
+# On a screen of 1920x1080, which is lower than the window would be.
+[[case]]
+name = "size-largest-connected"
+window = "main"
+conn = "connected"
+app = "vault"
+size = 200
+scrolls = ["main"]
+
+[[case]]
+name = "size-smallest-settings"
+window = "settings"
+app = "settings"
+ui = "settings-general"
+size = 80
+scrolls = ["settings-pane-general"]
+
+# With the way back to 100 %.
+[[case]]
+name = "size-settings"
+window = "settings"
+app = "settings"
+ui = "settings-general"
+size = 125
+scrolls = ["settings-pane-general"]
+
+[[case]]
+name = "size-largest-settings"
+window = "settings"
+app = "settings"
+ui = "settings-general"
+locale = "de"
+size = 200
+scrolls = ["settings-pane-general"]
+
+# The pictures of this page are bitmaps.
+[[case]]
+name = "size-largest-support"
+window = "settings"
+app = "settings"
+ui = "settings-support"
+size = 200
+scrolls = ["settings-pane-support"]
+
+[[case]]
+name = "size-smallest-editor"
+window = "editor"
+app = "unlocked"
+ui = "editor-connection"
+locale = "gd"
+size = 80
+scrolls = ["editor-content"]
+
+[[case]]
+name = "size-largest-editor"
+window = "editor"
+app = "unlocked"
+ui = "editor-connection"
+locale = "gd"
+size = 200
+scrolls = ["editor-content"]
+
+# A laptop of 1366x768 less a panel: the button to connect is in sight, and the page above it scrolls.
+[[case]]
+name = "size-low-screen"
+window = "main"
+app = "vault"
+size = 200
+screen = [1366, 720]
+scrolls = ["main"]
+
+# A screen of 1366 pixels with a scale of 125 %, like the one above but higher: 200 % does not fit in its width, and the
+# row says so.
+[[case]]
+name = "size-no-room"
+window = "settings"
+app = "settings"
+ui = "settings-general"
+locale = "fy"
+size = 200
+screen = [1092, 860]
+scrolls = ["settings-pane-general"]

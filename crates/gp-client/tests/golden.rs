@@ -90,6 +90,8 @@ struct Entry {
   file: String,
   name: String,
   window: String,
+  /// The size of the interface, in percent.
+  size: u16,
   /// Why the capture waits for the owner's review.
   pending_review: Option<String>,
   thresholds: Option<Thresholds>,
@@ -268,11 +270,6 @@ fn golden_path(file: &str, name: &str) -> PathBuf {
 }
 
 fn judge<'a>(entry: &'a Entry, out: &Path) -> Row<'a> {
-  let clipped: Vec<&Clip> = entry
-    .overflow
-    .iter()
-    .filter(|clip| !allowed(clip, &entry.scrolled))
-    .collect();
   let mut row = Row {
     entry,
     verdict: if entry.pending_review.is_some() {
@@ -283,7 +280,7 @@ fn judge<'a>(entry: &'a Entry, out: &Path) -> Row<'a> {
     golden: None,
     diff: None,
     metrics: String::new(),
-    clipped,
+    clipped: clipped(entry),
   };
   if let Some(error) = &entry.error {
     row.verdict = Verdict::Fail(error.clone());
@@ -338,18 +335,28 @@ fn judge<'a>(entry: &'a Entry, out: &Path) -> Row<'a> {
   finish(row)
 }
 
-fn finish(mut row: Row<'_>) -> Row<'_> {
-  let clipped = row.clipped.iter().map(|c| {
+/// The cuts that no scroll area accounts for.
+fn clipped(entry: &Entry) -> Vec<&Clip> {
+  let clips = entry.overflow.iter();
+  clips.filter(|clip| !allowed(clip, &entry.scrolled)).collect()
+}
+
+/// What the overflow pass found, as one line.
+fn unfit(entry: &Entry) -> Option<String> {
+  let clipped = clipped(entry).into_iter().map(|c| {
     format!(
       "{}: {:?} at {:?} cut {:?} by {:?}",
       c.locale, c.text, c.rect, c.sides, c.mask
     )
   });
-  let faults = row.entry.faults.iter();
+  let faults = entry.faults.iter();
   let faults = faults.map(|fault| format!("{}: {} at {:?}", fault.locale, fault.what, fault.rect));
   let texts: Vec<String> = clipped.chain(faults).collect();
-  if !texts.is_empty() {
-    let message = format!("texts that do not fit: {}", texts.join("; "));
+  (!texts.is_empty()).then(|| format!("texts that do not fit: {}", texts.join("; ")))
+}
+
+fn finish(mut row: Row<'_>) -> Row<'_> {
+  if let Some(message) = unfit(row.entry) {
     row.verdict = match row.verdict {
       Verdict::Fail(e) => Verdict::Fail(format!("{e}; {message}")),
       _ => Verdict::Fail(message),
@@ -488,22 +495,52 @@ fn capture_command() -> Command {
   command
 }
 
-#[test]
-fn every_case_matches_its_golden_and_every_translation_fits() {
-  let out = capture_dir();
+/// Runs the capture into `out` and reads what it found.
+fn captured(out: &Path, args: &[&str]) -> Vec<Entry> {
   let status = capture_command()
     .arg("--out")
-    .arg(&out)
+    .arg(out)
+    .args(args)
     .status()
     .expect("the capture binary runs");
   assert!(
     status.code().is_some_and(|c| c < 2),
     "the capture could not run the cases: {status}"
   );
-  let manifest: Manifest =
-    serde_json::from_slice(&std::fs::read(out.join("manifest.json")).expect("the capture wrote its manifest"))
-      .expect("the manifest parses");
-  let cases = manifest.cases.iter();
+  let manifest = std::fs::read(out.join("manifest.json")).expect("the capture wrote its manifest");
+  let manifest: Manifest = serde_json::from_slice(&manifest).expect("the manifest parses");
+  manifest.cases
+}
+
+/// One language for each case and size, in turns. `capture --sizes 15` takes them all, which lasts minutes.
+#[test]
+fn every_case_fits_in_every_size_of_the_interface() {
+  let entries = captured(&capture_dir().join("sizes"), &["--sizes", "1"]);
+  let failed: Vec<String> = entries
+    .iter()
+    .filter_map(|e| {
+      Some(format!(
+        "{} at {} %: {}",
+        e.name,
+        e.size,
+        e.error.clone().or_else(|| unfit(e))?
+      ))
+    })
+    .collect();
+  assert!(
+    failed.is_empty(),
+    "{} of {} failed:\n{}",
+    failed.len(),
+    entries.len(),
+    failed.join("\n")
+  );
+}
+
+#[test]
+fn every_case_matches_its_golden_and_every_translation_fits() {
+  let out = capture_dir();
+  let entries = captured(&out, &[]);
+  let cases = entries.iter();
   let rows: Vec<Row<'_>> = cases.map(|e| judge(e, &out)).collect();
   report(&rows, &out).expect("the report is written");
   let pending: Vec<String> = rows
@@ -721,6 +758,7 @@ fn a_case_fails_without_a_golden_unless_it_is_pending_and_with_a_wrong_one_eithe
     file: "main".into(),
     name: name.into(),
     window: "main".into(),
+    size: 100,
     pending_review: pending.then(|| "new".to_owned()),
     thresholds: None,
     mask: Vec::new(),

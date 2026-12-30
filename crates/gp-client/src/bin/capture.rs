@@ -19,6 +19,8 @@
 //! locale = "en"               # the capture's language; default "en", shown as "System default"
 //! stage = ["open:identity"]   # what a user does after the first frame, in order; default none
 //! phase_ms = 650              # simulated time before the capture, for animations; default 0
+//! size = 125                  # the size of the interface that the user chose, in percent; default 100
+//! screen = [1366, 720]        # what the screen has room for; default [1920, 1080]
 //! scrolls = ["editor-content"] # the `ScrollArea`s that may cut text at their top and bottom; default none
 //! pending_review = "why"      # the capture waits for the owner's review, with or without a golden
 //!
@@ -32,6 +34,9 @@
 //! rect = [x, y, width, height]
 //! reason = "why"
 //! ```
+//!
+//! With `--sizes N` nothing is captured: the overflow pass draws each case that names no size of its own in every
+//! other size of the interface, on a screen with room for it. It takes N languages for each size, in turns.
 //!
 //! The golden of a case is `tests/golden/v2/<file>/<name>.png`, a copy of its capture at scale 1.
 //! `--scale 2` draws the captures larger, to look at them or for the screenshots in `docs/`.
@@ -96,6 +101,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use futures::FutureExt as _;
+use gp_client_core::config::InterfaceSize;
 use gpui_kit::{
   AnyWindowHandle, AppContext as _, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
   MouseUpEvent, Pixels, PlatformHeadlessRenderer, PlatformInput, PlatformTextSystem, Render, ScrollDelta, ScrollEvent,
@@ -129,13 +135,6 @@ impl Window {
     }
   }
 
-  fn size(self) -> Size<Pixels> {
-    match self.surface() {
-      Some(surface) => surface.size(),
-      None => size(px(gallery::SIZE.width), px(gallery::SIZE.height)),
-    }
-  }
-
   fn dir(self) -> &'static str {
     match self {
       Window::Main => "main",
@@ -160,6 +159,14 @@ fn default_ui() -> String {
 
 fn default_locale() -> String {
   LOCALE.into()
+}
+
+fn default_size() -> u16 {
+  InterfaceSize::USUAL.percent()
+}
+
+fn default_screen() -> [f32; 2] {
+  [1920.0, 1080.0]
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -200,6 +207,10 @@ struct Case {
   stage: Vec<String>,
   #[serde(default)]
   phase_ms: u64,
+  #[serde(default = "default_size")]
+  size: u16,
+  #[serde(default = "default_screen")]
+  screen: [f32; 2],
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pending_review: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -264,6 +275,26 @@ impl<'a> Step<'a> {
 }
 
 impl Case {
+  fn interface_size(&self) -> Result<InterfaceSize> {
+    let step = InterfaceSize::STEPS
+      .into_iter()
+      .find(|step| step.percent() == self.size);
+    step.with_context(|| format!("{}: no size {} of the interface", self.name, self.size))
+  }
+
+  fn screen(&self) -> Size<Pixels> {
+    let [width, height] = self.screen;
+    size(exact(width), exact(height))
+  }
+
+  /// The size of the window that shows it, once it is open.
+  fn window_size(&self) -> Size<Pixels> {
+    match self.window.surface() {
+      Some(surface) => surface.size_in(Some(self.screen())),
+      None => size(px(gallery::SIZE.width), px(gallery::SIZE.height)),
+    }
+  }
+
   fn page(&self) -> Result<GalleryPage> {
     match &self.page {
       None => Ok(GalleryPage::Rest),
@@ -299,6 +330,7 @@ fn check(case: &Case) -> Result<()> {
     case.name
   );
   case.page()?;
+  case.interface_size()?;
   for step in &case.stage {
     Step::parse(step).with_context(|| case.name.clone())?;
   }
@@ -1040,6 +1072,8 @@ fn open(
   scale: f32,
 ) -> Result<(AnyWindowHandle, Option<Feeds>)> {
   cx.update(app::setup);
+  views::pinned::SCREEN.set(Some(case.screen()));
+  theme::set_interface_size(case.interface_size()?);
   let Some(surface) = case.window.surface() else {
     return open_gallery(cx, case, locale, scale).map(|window| (window, None));
   };
@@ -1053,6 +1087,7 @@ fn open(
   } else {
     app.config.locale = Some(locale.to_owned());
   }
+  app.config.interface_size = case.interface_size()?;
   let ui = fixtures::ui(&case.ui)?;
   let (conn_tx, conn_rx) = watch::channel(conn);
   let (app_tx, app_rx) = watch::channel(app);
@@ -1209,7 +1244,7 @@ fn capture(text: &Arc<dyn PlatformTextSystem>, case: &Case, scale: f32, png: &Pa
   let mut cx = HeadlessAppContext::with_platform(text.clone(), Arc::new(app::Assets), renderer);
   let (window, _feeds) = open(&mut cx, case, &case.locale, scale)?;
   let image = cx.capture_screenshot(window)?;
-  let want = case.window.size();
+  let want = case.window_size();
   let want = [want.width, want.height].map(|side| (f32::from(side) * scale).round() as u32);
   ensure!(
     <[u32; 2]>::from(image.dimensions()) == want,
@@ -1293,6 +1328,35 @@ struct Entry<'a> {
   error: Option<String>,
   overflow: Vec<Clip>,
   faults: Vec<Fault>,
+}
+
+impl<'a> Entry<'a> {
+  /// The overflow pass of `case` in `locales`, up to the first that fails.
+  fn probed(file: &'a str, case: &'a Case, locales: &[&str], text: &Arc<overflow::Text>) -> Self {
+    let mut entry = Self {
+      file,
+      case,
+      scrolled: Vec::new(),
+      png: String::new(),
+      error: None,
+      overflow: Vec::new(),
+      faults: Vec::new(),
+    };
+    for locale in locales {
+      match probe(text, case, locale) {
+        Ok((found, scrolls)) => {
+          entry.overflow.extend(found.clips);
+          entry.faults.extend(found.faults);
+          entry.scrolled.extend(scrolls);
+        }
+        Err(e) => {
+          entry.error = Some(format!("{:#}", e.context(format!("the {locale} overflow pass"))));
+          break;
+        }
+      }
+    }
+    entry
+  }
 }
 
 #[derive(Serialize)]
@@ -1460,6 +1524,7 @@ struct Args {
   only: Vec<String>,
   scale: f32,
   overflow: bool,
+  sizes: Option<usize>,
   self_test: bool,
 }
 
@@ -1479,6 +1544,7 @@ fn args() -> Result<Args> {
     only: Vec::new(),
     scale: 1.0,
     overflow: true,
+    sizes: None,
     self_test: false,
   };
   let mut it = std::env::args().skip(1);
@@ -1490,16 +1556,41 @@ fn args() -> Result<Args> {
       "--case" => args.only.push(value()?),
       "--scale" => args.scale = value()?.parse().context("--scale is a number, such as 1.5")?,
       "--no-overflow" => args.overflow = false,
+      "--sizes" => args.sizes = Some(value()?.parse().context("--sizes is a number of languages")?),
       "--self-test" => args.self_test = true,
       _ => {
         bail!(
-          "usage: capture [--cases DIR] [--out DIR] [--case NAME]... [--scale N] [--no-overflow] | --self-test \
-           (unknown {arg})"
+          "usage: capture [--cases DIR] [--out DIR] [--case NAME]... [--scale N] [--no-overflow | --sizes N] | \
+           --self-test (unknown {arg})"
         )
       }
     }
   }
   Ok(args)
+}
+
+/// The cases to draw in the other sizes of the interface, with the languages for each.
+fn sizes(cases: &[Loaded], languages: usize) -> Vec<(Case, Vec<&'static str>)> {
+  let locales = i18n::Locale::ALL.map(i18n::Locale::code);
+  let mut turns = locales.into_iter().cycle();
+  let usual = cases
+    .iter()
+    .map(|loaded| &loaded.case)
+    .filter(|case| case.size == default_size() && case.screen == default_screen());
+  let mut drawn = Vec::new();
+  for case in usual {
+    for step in InterfaceSize::STEPS {
+      if step != InterfaceSize::USUAL {
+        let case = Case {
+          size: step.percent(),
+          screen: [10_000.0; 2],
+          ..case.clone()
+        };
+        drawn.push((case, turns.by_ref().take(languages.min(locales.len())).collect()));
+      }
+    }
+  }
+  drawn
 }
 
 fn run() -> Result<bool> {
@@ -1521,50 +1612,55 @@ fn run() -> Result<bool> {
   let cases = load(&args.cases)?;
   std::fs::create_dir_all(&args.out)?;
   let mut entries = Vec::new();
-  let mut ok = true;
+  if let Some(languages) = args.sizes {
+    let cases = sizes(&cases, languages);
+    for (case, locales) in &cases {
+      if args.only.is_empty() || args.only.contains(&case.name) {
+        entries.push(Entry::probed("", case, locales, &probed));
+      }
+    }
+    return write(&args.out, entries);
+  }
   for Loaded { file, case } in &cases {
     if !args.only.is_empty() && !args.only.contains(&case.name) {
       continue;
     }
     let png = format!("{}/{}.png", case.window.dir(), case.name);
-    let mut error = capture(&text, case, args.scale, &args.out.join(&png)).err();
-    let (mut overflow, mut faults, mut scrolled) = (Vec::new(), Vec::new(), Vec::new());
-    if args.overflow && error.is_none() {
-      for locale in i18n::Locale::ALL.map(i18n::Locale::code) {
-        match probe(&probed, case, locale) {
-          Ok((found, scrolls)) => {
-            overflow.extend(found.clips);
-            faults.extend(found.faults);
-            scrolled.extend(scrolls);
-          }
-          Err(e) => {
-            error = Some(e.context(format!("the {locale} overflow pass")));
-            break;
-          }
-        }
-      }
+    let captured = capture(&text, case, args.scale, &args.out.join(&png));
+    let locales = i18n::Locale::ALL.map(i18n::Locale::code);
+    let locales = if args.overflow && captured.is_ok() {
+      &locales[..]
+    } else {
+      &[]
+    };
+    let mut entry = Entry::probed(file, case, locales, &probed);
+    if let Err(e) = captured {
+      entry.error = Some(format!("{e:#}"));
     }
-    let error = error.map(|e| format!("{e:#}"));
-    match &error {
-      Some(e) => {
-        ok = false;
-        eprintln!("capture: {file}/{}: {e}", case.name);
-      }
-      None => println!("capture: {png}"),
+    if entry.error.is_none() {
+      println!("capture: {png}");
     }
-    entries.push(Entry {
-      file,
-      case,
-      scrolled,
-      png,
-      error,
-      overflow,
-      faults,
-    });
+    entry.png = png;
+    entries.push(entry);
   }
-  let manifest = serde_json::to_string_pretty(&Manifest { cases: entries })?;
-  std::fs::write(args.out.join("manifest.json"), manifest)?;
-  Ok(ok)
+  write(&args.out, entries)
+}
+
+/// Writes the manifest. `false` when a case could not be drawn.
+fn write(out: &Path, cases: Vec<Entry<'_>>) -> Result<bool> {
+  let failed = cases
+    .iter()
+    .filter_map(|entry| Some((entry, entry.error.as_ref()?)))
+    .inspect(|(entry, e)| {
+      eprintln!(
+        "capture: {}/{} at {} %: {e}",
+        entry.file, entry.case.name, entry.case.size
+      );
+    })
+    .count();
+  let manifest = serde_json::to_string_pretty(&Manifest { cases })?;
+  std::fs::write(out.join("manifest.json"), manifest)?;
+  Ok(failed == 0)
 }
 
 fn main() -> ExitCode {
