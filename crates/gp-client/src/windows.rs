@@ -171,13 +171,15 @@ pub(crate) fn has_room(drawn: InterfaceSize, cx: &App) -> bool {
 
 gpui_kit::actions!(gp_size, [Larger, Smaller, Usual]);
 
-/// Those of a browser. The keys of the number pad have these names too, and so has the plus of a keyboard where it
-/// needs no Shift.
+/// Those of a browser, with `=` for the plus that needs Shift. On Linux the plus and the minus of the number pad have
+/// names of their own.
 fn bind_keys(cx: &mut App) {
   cx.bind_keys([
     KeyBinding::new("ctrl-+", Larger, None),
     KeyBinding::new("ctrl-=", Larger, None),
+    KeyBinding::new("ctrl-add", Larger, None),
     KeyBinding::new("ctrl--", Smaller, None),
+    KeyBinding::new("ctrl-subtract", Smaller, None),
     KeyBinding::new("ctrl-0", Usual, None),
   ]);
   cx.on_action(|_: &Larger, cx| choose(larger(cx), cx));
@@ -750,11 +752,19 @@ pub(crate) mod headless {
       let window = open(surface, cx);
       while core.sent.try_next().is_some() {}
       let mut window = VisualTestContext::from_window(window, cx);
-      for keys in ["ctrl-+", "ctrl-=", "ctrl--", "ctrl-0"] {
+      for (keys, percent) in [
+        ("ctrl-+", 110),
+        ("ctrl-=", 110),
+        ("ctrl-add", 110),
+        ("ctrl--", 90),
+        ("ctrl-subtract", 90),
+        ("ctrl-0", 100),
+      ] {
         window.simulate_keystrokes(keys);
+        let sent = core.sent.try_next_detail();
         assert_eq!(
-          core.sent.try_next(),
-          Some("set_interface_size"),
+          sent,
+          Some(format!("set_interface_size {percent}")),
           "{keys} in {surface:?}"
         );
         assert_eq!(core.sent.try_next(), None);

@@ -563,6 +563,8 @@ fn the_size_changes_with_the_mouse_and_the_keys(cx: &mut TestAppContext) {
     ("up", 125),
     ("+", 150),
     ("left", 125),
+    ("add", 150),
+    ("subtract", 125),
     ("ctrl-=", 150),
     ("ctrl--", 125),
     ("ctrl-0", 100),

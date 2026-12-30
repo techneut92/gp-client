@@ -320,7 +320,8 @@ impl Sent {
   }
 
   /// Like [`Sent::try_next`], followed by what sets two commands of one method apart and is no secret:
-  /// the kind of an answer, its gateway, and the flag of `set_details_open`.
+  /// the kind of an answer, its gateway, the flag of `set_details_open`, and the percentage of
+  /// `set_interface_size`.
   pub fn try_next_detail(&mut self) -> Option<String> {
     self.next_held().map(|held| match held.0.detail() {
       Some(detail) => format!("{} {detail}", held.name()),
@@ -428,6 +429,7 @@ impl Command {
         ChallengeAnswer::Cancel => "cancel".into(),
       }),
       Command::Session(SessionCommand::SetDetailsOpen(open)) => Some(open.to_string()),
+      Command::Store(StoreCommand::SetInterfaceSize(size)) => Some(size.percent().to_string()),
       _ => None,
     }
   }

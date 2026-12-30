@@ -16,6 +16,9 @@ const CONTEXT: &str = "GpStepper";
 
 pub fn init(cx: &mut App) {
   cx.bind_keys([
+    // Of the number pad on Linux. Windows gives those the names + and -.
+    KeyBinding::new("add", menu::Up, Some(CONTEXT)),
+    KeyBinding::new("subtract", menu::Down, Some(CONTEXT)),
     KeyBinding::new("up", menu::Up, Some(CONTEXT)),
     KeyBinding::new("right", menu::Up, Some(CONTEXT)),
     KeyBinding::new("+", menu::Up, Some(CONTEXT)),
