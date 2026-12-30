@@ -403,13 +403,15 @@ mod overflow {
   use image::RgbaImage;
   use serde::Serialize;
 
+  use super::theme;
+
   /// How far a glyph's raster box reaches: far enough that every glyph GPUI paints reaches its content
   /// mask, so a glyph a mask hides stays in the scene instead of being dropped.
   const REACH: i32 = 1 << 16;
   /// A glyph may cross its mask by this much (device pixels) before it counts as cut: raster boxes are
   /// whole pixels and layout rounds.
   const TOLERANCE: f32 = 1.0;
-  /// The letters of one line may touch by this much (device pixels), as kerned ones do.
+  /// The letters of one line may touch by this much (device pixels) in the usual size, as kerned ones do.
   const TOUCH: f32 = 2.0;
 
   #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -885,6 +887,7 @@ mod overflow {
         }));
       }
       let glyphs = inks.len();
+      let touch = TOUCH * theme::zoom().max(1.0);
       inks.extend(icons.iter().enumerate().map(|(i, (_, icon))| Ink {
         order: icon.order,
         line: runs.len() + i,
@@ -900,7 +903,7 @@ mod overflow {
       for (at, &a) in order.iter().enumerate() {
         let below = order[at + 1..]
           .iter()
-          .take_while(|b| inks[**b].bounds.top() < inks[a].bounds.bottom() - TOUCH);
+          .take_while(|b| inks[**b].bounds.top() < inks[a].bounds.bottom() - touch);
         for &b in below {
           let (first, second) = if inks[a].order < inks[b].order {
             (&inks[a], &inks[b])
@@ -908,7 +911,7 @@ mod overflow {
             (&inks[b], &inks[a])
           };
           let both = first.bounds.intersect(&second.bounds);
-          if a.min(b) >= glyphs || both.size.width <= TOUCH || both.size.height <= TOUCH {
+          if a.min(b) >= glyphs || both.size.width <= touch || both.size.height <= touch {
             continue;
           }
           if !covered(areas, both, first.order, second.order) {
